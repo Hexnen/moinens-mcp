@@ -65,6 +65,8 @@ async function prepare(ops) {
   for (const raw of ops) {
     checkOp(raw);
     const op = await resolveFrom(raw);
+    // the server chose the id: it is how it finds the document again (and Item data given for undo already has it)
+    if (op.action === "create") op.data = { ...op.data, _id: op.id };
     const doc = find(op, pending);
     const data = foundry.utils.deepClone(op.data ?? {});
     if (op.action === "create") {

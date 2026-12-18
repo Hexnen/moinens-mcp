@@ -54,6 +54,16 @@ export function expand(data) {
 
 const BAD_KEY = /^(-=|==)|^(__proto__|constructor|prototype)$/;
 
+// Foundry clamps and rounds numbers without a word; refuse instead
+function checkNumber(field, value, at) {
+  const n = Number(value);
+  if (typeof value === "object" || typeof value === "boolean" || value === "" || !Number.isFinite(n)) return [`${at} must be a number`];
+  if (field.min !== undefined && field.min !== null && n < field.min) return [`${at} must be at least ${field.min}`];
+  if (field.max !== undefined && field.max !== null && n > field.max) return [`${at} must be at most ${field.max}`];
+  if (field.integer && !Number.isInteger(n)) return [`${at} must be a whole number`];
+  return [];
+}
+
 /** Problems with system data that Foundry would silently drop or cast into something else.
  *  `fields` are DataModel schema fields ({name: field}), `kind(field)` names the field class. */
 export function checkFields(fields, data, kind, path = "system") {
@@ -68,7 +78,7 @@ export function checkFields(fields, data, kind, path = "system") {
       const type = kind(field);
       if (type === "SchemaField" || type === "EmbeddedDataField") errors.push(...checkFields(field.fields, value, kind, at));
       else if (value === null) continue;
-      else if (type === "NumberField" && (typeof value === "object" || typeof value === "boolean" || !Number.isFinite(Number(value)))) errors.push(`${at} must be a number`);
+      else if (type === "NumberField") errors.push(...checkNumber(field, value, at));
       else if (type === "BooleanField" && typeof value !== "boolean") errors.push(`${at} must be true or false`);
       else if (/^(String|HTML|FilePath|Color|DocumentId|DocumentUUID)Field$/.test(type) && typeof value === "object") errors.push(`${at} must be text`);
     }

@@ -170,6 +170,17 @@ export class Writer {
     // a preview of a page in a journal that does not exist yet cannot be asked from the server
     if (dryRun && op.parent && !(await this.world.raw(op.parent.type, [op.parent.id])).length) return;
     await this.world.modify(op.type, op.action, operation);
+    if (op.restore && op.action === "create" && !dryRun) await this.#restoreOwnership(op);
+  }
+
+  /** Foundry makes the creator an owner of what it creates; a restored document gets its old permissions back. */
+  async #restoreOwnership({ type, id, parent, data }) {
+    const put = (docType, entries, where) => this.world.modify(docType, "update", { ...where, updates: entries, recursive: false, diff: false });
+    const owned = (docs) => docs.filter((d) => d.ownership).map((d) => ({ _id: d._id, ownership: d.ownership }));
+    const own = owned([{ ...data, _id: id }]);
+    if (own.length) await put(type, own, parent ? { parentUuid: `${parent.type}.${parent.id}` } : {});
+    const pages = type === "JournalEntry" ? owned(data.pages ?? []) : [];
+    if (pages.length) await put("JournalEntryPage", pages, { parentUuid: `JournalEntry.${id}` });
   }
 
   summary(limit = 20) {

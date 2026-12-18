@@ -230,10 +230,10 @@ test("bridge: only allowed Assistant GMs; only actors, journals and their parts"
 
 test("bridge: bad system data is rejected", () => {
   const f = (name, extra) => ({ name, ...extra });
-  const fields = { hp: f("NumberField"), on: f("BooleanField"), bio: f("HTMLField"), a: f("SchemaField", { fields: { b: f("NumberField") } }) };
+  const fields = { hp: f("NumberField", { min: 0, max: 12, integer: true }), on: f("BooleanField"), bio: f("HTMLField"), a: f("SchemaField", { fields: { b: f("NumberField") } }) };
   const kind = (x) => x.name;
   assert.deepEqual(checkFields(fields, bridgeExpand({ "a.b": "3", hp: 1, bio: "x", on: true }), kind), []);
-  for (const data of [{ nope: 1 }, { hp: "abc" }, { hp: {} }, { on: "yes" }, { bio: {} }, { a: 5 }, { "-=hp": null }, { a: { c: 1 } }]) {
+  for (const data of [{ nope: 1 }, { hp: "abc" }, { hp: {} }, { hp: 99 }, { hp: -1 }, { hp: 1.5 }, { on: "yes" }, { bio: {} }, { a: 5 }, { "-=hp": null }, { a: { c: 1 } }]) {
     assert.equal(checkFields(fields, data, kind).length, 1, JSON.stringify(data));
   }
   assert.equal(checkTemplate({ hp: 1, a: { b: true } }, { hp: "x", a: { b: 1 }, z: 1 }).length, 3);
