@@ -1,5 +1,9 @@
 // The GM-client executor. It only writes actors, journals, their items and pages, and folders for them.
 import { isAllowed, checkOp, checkFields, checkTemplate, expand } from "./guard.mjs";
+import * as scenes from "./scenes.mjs";
+import * as chat from "./chat.mjs";
+import * as combat from "./combat.mjs";
+import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
 const ID = "moinens-mcp";
 export const QUERY = `${ID}.call`;
@@ -167,6 +171,29 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
+const EXTENSIONS = [scenes, chat, combat];
+const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
+
+async function confirmDialog(title, rows, ms) {
+  const t = (key) => game.i18n.localize(`MOINENSMCP.Configure.${key}`);
+  let dialog, timer;
+  const answer = await foundry.applications.api.DialogV2.wait({
+    window: { title },
+    content: `<ul style="max-height:50vh;overflow:auto">${rows.join("")}</ul>`,
+    buttons: [
+      { action: "yes", label: t("Yes"), icon: "fa-solid fa-check" },
+      { action: "no", label: t("No"), icon: "fa-solid fa-xmark", default: true },
+    ],
+    rejectClose: false,
+    render: (_event, app) => {
+      dialog = app;
+      timer ??= setTimeout(() => dialog.close(), ms);
+    },
+  });
+  clearTimeout(timer);
+  return answer === "yes";
+}
+
 export function createBridge(page) {
   const seen = new Map();   // requestId -> result, so a repeated request never writes twice
   const approved = new Map(); // requestId -> the exact ops whose deletions the Gamemaster agreed to
@@ -210,6 +237,28 @@ export function createBridge(page) {
     return { done };
   }
 
+  /** Settings and modules: every real change is shown to the Gamemaster first. */
+  async function configure(data, user, deadline) {
+    editsOn();
+    const plan = planConfiguration(data);
+    if (data.dryRun || !(plan.changes.length || plan.enabled.length || plan.disabled.length)) return plan;
+    const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
+    if (!await confirmConfiguration(plan, user, ms)) throw new Error("the change was not confirmed by the Gamemaster");
+    inTime(deadline);
+    editsOn();
+    // the world may have moved while the dialog was open: apply only what was shown
+    const now = planConfiguration(data);
+    if (JSON.stringify(now) !== JSON.stringify(plan)) throw new Error("the settings changed while the dialog was open, nothing was applied");
+    await applyConfiguration(plan);
+    return plan;
+  }
+
+  const context = (data, user, deadline) => ({
+    user,
+    inTime: () => inTime(deadline),
+    confirm: (title, rows, ms) => confirmDialog(title, rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS)),
+  });
+
   return async function bridge(data, { user, timeout } = {}) {
     const deadline = Date.now() + (Number(timeout) || 30_000) - 1000;
     await page.silentUnlessActing(timeout);
@@ -221,12 +270,23 @@ export function createBridge(page) {
       return { version: game.modules.get(ID).version, allowEdits: game.settings.get(ID, "allowEdits"), gm: game.user.name };
     }
     if (data?.kind === "schema") return describe(data.type, data.subtype);
-    if (!["write", "confirm"].includes(data?.kind) || !data.requestId) throw new Error("unknown request");
+    if (data?.kind === "settings") return listSettings(data);
+    const read = extension("reads", data?.kind);
+    if (read) return read(data, context(data, user, deadline));
+    const extra = extension("writes", data?.kind);
+    if (!(extra || ["write", "confirm", "configure"].includes(data?.kind)) || !data.requestId) throw new Error("unknown request");
     // writing twice is worse than not writing: check again right before
     if (!await page.confirm()) return new Promise(() => {});
     const key = `${data.requestId}:${data.kind}${data.dryRun ? ":dry" : ""}`;
     if (!seen.has(key)) {
-      const result = queue.then(() => (data.kind === "confirm" ? confirm(data, user) : write(data, user, deadline)));
+      const run = { confirm: () => confirm(data, user), write: () => write(data, user, deadline), configure: () => configure(data, user, deadline) }[data.kind];
+      const result = queue.then(run ?? (async () => {
+        editsOn();
+        const ctx = context(data, user, deadline);
+        if (data.dryRun) return extra(data, ctx);
+        inTime(deadline);
+        return extra(data, ctx);
+      }));
       queue = result.catch(() => {});
       seen.set(key, result);
       if (seen.size > 200) seen.delete(seen.keys().next().value);

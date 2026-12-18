@@ -114,6 +114,17 @@ zatrzymać świat.
 Magazyn kluczy API modułu moinens-ai-gen nigdy nie jest przenoszony. Kopia świata zawiera
 natomiast ustawienia, w których inne moduły mogą trzymać swoje klucze.
 
+## Moduły i ustawienia
+
+`modules_list` pokazuje wszystkie zainstalowane moduły (włączone i wyłączone) i działa bez karty MG.
+`settings_list`, `settings_set` i `modules_set` wymagają otwartej karty MG, bo tylko przeglądarka
+zna definicje ustawień. Każdą zmianę MG zatwierdza w Foundry, a `undo` ją cofa. Po przełączeniu
+modułów trzeba przeładować karty (F5).
+
+Klucze i hasła są w odczycie zasłonięte i nie da się ich zmieniać. Nie można też zmienić ustawień
+samego mostka ani uprawnień graczy. Ustawienia „dla tej przeglądarki” to te z karty MG, która
+odpowiada serwerowi.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).

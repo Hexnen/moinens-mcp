@@ -1,10 +1,12 @@
 // Every change goes through here: check it is allowed, keep what was there, execute (directly, or in a
 // Gamemaster's tab through the bridge module), read back, report what really changed.
 import { applyOps, diff, differences, rootKey, rootOf, same, undoOps, randomId } from "./diff.mjs";
+import { isSecretSetting } from "../redact.mjs";
 
 export class WriteError extends Error {}
 
 const MODULE_ID = "moinens-mcp";
+const REDACTED = "[REDACTED]";
 const QUERY = `${MODULE_ID}.call`;
 const ROOT_TYPES = ["Folder", "Actor", "JournalEntry"];
 
@@ -85,6 +87,140 @@ export class Writer {
     const next = this.#queue.then(job);
     this.#queue = next.catch(() => {});
     return next;
+  }
+
+  /** Module settings (read): only the Gamemaster's browser knows the definitions. */
+  async settings(query) {
+    const gm = await this.executor();
+    if (!gm) throw new WriteError(`settings can only be read while the world runs in a browser: ${NO_TAB}`);
+    const found = await this.#bridge(gm, { kind: "settings", ...query });
+    for (const s of found.settings ?? []) {
+      if (isSecretSetting(`${s.module}.${s.key}`)) for (const field of ["value", "default"]) s[field] = this.#hide(s[field]);
+    }
+    return found;
+  }
+
+  #hide(value) {
+    if (typeof value !== "string" || !value) return value;
+    this.world.redactor.addSecret(value);
+    return REDACTED;
+  }
+
+  async #bridge(gm, data, timeout = this.timeouts.write) {
+    try {
+      return await this.world.query(gm.userId, QUERY, data, timeout);
+    } catch (e) {
+      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.4.0 or newer and reload the Gamemaster tab");
+      throw e;
+    }
+  }
+
+  /** A question for an extension of the bridge ({kind, ...}). */
+  async ask(data) {
+    const gm = await this.executor();
+    if (!gm) throw new WriteError(`this needs the world running in a browser: ${NO_TAB}`);
+    return this.#bridge(gm, data);
+  }
+
+  /** A change made by an extension of the bridge, recorded for undo. With confirm: true the handler
+   *  asks the Gamemaster, so the wait is longer. With dryRun the handler must write nothing. */
+  act({ tool, title, data, confirm = false }) {
+    return this.#serial(() => this.#act({ tool, title, data, confirm }));
+  }
+
+  async #act({ tool, title, data, confirm, undoes }) {
+    await this.assertAllowed();
+    const gm = await this.executor();
+    if (!gm) throw new WriteError(`this needs the world running in a browser: ${NO_TAB}`);
+    if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
+    const id = this.history.newId();
+    const confirmMs = this.config.confirmSeconds * 1000;
+    const request = { ...data, requestId: id, ...(confirm ? { confirmMs } : {}) };
+    if (data.dryRun) return { dryRun: true, nothingWritten: true, ...(await this.#bridge(gm, request)) };
+    const entry = { id, time: new Date().toISOString(), tool, title, status: "pending", targets: [], ...(undoes ? { undoes } : {}) };
+    this.history.save(this.scope, entry);
+    let answer;
+    try {
+      answer = await this.#bridge(gm, request, confirm ? confirmMs + 15_000 : this.timeouts.write);
+    } catch (e) {
+      if (e.code !== "no-answer" && e.code !== "unreachable") {
+        this.history.remove(this.scope, id);
+        throw new WriteError(e.message);
+      }
+      this.history.save(this.scope, { ...entry, status: "unknown" });
+      throw new WriteError(`${e.message}. It may still happen, check before retrying.`);
+    }
+    this.history.save(this.scope, { ...entry, status: "done", custom: { undo: answer?.undo ?? null } });
+    return { ok: true, ...(answer?.undo ? { undoId: id } : { note: "this cannot be undone" }), ...answer?.result };
+  }
+
+  /** Change module settings and switch modules, one change at a time, confirmed in Foundry. */
+  configure(request) {
+    return this.#serial(() => this.#configure(request));
+  }
+
+  async #configure({ tool, changes = [], modules = {}, dryRun = false, undoes, expect, force = false }) {
+    await this.assertAllowed();
+    const gm = await this.executor();
+    if (!gm) throw new WriteError(`settings can only be changed while the world runs in a browser: ${NO_TAB}`);
+    if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
+    for (const c of changes) {
+      if (JSON.stringify(c.value)?.includes(REDACTED)) throw new WriteError(`${c.module}.${c.key}: a filtered value cannot be written back`);
+    }
+    const plan = await this.#bridge(gm, { kind: "configure", changes, modules, dryRun: true, requestId: randomId() });
+    for (const c of plan.changes) {
+      const name = `${c.module}.${c.key}`;
+      // never write credentials, nor values that hold some: a filtered copy would destroy them
+      if ((isSecretSetting(name) && typeof c.before === "string" && c.before) || !same(this.world.redactor.data({ v: c.before }).v, c.before)) {
+        throw new WriteError(`${name} holds a credential and is changed by hand`);
+      }
+    }
+    if (expect && !force) {
+      const moved = plan.changes.filter((c) => !same(c.before, expect.get(`${c.module}.${c.key}`))).map((c) => `${c.module}.${c.key}`);
+      if (moved.length) throw new WriteError(`not undone, somebody changed it since: ${moved.join(", ")}. Pass force: true to overwrite.`);
+    }
+    const summary = {
+      changes: plan.changes, enabled: plan.enabled, disabled: plan.disabled,
+      ...(plan.enabled.length || plan.disabled.length || plan.changes.some((c) => c.requiresReload) ? { reload: "browser tabs have to be reloaded (F5) for this to take effect" } : {}),
+    };
+    const nothing = !plan.changes.length && !plan.enabled.length && !plan.disabled.length;
+    if (dryRun) return { dryRun: true, nothingWritten: true, ...summary };
+    if (nothing) return { ok: true, note: "nothing needed to change" };
+
+    const entry = {
+      id: this.history.newId(), time: new Date().toISOString(), tool, status: "pending", targets: [], config: plan,
+      title: [...plan.changes.map((c) => `${c.module}.${c.key}`), ...plan.enabled.map((m) => `+${m}`), ...plan.disabled.map((m) => `-${m}`)].join(", "),
+      ...(undoes ? { undoes } : {}),
+    };
+    this.history.save(this.scope, entry);
+    const confirmMs = this.config.confirmSeconds * 1000;
+    try {
+      await this.world.query(gm.userId, QUERY, { kind: "configure", changes, modules, confirmMs, requestId: entry.id }, confirmMs + 15_000);
+    } catch (e) {
+      const unknown = e.code === "no-answer" || e.code === "unreachable";
+      const partial = /applied before the failure: (?!none)/.test(e.message);
+      if (!unknown && !partial) {
+        this.history.remove(this.scope, entry.id);
+        throw new WriteError(`nothing was changed: ${e.message}`);
+      }
+      this.history.save(this.scope, { ...entry, status: unknown ? "unknown" : "partial" });
+      throw new WriteError(`${e.message}. It may have been applied, check settings_list before retrying (undo id ${entry.id}).`);
+    }
+    this.history.save(this.scope, { ...entry, status: "done" });
+    return { ok: true, undoId: entry.id, ...summary };
+  }
+
+  /** Put settings and module switches back (runs inside the queue already). */
+  async #undoConfig(entry, { force, dryRun }) {
+    const { changes, enabled, disabled } = entry.config;
+    const result = await this.#configure({
+      tool: "undo", undoes: entry.id, dryRun, force,
+      changes: changes.map((c) => ({ module: c.module, key: c.key, value: c.before })),
+      modules: { enable: disabled, disable: enabled },
+      expect: new Map(changes.map((c) => [`${c.module}.${c.key}`, c.after])),
+    });
+    if (!dryRun && result.ok) this.history.save(this.scope, { ...entry, undone: true });
+    return result;
   }
 
   /** One change at a time: the recorded before/after must belong to this change alone. A plan given as a
@@ -223,6 +359,14 @@ export class Writer {
     const entry = id ? entries.find((e) => e.id === id) : entries.find((e) => !e.undone && !e.undoes);
     if (!entry) throw new WriteError(id ? `no change "${id}" in the history of this world` : "nothing to undo");
     if (entry.undone && !force) throw new WriteError(`change ${entry.id} is already undone`);
+    if (entry.config) return this.#undoConfig(entry, { force, dryRun });
+    if ("custom" in entry || (!entry.targets.length && entry.status !== "done")) {
+      const reverse = entry.custom?.undo;
+      if (!reverse) throw new WriteError(`change ${entry.id} (${entry.tool}) cannot be undone`);
+      const result = await this.#act({ tool: "undo", title: `undo ${entry.title}`, data: { ...reverse, force, dryRun }, confirm: !!reverse.confirm, undoes: entry.id });
+      if (!dryRun && result.ok) this.history.save(this.scope, { ...entry, undone: true });
+      return result;
+    }
     const current = await this.#snapshot(entry.targets);
     // a change that never reported back (crash, timeout): what it asked for counts as its result
     const targets = entry.targets.map((t) => ("after" in t ? t : { ...t, after: t.expected }));

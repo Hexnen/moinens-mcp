@@ -144,6 +144,10 @@ export class World {
     const active = new Set(dump.activeUsers ?? []);
     this.users = new Map((dump.users ?? []).map((u) => [u._id, { id: u._id, name: u.name, role: u.role, active: active.has(u._id) }]));
     const pkg = (p) => ({ id: p.id, title: p.title, version: p.version });
+    this.installed = (dump.modules ?? []).map((m) => ({
+      id: m.id, title: m.title, version: m.version, active: !!m.active,
+      requires: [...(m.relationships?.requires ?? [])].filter((r) => (r.type ?? "module") === "module").map((r) => r.id),
+    }));
     this.info = {
       connection: this.#config.name,
       userId,
@@ -178,7 +182,10 @@ export class World {
     if (error || operation.dryRun || !Array.isArray(result)) return;
     if (type === "User") return this.#applyUsers(action, result);
     // a key saved after we connected must be recognised too
-    if (type === "Setting") return this.redactor.learnFromSettings(result.filter((s) => s?.key));
+    if (type === "Setting") {
+      this.redactor.learnFromSettings(result.filter((s) => s?.key));
+      return this.#applyModuleSwitches(result);
+    }
     if (operation.pack) {
       this.#dirtyPacks.add(operation.pack);
       return;
@@ -198,6 +205,16 @@ export class World {
         if (this.info) this.#dirty.get(type)?.delete(id);
         else this.#mark(type, id);
       } else this.#mark(type, id);
+    }
+  }
+
+  #applyModuleSwitches(settings) {
+    for (const s of settings) {
+      if (s?.key !== "core.moduleConfiguration") continue;
+      let config;
+      try { config = JSON.parse(s.value); } catch { continue; }
+      for (const m of this.installed ?? []) m.active = !!config[m.id];
+      if (this.info) this.info.modules = this.installed.filter((m) => m.active).map(({ id, title, version }) => ({ id, title, version }));
     }
   }
 

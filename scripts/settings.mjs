@@ -1,0 +1,172 @@
+// Module settings and module switching, in the Gamemaster's browser (only it knows the definitions).
+
+const ID = "moinens-mcp";
+
+/** Settings nobody may change from outside: the bridge's own switches and Foundry's permission table. */
+export function assertChangeable(module, key) {
+  if (module === ID) throw new Error("the bridge's own settings are changed by a Gamemaster only");
+  if (module === "core" && key === "permissions") throw new Error("player permissions are changed by a Gamemaster only");
+  if (module === "core" && key === "moduleConfiguration") throw new Error("modules are switched with modules_set");
+}
+
+/** A setting value as plain JSON data. */
+const plain = (value) => {
+  if (value === undefined) return null;
+  if (value instanceof Set) return [...value].map(plain);
+  const source = typeof value?.toObject === "function" ? value.toObject() : value;
+  const json = JSON.stringify(source);
+  return json === undefined ? null : JSON.parse(json);
+};
+
+const current = (module, key) => {
+  try { return { value: plain(game.settings.get(module, key)) }; } catch (e) { return { unreadable: String(e.message ?? e) }; }
+};
+
+const text = (s) => (s ? game.i18n.localize(s) : undefined);
+
+function typeName(type) {
+  const fields = foundry.data.fields;
+  if (type instanceof fields.DataField) return type.constructor.name;
+  return type?.name ?? "unknown";
+}
+
+function describe(s) {
+  const fields = foundry.data.fields;
+  const choices = s.choices ?? (s.type instanceof fields.DataField ? s.type.choices : undefined);
+  const out = {
+    module: s.namespace, key: s.key, name: text(s.name), hint: text(s.hint), scope: s.scope, type: typeName(s.type),
+    inMenu: !!s.config, ...current(s.namespace, s.key),
+  };
+  if (s.default !== undefined && typeof s.default !== "function") out.default = plain(s.default);
+  if (choices && typeof choices !== "function") {
+    out.choices = Array.isArray(choices) ? choices : Object.fromEntries(Object.entries(choices).map(([k, v]) => [k, typeof v === "string" ? text(v) : String(v?.label ?? k)]));
+  }
+  if (s.range) out.range = s.range;
+  if (s.requiresReload) out.requiresReload = true;
+  return out;
+}
+
+/** Without a module or search text: how many settings each module has. */
+export function listSettings({ module, search, offset = 0, limit = 60 } = {}) {
+  const all = [...game.settings.settings.values()];
+  if (!module && !search) {
+    const counts = {};
+    for (const s of all) counts[s.namespace] = (counts[s.namespace] ?? 0) + 1;
+    return { modules: counts };
+  }
+  const needle = String(search ?? "").toLowerCase();
+  const hits = all.filter((s) => (!module || s.namespace === module)
+    && (!needle || [s.namespace, s.key, text(s.name), text(s.hint)].join(" ").toLowerCase().includes(needle)));
+  return { total: hits.length, offset, settings: hits.slice(offset, offset + limit).map(describe) };
+}
+
+function validate(s, value) {
+  const fields = foundry.data.fields;
+  const type = s.type;
+  const bad = (why) => { throw new Error(`${s.namespace}.${s.key}: ${why}`); };
+  if (value === undefined) bad("no value given");
+  const choices = s.choices && typeof s.choices !== "function" ? s.choices : null;
+  if (choices) {
+    const keys = Array.isArray(choices) ? choices.map(String) : Object.keys(choices);
+    if (!keys.includes(String(value))) bad(`must be one of: ${keys.join(", ")}`);
+  }
+  if (type === Boolean || type instanceof fields.BooleanField) { if (typeof value !== "boolean") bad("must be true or false"); }
+  else if (type === Number || type instanceof fields.NumberField) {
+    if (typeof value !== "number" || !Number.isFinite(value)) bad("must be a number");
+    const { min, max } = s.range ?? type;
+    if (typeof min === "number" && value < min) bad(`must be at least ${min}`);
+    if (typeof max === "number" && value > max) bad(`must be at most ${max}`);
+  } else if (type === String || type instanceof fields.StringField) { if (typeof value !== "string") bad("must be text"); }
+  else if (type === Array) { if (!Array.isArray(value)) bad("must be a list"); }
+  else if (type === Object) { if (value === null || typeof value !== "object" || Array.isArray(value)) bad("must be an object"); }
+  if (type instanceof fields.DataField) {
+    const failure = type.validate(foundry.utils.deepClone(value));
+    if (failure) bad(String(failure.asError?.().message ?? failure.message ?? failure));
+  } else if (type?.prototype instanceof foundry.abstract.DataModel) {
+    new type(foundry.utils.deepClone(value), { strict: true });
+  }
+}
+
+const requiredModules = (module) => [...(module.relationships?.requires ?? [])].filter((r) => (r.type ?? "module") === "module").map((r) => r.id);
+
+/** What switching these modules would do; refuses anything that leaves a dependency unmet. */
+function planModules({ enable = [], disable = [] }) {
+  for (const id of [...enable, ...disable]) {
+    if (!game.modules.get(id)) throw new Error(`no module "${id}" is installed for this world`);
+  }
+  if (enable.some((id) => disable.includes(id))) throw new Error("a module is both enabled and disabled");
+  if (disable.includes(ID)) throw new Error("the bridge module cannot be switched off from outside");
+  const on = enable.filter((id) => !game.modules.get(id).active);
+  const off = disable.filter((id) => game.modules.get(id).active);
+  const after = new Set([...game.modules.values()].filter((m) => m.active).map((m) => m.id));
+  on.forEach((id) => after.add(id));
+  off.forEach((id) => after.delete(id));
+  for (const id of after) {
+    const missing = requiredModules(game.modules.get(id)).filter((need) => !after.has(need));
+    // only report what this change breaks or starts
+    if (missing.length && (on.includes(id) || missing.some((need) => off.includes(need)))) {
+      throw new Error(`"${id}" needs ${missing.join(", ")}: switch them together`);
+    }
+  }
+  return { on, off };
+}
+
+/** Validate everything, then describe it. Nothing is written here. */
+export function planConfiguration({ changes = [], modules = {} }) {
+  const planned = changes.map(({ module, key, value }) => {
+    assertChangeable(module, key);
+    const s = game.settings.settings.get(`${module}.${key}`);
+    if (!s) throw new Error(`no setting "${module}.${key}"`);
+    validate(s, value);
+    const now = current(module, key);
+    if (now.unreadable) throw new Error(`${module}.${key} cannot be read: ${now.unreadable}`);
+    return { module, key, name: text(s.name), scope: s.scope, before: now.value, after: value, ...(s.requiresReload ? { requiresReload: true } : {}) };
+  }).filter((c) => !foundry.utils.objectsEqual({ v: c.before }, { v: c.after }) || JSON.stringify(c.before) !== JSON.stringify(c.after));
+  const { on, off } = planModules(modules);
+  return { changes: planned, enabled: on, disabled: off };
+}
+
+export async function applyConfiguration(plan) {
+  const done = [];
+  try {
+    for (const c of plan.changes) {
+      await game.settings.set(c.module, c.key, foundry.utils.deepClone(c.after));
+      done.push(`${c.module}.${c.key}`);
+    }
+    if (plan.enabled.length || plan.disabled.length) {
+      const config = foundry.utils.deepClone(game.settings.get("core", "moduleConfiguration"));
+      for (const id of plan.enabled) config[id] = true;
+      for (const id of plan.disabled) config[id] = false;
+      await game.settings.set("core", "moduleConfiguration", config);
+    }
+  } catch (e) {
+    throw new Error(`${e.message} (settings applied before the failure: ${done.join(", ") || "none"})`);
+  }
+}
+
+export async function confirmConfiguration(plan, user, ms) {
+  const esc = foundry.utils.escapeHTML;
+  const show = (v) => esc(JSON.stringify(v) ?? "").slice(0, 200);
+  const t = (key, data) => game.i18n.format(`MOINENSMCP.Configure.${key}`, data);
+  const rows = [
+    ...plan.changes.map((c) => `<li><strong>${esc(c.module)}</strong> › ${esc(c.name ?? c.key)} (${esc(c.key)}): <code>${show(c.before)}</code> → <code>${show(c.after)}</code></li>`),
+    ...plan.enabled.map((id) => `<li>${t("Enable")}: <strong>${esc(game.modules.get(id).title)}</strong> (${esc(id)})</li>`),
+    ...plan.disabled.map((id) => `<li>${t("Disable")}: <strong>${esc(game.modules.get(id).title)}</strong> (${esc(id)})</li>`),
+  ];
+  let dialog, timer;
+  const answer = await foundry.applications.api.DialogV2.wait({
+    window: { title: t("Title") },
+    content: `<p>${t("Text", { user: esc(user.name) })}</p><ul style="max-height:50vh;overflow:auto">${rows.join("")}</ul>`,
+    buttons: [
+      { action: "yes", label: t("Yes"), icon: "fa-solid fa-check" },
+      { action: "no", label: t("No"), icon: "fa-solid fa-xmark", default: true },
+    ],
+    rejectClose: false,
+    render: (_event, app) => {
+      dialog = app;
+      timer ??= setTimeout(() => dialog.close(), ms);
+    },
+  });
+  clearTimeout(timer);
+  return answer === "yes";
+}

@@ -35,6 +35,9 @@ const PARTIAL_PATTERNS = [
   [/((?:api[_-]?key|client[_-]?secret|secret[_-]?key|access[_-]?token|auth[_-]?token|password|passwd)\\?["']?\s*[:=]\s*\\?["'`])[^"'`\\\r\n]{4,}(?=\\?["'`])/gi, `$1${REDACTED}`],
 ];
 
+/** Is this module setting a credential, judging by its name? */
+export const isSecretSetting = (key) => SETTING_KEY.test(key);
+
 export function createRedactor(initialSecrets = []) {
   const literals = new Set();
 
