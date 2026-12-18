@@ -1,4 +1,4 @@
-// The GM-client executor. It only writes actors, journals, their items and pages, and folders for them.
+// The GM-client executor: actor and journal writes here; settings, scenes, chat and combat in their own files.
 import { isAllowed, checkOp, checkFields, checkTemplate, expand } from "./guard.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";

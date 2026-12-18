@@ -1,0 +1,209 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setup } from "./harness.mjs";
+import { callTool } from "../src/server.mjs";
+import { COMBAT_TOOLS } from "../src/combat-tools.mjs";
+import { reads, writes } from "../../scripts/combat.mjs";
+
+/** A small stand-in for the parts of Foundry the handlers touch. */
+function foundryWorld({ yze = false, tactics = false } = {}) {
+  let next = 0;
+  const calls = [];
+  const actor = (name) => ({
+    id: `a-${name}`, name, type: "npc", statuses: new Set(), system: { derived: { health: { value: 3, max: 5 }, resolve: { value: 2, max: 2 } } },
+    async toggleStatusEffect(id, { active }) { if (active) this.statuses.add(id); else this.statuses.delete(id); },
+  });
+  const scene = { id: "s1", name: "Dock", active: true };
+  const tokens = ["Mark", "<b>Thug</b>"].map((name, i) => ({ id: `t${i}`, name, actorId: `a-${name}`, actor: actor(name), parent: scene, hidden: false }));
+  scene.tokens = tokens;
+  const combats = [];
+
+  const combatant = (combat, data) => {
+    const token = tokens.find((t) => t.id === data.tokenId);
+    return {
+      initiative: null, defeated: false, ...data, id: data._id ?? `c${++next}`, name: token.name, token, actor: token.actor,
+      async update(d) { Object.assign(this, d); },
+      toObject() { return { _id: this.id, tokenId: this.tokenId, sceneId: this.sceneId, actorId: this.actorId, hidden: this.hidden, defeated: this.defeated, initiative: this.initiative }; },
+    };
+  };
+  class Combat {
+    static async create(data) {
+      const c = Object.assign(new Combat(), { id: `k${++next}`, round: 0, turn: null, active: data.active, scene, flags: {}, combatants: [] });
+      combats.push(c);
+      return c;
+    }
+    get turns() { return this.combatants; }
+    get combatant() { return this.combatants[this.turn]; }
+    async createEmbeddedDocuments(_n, data) { const made = data.map((d) => combatant(this, d)); this.combatants.push(...made); return made; }
+    async deleteEmbeddedDocuments(_n, ids) { this.combatants = this.combatants.filter((c) => !ids.includes(c.id)); }
+    async startCombat() { calls.push("start"); this.round = 1; this.turn = 0; }
+    async nextTurn() { if (this.turn + 1 >= this.combatants.length) return this.nextRound(); this.turn++; }
+    async previousTurn() { calls.push("previousTurn"); if (this.turn === 0) return this.previousRound(); this.turn--; }
+    async nextRound() { this.round++; this.turn = 0; }
+    async previousRound() { calls.push("previousRound"); this.round--; this.turn = this.combatants.length - 1; }
+    getTimeDelta() { return 0; }
+    async update(d) { Object.assign(this, d); }
+    async setInitiative(id, v) { this.combatants.find((c) => c.id === id).initiative = v; }
+    async rollInitiative(ids) { for (const id of ids) await this.setInitiative(id, 7); }
+    async delete() { combats.splice(combats.indexOf(this), 1); }
+    async activate() { this.active = true; }
+  }
+
+  const active = new Set([...(yze ? ["yze-combat"] : []), ...(tactics ? ["invincible-plus-ultra"] : [])]);
+  globalThis.game = {
+    i18n: { lang: "pl" },
+    modules: { get: (id) => ({ active: active.has(id) }) },
+    scenes: [scene],
+    combats: Object.assign(combats, { get: (id) => combats.find((c) => c.id === id) }),
+  };
+  globalThis.getDocumentClass = () => Combat;
+  globalThis.CONFIG = { specialStatusEffects: { DEFEATED: "dead" }, statusEffects: [{ id: "fastAction" }] };
+  globalThis.foundry = { utils: { escapeHTML: (s) => s.replaceAll("<", "&lt;").replaceAll(">", "&gt;") } };
+  return { combats, tokens, calls };
+}
+
+async function make(options) {
+  const fake = foundryWorld(options);
+  const h = await setup();
+  const dialog = { answer: true, shown: [] };
+  h.socket().gmTab = true;
+  h.world.query = async (user, _name, data) => {
+    if (data.kind === "ping") return { allowEdits: true };
+    const ctx = { user: { name: "MCP" }, inTime() {}, confirm: async (title, rows) => { dialog.shown.push({ title, rows }); return dialog.answer; } };
+    try {
+      return structuredClone(await (reads[data.kind] ?? writes[data.kind])(data, ctx));
+    } catch (e) {
+      throw Object.assign(e, { code: "rejected" });
+    }
+  };
+  const call = async (name, args = {}) => {
+    const tool = COMBAT_TOOLS.find((t) => t.name === name);
+    if (!tool) return h.call(name, args);
+    const result = await callTool(h.world, tool, args);
+    const text = result.content[0].text;
+    return result.isError ? { error: text } : JSON.parse(text);
+  };
+  const started = async () => {
+    await call("combat_create", { all: true });
+    await call("combat_turn", { action: "start" });
+    return fake.combats[0];
+  };
+  return { ...fake, dialog, call, started };
+}
+
+test("create from tokens, read, and dry runs write nothing", async () => {
+  const { call, combats } = await make();
+  assert.equal((await call("combat_create", { all: true, dryRun: true })).nothingWritten, true);
+  assert.equal(combats.length, 0);
+  const made = await call("combat_create", { tokens: ["mark"] });
+  assert.equal(made.added.length, 1);
+  const added = await call("combat_add", { all: true });
+  assert.deepEqual(added.alreadyInCombat, ["Mark"]);
+  assert.equal(added.added.length, 1);
+  const out = await call("combat_get");
+  assert.deepEqual(out.combatants[0].actor.health, { value: 3, max: 5 });
+  assert.equal(out.system, "initiative");
+  assert.equal((await call("combat_list")).combats[0].combatants, 2);
+  await call("undo", { id: added.undoId });
+  assert.equal(combats[0].combatants.length, 1);
+});
+
+test("removed combatants come back with undo", async () => {
+  const { call, started } = await make();
+  const combat = await started();
+  const id = combat.combatants[0].id;
+  const out = await call("combat_remove", { combatants: ["Mark"] });
+  assert.equal(combat.combatants.length, 1);
+  await call("undo", { id: out.undoId });
+  assert.ok(combat.combatants.some((c) => c.id === id));
+});
+
+test("initiative is rolled, set and undone, unless changed since", async () => {
+  const { call, started } = await make();
+  const combat = await started();
+  const rolled = await call("combat_initiative", { roll: "missing" });
+  assert.equal(combat.combatants[0].initiative, 7);
+  await call("undo", { id: rolled.undoId });
+  assert.equal(combat.combatants[0].initiative, null);
+  const set = await call("combat_initiative", { set: [{ combatant: "Mark", value: 12 }] });
+  combat.combatants[0].initiative = 3;
+  assert.match((await call("undo", { id: set.undoId })).error, /changed since/);
+});
+
+test("turns move and go back exactly, also over a round", async () => {
+  const { call, started } = await make();
+  const combat = await started();
+  assert.match((await call("combat_turn", { action: "start" })).error, /already started/);
+  combat.turn = 1;
+  const next = await call("combat_turn", { action: "next_turn" });
+  assert.deepEqual([combat.round, combat.turn], [2, 0]);
+  await call("undo", { id: next.undoId });
+  assert.deepEqual([combat.round, combat.turn], [1, 1]);
+});
+
+test("card initiative goes back a round with its own method", async () => {
+  const { call, started, calls } = await make({ yze: true });
+  const combat = await started();
+  const next = await call("combat_turn", { action: "next_round" });
+  await call("undo", { id: next.undoId });
+  assert.ok(calls.includes("previousRound"));
+  assert.deepEqual([combat.round, combat.turn], [1, 0]);
+});
+
+test("a tactical combat keeps its cards and goes back through its engine", async () => {
+  const { call, started, calls } = await make({ tactics: true });
+  const combat = await started();
+  combat.flags = { "invincible-plus-ultra": { tactics: { state: "{}" } } };
+  assert.match((await call("combat_initiative", { roll: "missing" })).error, /cards/);
+  assert.match((await call("combat_turn", { action: "previous_round" })).error, /cannot go back/);
+  const next = await call("combat_turn", { action: "next_turn" });
+  await call("undo", { id: next.undoId });
+  assert.ok(calls.includes("previousTurn"));
+  assert.equal(combat.turn, 0);
+});
+
+test("a turn the rules refuse is reported and leaves nothing to undo", async () => {
+  const { call, started } = await make();
+  const combat = await started();
+  combat.nextTurn = async () => {};
+  const out = await call("combat_turn", { action: "next_turn" });
+  assert.equal(out.changed, false);
+  assert.equal(out.undoId, undefined);
+});
+
+test("hidden and defeated are set on combatant and actor, and undone", async () => {
+  const { call, started } = await make();
+  const combat = await started();
+  const c = combat.combatants[0];
+  const out = await call("combat_combatant", { combatants: ["Mark"], hidden: true, defeated: true });
+  assert.deepEqual([c.hidden, c.defeated, c.actor.statuses.has("dead")], [true, true, true]);
+  await call("undo", { id: out.undoId });
+  assert.deepEqual([c.hidden, c.defeated, c.actor.statuses.has("dead")], [false, false, false]);
+});
+
+test("ending needs the Gamemaster, and names are escaped in the dialog", async () => {
+  const { call, started, combats, dialog } = await make({ yze: true });
+  const combat = await started();
+  combat.combatants[0].actor.statuses.add("fastAction");
+  const actor = combat.combatants[0].actor;
+  dialog.answer = false;
+  assert.match((await call("combat_end", { combat: combat.id })).error, /not confirmed/);
+  assert.equal(combats.length, 1);
+  assert.ok(!dialog.shown[0].rows.join("").includes("<b>"));
+  assert.match(dialog.shown[0].title, /zakończyć/);
+  dialog.answer = true;
+  assert.equal((await call("combat_end", { combat: combat.id })).ok, true);
+  assert.equal(combats.length, 0);
+  assert.equal(actor.statuses.has("fastAction"), false);
+});
+
+test("undoing a new combat asks, and refuses once it has started", async () => {
+  const { call, combats, dialog } = await make();
+  const made = await call("combat_create", { all: true });
+  await call("combat_turn", { action: "start" });
+  assert.match((await call("undo", { id: made.undoId })).error, /started since/);
+  combats[0].round = 0;
+  assert.equal((await call("undo", { id: made.undoId })).ok, true);
+  assert.equal(combats.length, 0);
+  assert.equal(dialog.shown.length, 1);
+});

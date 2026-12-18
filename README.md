@@ -125,6 +125,17 @@ Klucze i hasła są w odczycie zasłonięte i nie da się ich zmieniać. Nie mo�
 samego mostka ani uprawnień graczy. Ustawienia „dla tej przeglądarki” to te z karty MG, która
 odpowiada serwerowi.
 
+## Sceny, czat i walka
+
+- **Sceny:** `scene_list`, `scene_get` (bez karty MG), `scene_set`, `scene_activate`. To, co gracze zobaczą
+  od razu (aktywna lub oglądana scena, aktywacja), oraz zmiany geometrii i tła pod ustawionymi obiektami
+  MG zatwierdza w Foundry. Tworzenie scen oraz edycja tokenów, ścian i świateł nie są obsługiwane.
+- **Czat:** `chat_read` (bez karty MG), `chat_send`, `chat_roll`. Wszystko, co dostałby gracz, MG
+  zatwierdza w Foundry; wiadomości tylko do MG idą od razu. Cudze szepty i ukryte rzuty nie są widoczne.
+- **Walka:** `combat_list`, `combat_get`, `combat_create`, `combat_add`, `combat_remove`,
+  `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
+  cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).

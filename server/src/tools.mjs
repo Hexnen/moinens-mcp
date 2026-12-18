@@ -1,4 +1,5 @@
 // Read-only tools. Each handler is a pure function of the world cache (plus compendium reads).
+import { visibleMessage } from "./chat-visibility.mjs";
 import { htmlToText, looksLikeHtml, fold, matcher, snippet, paginate, sliceText, prune } from "./text.mjs";
 
 export class ToolError extends Error {}
@@ -17,7 +18,10 @@ const EMBEDDED = {
 
 /* ---------- helpers ---------- */
 
-const all = (world, type) => [...world.docs.get(type).values()];
+const all = (world, type) => {
+  const docs = [...(world.docs.get(type)?.values() ?? [])];
+  return type === "ChatMessage" ? docs.map((m) => visibleMessage(world, m)).filter(Boolean) : docs;
+};
 
 export function folderPath(folders, id) {
   const names = [];
@@ -150,6 +154,7 @@ async function byUuid(world, uuid) {
     type = parts[0];
     if (!world.docs.has(type)) throw new ToolError(`unsupported document type "${type}"`);
     doc = world.docs.get(type).get(parts[1]);
+    if (type === "ChatMessage" && doc) doc = visibleMessage(world, doc);
     rest = parts.slice(2);
   }
   if (!doc) throw new ToolError(`no document "${uuid}"`);
