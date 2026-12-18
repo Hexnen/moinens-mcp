@@ -1,7 +1,7 @@
 // Connection config lives outside Foundry's Data folder (which is served without login).
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** Where config and the undo journal live: never under Foundry's Data folder. */
 export const homeDir = (env = process.env) => env.MOINENS_MCP_HOME || join(homedir(), ".moinens-mcp");
@@ -32,6 +32,13 @@ export function parseConfig(json, name) {
     password: String(c.password ?? ""),
     allowUnsupportedVersion: !!c.allowUnsupportedVersion,
     readOnly: !!c.readOnly,
+    filesDir: resolve(c.filesDir || join(homeDir(), "files")),
+    localData: c.localData ? resolve(c.localData) : "",
+    foundryApp: c.foundryApp || "C:\\Program Files\\Foundry Virtual Tabletop\\resources\\app",
+    adminPassword: String(c.adminPassword ?? ""),
+    newWorldPassword: String(c.newWorldPassword ?? ""),
+    allowOverwrite: c.allowOverwrite === true,
+    allowWorldPush: c.allowWorldPush === true,
     confirmSeconds: Math.min(45, Math.max(3, Number(c.confirmSeconds) || 45)),
   };
 }

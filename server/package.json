@@ -1,7 +1,7 @@
 {
   "name": "moinens-mcp-server",
-  "version": "0.2.0",
-  "description": "MCP server for Foundry VTT v14: reading, and editing actors and journals",
+  "version": "0.3.0",
+  "description": "MCP server for Foundry VTT v14: reading, editing actors and journals, files and world copies",
   "type": "module",
   "private": true,
   "bin": {

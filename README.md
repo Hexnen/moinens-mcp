@@ -79,6 +79,41 @@ Zmiany: `journal_create`, `journal_update`, `journal_move`, `journal_ownership`,
 | aktorzy: tworzenie, edycja, przenoszenie | nie | tak |
 | usuwanie (też stron i przedmiotów) | nie | po kliknięciu „Usuń” przez MG |
 
+## Pliki i kopia świata
+
+`files_list`, `files_download`, `files_upload`, `files_mkdir`, `world_pull`, `world_push`.
+
+Pliki lokalne serwer czyta i zapisuje tylko w jednym folderze (`filesDir`, domyślnie
+`~/.moinens-mcp/files`). Wysyłka plików i tworzenie folderów na hoście wymagają włączonych zmian
+(punkt 4). Do `modules/`, `systems/` i baz światów serwer nie zapisuje. Foundry nie pozwala
+usuwać ani przenosić plików.
+
+Dodatkowe pola połączenia:
+
+| pole | znaczenie |
+|---|---|
+| `filesDir` | folder na pobrane i wysyłane pliki |
+| `localData` | folder danych Foundry na tym PC (ten, który zawiera `Data/`); potrzebny do kopii światów |
+| `foundryApp` | `resources/app` Foundry, jeśli jest gdzie indziej niż w `C:\Program Files` |
+| `allowOverwrite` | `true`: `files_upload` może nadpisywać pliki na hoście |
+| `allowWorldPush` | `true`: włącza `world_push` |
+| `adminPassword` | hasło administratora hosta, tylko dla `world_push` |
+| `newWorldPassword` | hasło MG nowego świata na hoście (co najmniej 8 znaków) |
+
+**`world_pull`** (host → PC) kopiuje uruchomiony świat: dokumenty z tymi samymi id, pliki świata
+i brakujące zasoby, na które wskazują dokumenty. Istniejący świat lokalny zastępuje tylko
+z `replace: true`, a poprzedni przenosi do `_mcp-backups/`. **Haseł nie da się skopiować: po
+pierwszym uruchomieniu kopii wszyscy użytkownicy mają puste hasła.** Modułów i systemu nie kopiuje.
+
+**`world_push`** (PC → host) tworzy na hoście **nowy** świat z zamkniętego świata lokalnego.
+Istniejącego nie da się nadpisać, a na hoście nie może działać żaden świat. Domyślnie to tylko
+podgląd (`dryRun`). Użytkownicy i hasła nie są wysyłane, daty i autorzy zmian są nowi. Przez chwilę
+po utworzeniu nowy MG ma puste hasło; serwer ustawia je od razu, a jeśli mu się nie uda, każe
+zatrzymać świat.
+
+Magazyn kluczy API modułu moinens-ai-gen nigdy nie jest przenoszony. Kopia świata zawiera
+natomiast ustawienia, w których inne moduły mogą trzymać swoje klucze.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).
@@ -97,7 +132,7 @@ Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 osta
 
 ## Ograniczenia
 
-- Zmieniać można tylko aktorów i dzienniki (oraz ich foldery).
+- W działającym świecie zmieniać można tylko aktorów i dzienniki (oraz ich foldery).
 - Widać wartości zapisane, bez tych, które system wylicza w przeglądarce.
 - Kompendia przeszukiwane są po nazwach i nigdy nie są zapisywane.
 - Strony w Markdown można tylko zastąpić w całości.

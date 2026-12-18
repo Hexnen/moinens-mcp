@@ -23,6 +23,7 @@ export class World {
   #config;
   #connect;
   #socket = null;
+  #sessionId = null;
   #ready = null;
   #retry = null;
   #retryDelay = 1000;
@@ -35,9 +36,10 @@ export class World {
   constructor(config, { connect = login, log = () => {}, dumpRetryMs = 1000 } = {}) {
     this.#dumpRetryMs = dumpRetryMs;
     this.#config = config;
+    this.config = config;
     this.#connect = connect;
     this.log = log;
-    this.redactor = createRedactor([config.password]);
+    this.redactor = createRedactor([config.password, config.adminPassword, config.newWorldPassword]);
     this.docs = new Map(Object.keys(COLLECTIONS).map((t) => [t, new Map()]));
     this.packs = new Map();
     this.users = new Map();
@@ -71,6 +73,7 @@ export class World {
       socket = session.socket;
       if (this.#closed) throw new FoundryError("unreachable", "server is shutting down");
       this.#socket = socket;
+      this.#sessionId = session.sessionId;
       this.#dirty.clear();
       this.#dirtyPacks.clear();
       this.#listen(socket); // before "world", so changes made during the dump are not lost
@@ -312,6 +315,12 @@ export class World {
     if (!pack) return null;
     const [doc] = await this.#get(pack.type, { pack: packId, query: { _id: id } });
     return doc ? this.redactor.data(doc) : null;
+  }
+
+  /** The logged in socket and HTTP session, for file transfers and whole-world reads. */
+  connection() {
+    if (!this.#socket) throw new FoundryError("unreachable", "not connected to Foundry");
+    return { socket: this.#socket, sessionId: this.#sessionId, url: this.#config.url };
   }
 
   close() {

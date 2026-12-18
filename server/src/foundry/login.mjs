@@ -21,7 +21,7 @@ async function http(url, init) {
   }
 }
 
-function openSocket(baseUrl, sessionId) {
+export function openSocket(baseUrl, sessionId) {
   const url = new URL(baseUrl);
   const prefix = url.pathname.replace(/\/$/, "");
   return new Promise((resolve, reject) => {
@@ -49,6 +49,8 @@ function openSocket(baseUrl, sessionId) {
 
 export function request(socket, event, ...args) {
   return new Promise((resolve, reject) => {
+    // socket.io would buffer the message and the "disconnect" event has already passed
+    if (socket.connected === false) return reject(new FoundryError("unreachable", "connection to Foundry lost"));
     const done = (fn, value) => {
       clearTimeout(timer);
       socket.off("disconnect", onDisconnect);
@@ -61,7 +63,7 @@ export function request(socket, event, ...args) {
   });
 }
 
-async function newSession(base) {
+export async function newSession(base) {
   const response = await http(`${base}/join`);
   const match = response.headers.getSetCookie().join(";").match(/session=([^;]+)/);
   if (!match) throw new FoundryError("protocol", `no session cookie from /join (HTTP ${response.status})`);
@@ -111,5 +113,5 @@ export async function login(config) {
     socket.close();
     throw new FoundryError("auth", "the socket session is not bound to the user after login");
   }
-  return { socket, userId, status };
+  return { socket, userId, status, sessionId };
 }
