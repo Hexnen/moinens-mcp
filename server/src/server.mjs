@@ -15,7 +15,7 @@ export async function callTool(world, tool, args) {
   try {
     await world.sync();
     const value = await tool.run(world, args ?? {});
-    return { content: [{ type: "text", text: world.redactor.text(fit(value)) }] };
+    return { content: [{ type: "text", text: world.redactor.text(fit(world.redactor.data(value))) }] };
   } catch (e) {
     return { isError: true, content: [{ type: "text", text: world.redactor.text(String(e?.message ?? e)) }] };
   }

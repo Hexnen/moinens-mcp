@@ -55,7 +55,7 @@ export function request(socket, event, ...args) {
       fn(value);
     };
     const onDisconnect = () => done(reject, new FoundryError("unreachable", "connection to Foundry lost"));
-    const timer = setTimeout(() => done(reject, new FoundryError("protocol", `no reply to "${event}" within 60 s`)), 60_000);
+    const timer = setTimeout(() => done(reject, new FoundryError("no-answer", `no reply to "${event}" within 60 s`)), 60_000);
     socket.on("disconnect", onDisconnect);
     socket.emit(event, ...args, (response) => done(resolve, response));
   });

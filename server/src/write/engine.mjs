@@ -81,18 +81,26 @@ export class Writer {
     return changes;
   }
 
-  /** One change at a time: the recorded before/after must belong to this change alone. */
-  run(plan) {
-    const next = this.#queue.then(() => this.#run(plan));
+  #serial(job) {
+    const next = this.#queue.then(job);
     this.#queue = next.catch(() => {});
     return next;
+  }
+
+  /** One change at a time: the recorded before/after must belong to this change alone. A plan given as a
+   *  function is also built inside the queue, so it never starts from what the previous change replaces. */
+  run(plan) {
+    return this.#serial(async () => {
+      if (typeof plan !== "function") return this.#run(plan);
+      await this.world.sync();
+      return this.#run(await plan());
+    });
   }
 
   async #run({ tool, title, ops, dryRun = false, extra = {}, undoes }) {
     await this.assertAllowed();
     if (!ops.length) throw new WriteError("nothing to change");
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
-    const before = await this.#snapshot(refs);
     const deletes = ops.some((op) => op.action === "delete");
     let gm = null;
     if (deletes || ops.some((op) => rootOf(op).type === "Actor")) {
@@ -105,6 +113,18 @@ export class Writer {
       if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
     }
 
+    const requestId = this.history.newId();
+    const confirmMs = this.config.confirmSeconds * 1000;
+    // ask first, look afterwards: whatever others change while the dialog is open is not part of this change
+    if (deletes && !dryRun) {
+      try {
+        await this.world.query(gm.userId, QUERY, { kind: "confirm", ops, requestId, confirmMs }, confirmMs + 7000);
+      } catch (e) {
+        throw new WriteError(`nothing was deleted: ${e.message}`);
+      }
+    }
+    const before = await this.#snapshot(refs);
+
     if (dryRun) {
       let resolved = ops;
       if (gm) resolved = (await this.world.query(gm.userId, QUERY, { kind: "write", ops, dryRun: true, requestId: randomId() }, this.timeouts.write)).ops;
@@ -113,18 +133,19 @@ export class Writer {
     }
 
     const entry = {
-      id: this.history.newId(), time: new Date().toISOString(), tool, title, status: "pending",
+      id: requestId, time: new Date().toISOString(), tool, title, status: "pending",
       ...(undoes ? { undoes } : {}),
       targets: refs.map((r) => ({ type: r.type, id: r.id, before: before.get(rootKey(r)) })),
     };
+    // kept in case the outcome is never seen: undo must not take somebody else's later edit for ours
+    const expected = applyOps(before, ops);
+    for (const [i, r] of refs.entries()) entry.targets[i].expected = expected.get(rootKey(r));
     this.history.save(this.scope, entry);
 
     let error = null;
     try {
       if (gm) {
-        const confirmMs = this.config.confirmSeconds * 1000;
-        const timeout = deletes ? confirmMs + 7000 : this.timeouts.write;
-        await this.world.query(gm.userId, QUERY, { kind: "write", ops, requestId: entry.id, confirmMs }, timeout);
+        await this.world.query(gm.userId, QUERY, { kind: "write", ops, requestId: entry.id }, this.timeouts.write);
       } else {
         for (const op of ops) await this.#direct(op, false);
       }
@@ -133,7 +154,7 @@ export class Writer {
     }
 
     const after = await this.#snapshot(refs);
-    const unknown = error?.code === "no-answer";
+    const unknown = error?.code === "no-answer" || error?.code === "unreachable";
     // without an answer the change may still be on its way: leave "after" open, undo then takes what it finds
     if (!unknown) for (const [i, r] of refs.entries()) entry.targets[i].after = after.get(rootKey(r));
     const changes = this.#report(before, after);
@@ -191,22 +212,30 @@ export class Writer {
     }));
   }
 
-  async undo({ id, force = false, dryRun = false } = {}) {
+  undo(args) {
+    return this.#serial(() => this.#undo(args));
+  }
+
+  async #undo({ id, force = false, dryRun = false } = {}) {
+    await this.world.sync();
     await this.assertAllowed();
     const entries = this.history.list(this.scope);
     const entry = id ? entries.find((e) => e.id === id) : entries.find((e) => !e.undone && !e.undoes);
     if (!entry) throw new WriteError(id ? `no change "${id}" in the history of this world` : "nothing to undo");
     if (entry.undone && !force) throw new WriteError(`change ${entry.id} is already undone`);
     const current = await this.#snapshot(entry.targets);
-    // a change that never reported back (crash, timeout): what is there now counts as its result
-    const targets = entry.targets.map((t) => ("after" in t ? t : { ...t, after: current.get(rootKey(t)) }));
+    // a change that never reported back (crash, timeout): what it asked for counts as its result
+    const targets = entry.targets.map((t) => ("after" in t ? t : { ...t, after: t.expected }));
     const { ops, conflicts } = undoOps(targets, current);
     if (conflicts.length && !force) throw new WriteError(`not undone, somebody changed it since: ${conflicts.join("; ")}. Pass force: true to overwrite.`);
-    if (!ops.length) return { ok: true, note: "nothing to undo, the documents already look as before" };
+    if (!ops.length) {
+      if (!dryRun) this.history.save(this.scope, { ...entry, undone: true }); // or it stays "the latest" forever
+      return { ok: true, note: `nothing to undo for ${entry.id}, the documents already look as before` };
+    }
     // folders are made first and removed last
     const rank = (op) => (op.type !== "Folder" ? 1 : op.action === "delete" ? 2 : 0);
     ops.sort((a, b) => rank(a) - rank(b));
-    const result = await this.run({ tool: "undo", title: `undo ${entry.title}`, ops, dryRun, undoes: entry.id });
+    const result = await this.#run({ tool: "undo", title: `undo ${entry.title}`, ops, dryRun, undoes: entry.id });
     if (!dryRun && result.ok) {
       entry.undone = true;
       this.history.save(this.scope, entry);

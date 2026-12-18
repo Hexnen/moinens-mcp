@@ -104,6 +104,10 @@ function editPage(world, page, edit) {
       html = toHtml(edit.content);
     } else if (markdown) throw new ToolError(`page "${page.name}" is written in Markdown: only a full "content" (HTML) replacement is supported`);
     if (edit.find !== undefined) {
+      // whether a fragment is found must not depend on text the model may not see: that would spell it out
+      if (world.redactor.text(html) !== html) {
+        throw new ToolError(`page "${page.name}" holds something that looks like a credential; find/replace is off for it. Use append, or ask the user to edit it.`);
+      }
       const parts = html.split(edit.find);
       if (!edit.find || parts.length !== 2) {
         throw new ToolError(`"find" must occur exactly once in page "${page.name}" (found ${edit.find ? parts.length - 1 : 0}); read it with journal_get html: true`);
@@ -133,7 +137,9 @@ const newItem = object({
 });
 
 const noRedacted = (a) => {
-  if (JSON.stringify(a).includes(REDACTED)) throw new ToolError(`the text "${REDACTED}" hides a secret you have not seen; writing it back would destroy the original`);
+  const text = JSON.stringify(a);
+  if (text.includes(REDACTED)) throw new ToolError(`the text "${REDACTED}" hides a secret you have not seen; writing it back would destroy the original`);
+  if (/… \[\d+ chars total\]/.test(text)) throw new ToolError('the text ends in a "chars total" marker: it was shortened when you read it, writing it back would cut the original. Read the whole value first.');
 };
 
 function writeTool(name, title, description, input, plan, more = {}) {
@@ -141,8 +147,7 @@ function writeTool(name, title, description, input, plan, more = {}) {
     name, title, description, input, write: true, ...more,
     async run(world, a) {
       noRedacted(a);
-      const { ops, extra } = await plan(world, a);
-      return world.writer.run({ tool: name, ops, dryRun: !!a.dryRun, extra });
+      return world.writer.run(async () => ({ tool: name, ...(await plan(world, a)), dryRun: !!a.dryRun }));
     },
   };
 }

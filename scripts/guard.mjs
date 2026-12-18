@@ -43,6 +43,7 @@ export function expand(data) {
   const out = {};
   for (const [key, value] of Object.entries(data)) {
     const parts = key.split(".");
+    if (parts.some((p) => /^(__proto__|constructor|prototype)$/.test(p))) throw new Error(`key "${key}" is not allowed`);
     let node = out;
     for (const part of parts.slice(0, -1)) node = node[part] = isPlain(node[part]) ? node[part] : {};
     const last = parts.at(-1);

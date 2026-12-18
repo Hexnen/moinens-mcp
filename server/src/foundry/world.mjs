@@ -174,6 +174,8 @@ export class World {
     // A dry run sent without broadcast:false reaches other clients but changes nothing.
     if (error || operation.dryRun || !Array.isArray(result)) return;
     if (type === "User") return this.#applyUsers(action, result);
+    // a key saved after we connected must be recognised too
+    if (type === "Setting") return this.redactor.learnFromSettings(result.filter((s) => s?.key));
     if (operation.pack) {
       this.#dirtyPacks.add(operation.pack);
       return;

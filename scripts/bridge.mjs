@@ -169,6 +169,7 @@ function describe(type, subtype) {
 
 export function createBridge(page) {
   const seen = new Map();   // requestId -> result, so a repeated request never writes twice
+  const approved = new Map(); // requestId -> the exact ops whose deletions the Gamemaster agreed to
   let queue = Promise.resolve();
 
   // never write once the asker has given up: it would report "not done" for something that then happens
@@ -176,13 +177,28 @@ export function createBridge(page) {
     if (Date.now() > deadline) throw new Error("the request waited too long and was not applied");
   };
 
-  async function write(data, user, deadline) {
+  const editsOn = () => {
     if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
+  };
+
+  async function confirm(data, user) {
+    editsOn();
+    const asked = JSON.stringify(data.ops); // before prepare, which fills in the ops
+    const ops = await prepare(data.ops ?? []);
+    const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
+    if (!await confirmDeletes(ops, user, ms)) throw new Error("deletion was not confirmed by the Gamemaster");
+    approved.set(data.requestId, asked);
+    return { confirmed: true };
+  }
+
+  async function write(data, user, deadline) {
+    editsOn();
+    const asked = JSON.stringify(data.ops);
     const ops = await prepare(data.ops ?? []);
     if (data.dryRun) return { ops };
     if (ops.some((o) => o.action === "delete")) {
-      const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
-      if (!await confirmDeletes(ops, user, ms)) throw new Error("deletion was not confirmed by the Gamemaster");
+      if (approved.get(data.requestId) !== asked) throw new Error("deletion was not confirmed by the Gamemaster");
+      approved.delete(data.requestId);
     }
     inTime(deadline);
     let done = 0;
@@ -205,12 +221,12 @@ export function createBridge(page) {
       return { version: game.modules.get(ID).version, allowEdits: game.settings.get(ID, "allowEdits"), gm: game.user.name };
     }
     if (data?.kind === "schema") return describe(data.type, data.subtype);
-    if (data?.kind !== "write" || !data.requestId) throw new Error("unknown request");
+    if (!["write", "confirm"].includes(data?.kind) || !data.requestId) throw new Error("unknown request");
     // writing twice is worse than not writing: check again right before
     if (!await page.confirm()) return new Promise(() => {});
-    const key = `${data.requestId}${data.dryRun ? ":dry" : ""}`;
+    const key = `${data.requestId}:${data.kind}${data.dryRun ? ":dry" : ""}`;
     if (!seen.has(key)) {
-      const result = queue.then(() => write(data, user, deadline));
+      const result = queue.then(() => (data.kind === "confirm" ? confirm(data, user) : write(data, user, deadline)));
       queue = result.catch(() => {});
       seen.set(key, result);
       if (seen.size > 200) seen.delete(seen.keys().next().value);

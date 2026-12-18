@@ -45,6 +45,7 @@ export function resolve(list, ref, what) {
   const byId = list.find((d) => d._id === ref);
   if (byId) return byId;
   const key = fold(ref);
+  if (!key.trim()) throw new ToolError(`no ${what} given`);
   let hits = list.filter((d) => fold(d.name) === key);
   if (!hits.length) hits = list.filter((d) => fold(d.name).includes(key));
   if (hits.length === 1) return hits[0];

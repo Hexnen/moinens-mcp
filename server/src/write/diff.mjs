@@ -145,9 +145,8 @@ export function undoOps(targets, current) {
         undoChildren(childType, { type, id }, before[key] ?? [], after[key] ?? [], now[key] ?? [], ops, conflicts);
         continue;
       }
-      if (same(now[key], before[key])) continue;
-      if (!same(now[key], after[key])) conflicts.push(`${ref}.${key} was changed again since`);
-      data[key] = before[key] ?? null;
+      const value = revert(before[key], after[key], now[key], `${ref}.${key}`, conflicts);
+      if (!same(value, now[key])) data[key] = value ?? null;
     }
     if (Object.keys(data).length) ops.push({ action: "update", type, id, parent: null, data, replace: true, restore: true });
   }
@@ -160,11 +159,49 @@ function undoChildren(type, parent, before, after, now, ops, conflicts) {
     const was = a.get(id), became = b.get(id), is = c.get(id);
     if (same(was, became) || same(is, was)) continue;
     const ref = `${parent.type}.${parent.id}.${type}.${id}`;
-    if (!same(is, became)) conflicts.push(`${ref} was changed again since`);
-    if (!was) { if (is) ops.push({ action: "delete", type, id, parent }); continue; }
-    if (!is) { ops.push({ action: "create", type, id, parent, data: was, restore: true }); continue; }
+    if (!was) {
+      if (!is) continue;
+      if (!same(is, became)) conflicts.push(`${ref} was changed again since`);
+      ops.push({ action: "delete", type, id, parent });
+      continue;
+    }
+    if (!is) {
+      if (became) conflicts.push(`${ref} was deleted since`);
+      ops.push({ action: "create", type, id, parent, data: was, restore: true });
+      continue;
+    }
+    if (!became) conflicts.push(`${ref} exists again with other content`);
     const data = {};
-    for (const key of Object.keys(was)) if (key !== "_id" && !IGNORED.has(key) && !same(was[key], is[key])) data[key] = was[key];
-    ops.push({ action: "update", type, id, parent, data, replace: true, restore: true });
+    for (const key of new Set([...Object.keys(was), ...Object.keys(became ?? {})])) {
+      if (key === "_id" || IGNORED.has(key) || (became && same(was[key], became[key]))) continue;
+      const value = became ? revert(was[key], became[key], is[key], `${ref}.${key}`, conflicts) : was[key];
+      if (!same(value, is[key])) data[key] = value ?? null;
+    }
+    if (Object.keys(data).length) ops.push({ action: "update", type, id, parent, data, replace: true, restore: true });
   }
+}
+
+/** `is` with only what the change (was -> became) touched put back; other people's edits next to it stay. */
+function revert(was, became, is, path, conflicts) {
+  if (same(was, became) || same(is, was)) return is;
+  const byId = (list) => new Map(list.map((e) => [e._id, e]));
+  if (isPlain(was) && isPlain(became) && isPlain(is)) {
+    const out = { ...is };
+    for (const key of new Set([...Object.keys(was), ...Object.keys(became)])) {
+      if (IGNORED.has(key)) continue;
+      const value = revert(was[key], became[key], is[key], `${path}.${key}`, conflicts);
+      if (value === undefined) delete out[key];
+      else out[key] = value;
+    }
+    return out;
+  }
+  if ([was, became, is].every(isCollection) && was.length + became.length) {
+    const [a, b, c] = [was, became, is].map(byId);
+    return [...new Set([...c.keys(), ...a.keys()])].flatMap((id) => {
+      const value = revert(a.get(id), b.get(id), c.get(id), `${path}.${id}`, conflicts);
+      return value === undefined ? [] : [value];
+    });
+  }
+  if (!same(is, became)) conflicts.push(`${path} was changed again since`);
+  return was;
 }
