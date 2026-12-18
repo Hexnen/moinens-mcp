@@ -1,0 +1,7 @@
+{
+  "default": "local",
+  "connections": {
+    "local": { "url": "http://localhost:30000", "user": "MCP", "password": "PUT-THE-PASSWORD-HERE" },
+    "remote": { "url": "https://foundry.example.com", "user": "MCP", "password": "PUT-THE-PASSWORD-HERE" }
+  }
+}

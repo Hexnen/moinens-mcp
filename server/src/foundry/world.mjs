@@ -1,0 +1,276 @@
+// In-memory copy of the world, kept current from socket broadcasts. Read-only: the only events this
+// sends are "world", "getUserActivity" and modifyDocument with action "get".
+import { login, request, FoundryError } from "./login.mjs";
+import { createRedactor } from "../redact.mjs";
+
+/** Document type -> key in the "world" dump. Setting and User are deliberately not here. */
+export const COLLECTIONS = {
+  Actor: "actors",
+  Item: "items",
+  JournalEntry: "journal",
+  Scene: "scenes",
+  RollTable: "tables",
+  Playlist: "playlists",
+  ChatMessage: "messages",
+  Macro: "macros",
+  Cards: "cards",
+  Combat: "combats",
+  Folder: "folders",
+};
+
+export class World {
+  #config;
+  #connect;
+  #socket = null;
+  #ready = null;
+  #retry = null;
+  #retryDelay = 1000;
+  #closed = false;
+  #dirty = new Map();       // type -> Set of ids to re-read
+  #dirtyPacks = new Set();
+  #refreshing = Promise.resolve();
+  #dumpRetryMs;
+
+  constructor(config, { connect = login, log = () => {}, dumpRetryMs = 1000 } = {}) {
+    this.#dumpRetryMs = dumpRetryMs;
+    this.#config = config;
+    this.#connect = connect;
+    this.log = log;
+    this.redactor = createRedactor([config.password]);
+    this.docs = new Map(Object.keys(COLLECTIONS).map((t) => [t, new Map()]));
+    this.packs = new Map();
+    this.users = new Map();
+    this.info = null;
+    this.lastError = null;
+  }
+
+  get connected() {
+    return !!this.#socket?.connected && !!this.info;
+  }
+
+  /** Connect if needed, then bring changed documents up to date. Call before every read. */
+  async sync() {
+    if (!this.connected) await this.#start();
+    await this.#refresh();
+    return this;
+  }
+
+  #start() {
+    if (this.#closed) return Promise.reject(new FoundryError("unreachable", "server is shutting down"));
+    this.#ready ??= this.#load().finally(() => { this.#ready = null; });
+    return this.#ready;
+  }
+
+  async #load() {
+    clearTimeout(this.#retry);
+    this.#drop();
+    let socket;
+    try {
+      const session = await this.#connect(this.#config);
+      socket = session.socket;
+      if (this.#closed) throw new FoundryError("unreachable", "server is shutting down");
+      this.#socket = socket;
+      this.#dirty.clear();
+      this.#dirtyPacks.clear();
+      this.#listen(socket); // before "world", so changes made during the dump are not lost
+      const dump = await this.#dump(socket);
+      this.#ingest(dump, session);
+      socket.emit("getUserActivity");
+      this.lastError = null;
+      this.#retryDelay = 1000;
+      this.log(`connected: world "${this.info.world.id}", Foundry ${this.info.version}`);
+    } catch (e) {
+      socket?.close();
+      if (this.#socket === socket) this.#socket = null;
+      this.info = null;
+      this.lastError = e.message;
+      // Never hammer the login with a bad password or an unsupported version: wait for the next request.
+      if (e.code !== "auth" && e.code !== "version") this.#scheduleRetry();
+      throw e;
+    }
+  }
+
+  /** Right after a server start Foundry can fail to build the dump (it answers {}), so try a few times. */
+  async #dump(socket) {
+    for (let attempt = 1; ; attempt++) {
+      const dump = await request(socket, "world");
+      if (dump?.world) return dump;
+      if (attempt >= 5) throw new FoundryError("protocol", "Foundry returned no world data for this user; try again shortly");
+      await new Promise((r) => setTimeout(r, this.#dumpRetryMs * attempt));
+    }
+  }
+
+  #scheduleRetry() {
+    if (this.#closed) return;
+    clearTimeout(this.#retry);
+    this.#retry = setTimeout(() => { this.#start().catch(() => {}); }, this.#retryDelay);
+    this.#retry.unref?.();
+    this.#retryDelay = Math.min(this.#retryDelay * 2, 30_000);
+  }
+
+  #drop() {
+    const socket = this.#socket;
+    this.#socket = null;
+    this.info = null;
+    socket?.close();
+  }
+
+  #lost(socket, why) {
+    if (this.#socket !== socket) return;
+    this.log(`disconnected: ${why}`);
+    this.lastError = `connection lost (${why})`;
+    this.#drop();
+    this.#scheduleRetry();
+  }
+
+  #ingest(dump, { userId, status }) {
+    this.redactor.learnFromSettings(dump.settings);
+    for (const [type, key] of Object.entries(COLLECTIONS)) {
+      this.docs.set(type, new Map((dump[key] ?? []).map((d) => [d._id, this.redactor.data(d)])));
+    }
+    this.packs = new Map((dump.packs ?? []).map((p) => {
+      const id = p.id ?? `${p.packageName}.${p.name}`;
+      return [id, {
+        id, type: p.type, label: p.label, system: p.system,
+        package: p.packageName, packageType: p.packageType,
+        index: new Map((p.index ?? []).map((e) => [e._id, this.redactor.data(e)])),
+        folders: this.redactor.data(p.folders ?? []),
+      }];
+    }));
+    const active = new Set(dump.activeUsers ?? []);
+    this.users = new Map((dump.users ?? []).map((u) => [u._id, { id: u._id, name: u.name, role: u.role, active: active.has(u._id) }]));
+    const pkg = (p) => ({ id: p.id, title: p.title, version: p.version });
+    this.info = {
+      connection: this.#config.name,
+      userId,
+      version: status?.version,
+      world: { id: dump.world.id, title: dump.world.title },
+      system: pkg(dump.system),
+      modules: (dump.modules ?? []).filter((m) => m.active).map(pkg),
+      paused: !!dump.paused,
+    };
+  }
+
+  #listen(socket) {
+    socket.on("disconnect", (reason) => this.#lost(socket, reason));
+    socket.on("shutdown", () => this.#lost(socket, "world shut down"));
+    socket.on("modifyDocument", (response) => this.apply(response));
+    socket.on("modifyDocumentBatch", (batch) => batch?.results?.forEach((r) => this.apply(r)));
+    // new or removed compendium, or modules changed: reload everything on the next read
+    const reload = () => { if (this.#socket === socket && this.info) this.#drop(); };
+    socket.on("manageCompendium", reload);
+    socket.on("reload", reload);
+    socket.on("userActivity", (id, data = {}) => {
+      const user = this.users.get(id);
+      if (user) user.active = data.active ?? true;
+    });
+    socket.on("pause", (paused) => { if (this.info) this.info.paused = !!paused; });
+  }
+
+  /** Apply one broadcast. Diffs are not merged locally: the touched document is read again. */
+  apply(response) {
+    const { type, action, operation = {}, result, error } = response ?? {};
+    // A dry run sent without broadcast:false reaches other clients but changes nothing.
+    if (error || operation.dryRun || !Array.isArray(result)) return;
+    if (type === "User") return this.#applyUsers(action, result);
+    if (operation.pack) {
+      this.#dirtyPacks.add(operation.pack);
+      return;
+    }
+    if (operation.parentUuid) { // embedded: re-read the top-level document
+      const [rootType, rootId] = operation.parentUuid.split(".");
+      if (this.docs.has(rootType)) this.#mark(rootType, rootId);
+      return;
+    }
+    if (!this.docs.has(type)) return;
+    for (const entry of result) {
+      const id = typeof entry === "string" ? entry : entry?._id;
+      if (!id) continue;
+      if (action === "delete") {
+        this.docs.get(type).delete(id);
+        // while the world dump is still on its way it may contain this document: check again afterwards
+        if (this.info) this.#dirty.get(type)?.delete(id);
+        else this.#mark(type, id);
+      } else this.#mark(type, id);
+    }
+  }
+
+  #applyUsers(action, result) {
+    for (const entry of result) {
+      if (action === "delete") {
+        this.users.delete(typeof entry === "string" ? entry : entry._id);
+        continue;
+      }
+      const old = this.users.get(entry._id);
+      this.users.set(entry._id, { id: entry._id, name: entry.name ?? old?.name, role: entry.role ?? old?.role, active: old?.active ?? false });
+    }
+  }
+
+  #mark(type, id) {
+    if (!this.#dirty.has(type)) this.#dirty.set(type, new Set());
+    this.#dirty.get(type).add(id);
+  }
+
+  async #get(type, operation) {
+    if (!this.#socket) throw new FoundryError("unreachable", "not connected to Foundry");
+    const response = await request(this.#socket, "modifyDocument", { type, action: "get", operation });
+    if (response?.error) throw new FoundryError("protocol", `Foundry refused to read ${type}: ${this.redactor.text(String(response.error.message))}`);
+    return response?.result ?? [];
+  }
+
+  /** Runs after any refresh already in flight, so a caller never misses changes received before its call. */
+  #refresh() {
+    const next = this.#refreshing.catch(() => {}).then(() => this.#doRefresh());
+    this.#refreshing = next;
+    return next;
+  }
+
+  async #doRefresh() {
+    for (const [type, set] of [...this.#dirty]) {
+      this.#dirty.delete(type);
+      const ids = [...set];
+      if (!ids.length) continue;
+      let docs;
+      try {
+        docs = await this.#get(type, { query: { _id__in: ids } });
+      } catch (e) {
+        ids.forEach((id) => this.#mark(type, id));
+        throw e;
+      }
+      const map = this.docs.get(type);
+      const found = new Set();
+      for (const d of docs) {
+        map.set(d._id, this.redactor.data(d));
+        found.add(d._id);
+      }
+      for (const id of ids) if (!found.has(id)) map.delete(id);
+    }
+    for (const packId of [...this.#dirtyPacks]) {
+      this.#dirtyPacks.delete(packId);
+      const pack = this.packs.get(packId);
+      if (!pack) continue;
+      let index;
+      try {
+        index = await this.#get(pack.type, { pack: packId, index: true, query: {} });
+      } catch (e) {
+        this.#dirtyPacks.add(packId);
+        throw e;
+      }
+      pack.index = new Map(index.map((e) => [e._id, this.redactor.data(e)]));
+    }
+  }
+
+  /** A full compendium document (never cached). */
+  async packDocument(packId, id) {
+    const pack = this.packs.get(packId);
+    if (!pack) return null;
+    const [doc] = await this.#get(pack.type, { pack: packId, query: { _id: id } });
+    return doc ? this.redactor.data(doc) : null;
+  }
+
+  close() {
+    this.#closed = true;
+    clearTimeout(this.#retry);
+    this.#drop();
+  }
+}
