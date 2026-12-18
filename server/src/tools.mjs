@@ -19,14 +19,14 @@ const EMBEDDED = {
 
 const all = (world, type) => [...world.docs.get(type).values()];
 
-function folderPath(folders, id) {
+export function folderPath(folders, id) {
   const names = [];
   for (let f = folders.get(id), i = 0; f && i < 20; f = folders.get(f.folder), i++) names.unshift(f.name);
   return names.join("/");
 }
 
 /** Ids of the folders matching a name, path or id, including their subfolders. */
-function folderSet(world, type, wanted) {
+export function folderSet(world, type, wanted) {
   const folders = world.docs.get("Folder");
   const mine = all(world, "Folder").filter((f) => f.type === type);
   const key = fold(wanted);
@@ -41,7 +41,7 @@ function folderSet(world, type, wanted) {
 }
 
 /** Find by id, exact name, then partial name. Ambiguity is reported with the candidates. */
-function resolve(list, ref, what) {
+export function resolve(list, ref, what) {
   const byId = list.find((d) => d._id === ref);
   if (byId) return byId;
   const key = fold(ref);
@@ -110,7 +110,8 @@ function summary(world, type, d) {
   };
 }
 
-function pageText(page) {
+function pageText(page, html = false) {
+  if (html && page.type === "text") return page.text?.format === 2 ? page.text.markdown ?? "" : page.text?.content ?? "";
   if (page.type === "text") {
     const t = page.text ?? {};
     return t.format === 2 && t.markdown ? t.markdown : htmlToText(t.content);
@@ -303,7 +304,7 @@ export const TOOLS = [
     name: "journal_get",
     title: "Read journal",
     description: "A journal entry: its page list and the text. Without `page`, pages are returned in order until maxChars is reached (continue with fromPage). With `page`, that page only; continue long pages with offset.",
-    input: object({ journal: str("Journal id or name"), page: str("Page id or name"), fromPage: { type: "integer", minimum: 0, description: "Page number to start at" }, offset, maxChars }, ["journal"]),
+    input: object({ journal: str("Journal id or name"), page: str("Page id or name"), fromPage: { type: "integer", minimum: 0, description: "Page number to start at" }, html: { type: "boolean", description: "Return the stored HTML (needed before editing with find/replace)" }, offset, maxChars }, ["journal"]),
     async run(world, a) {
       const j = resolve(all(world, "JournalEntry"), a.journal, "journal");
       const pages = sortedPages(j);
@@ -311,14 +312,14 @@ export const TOOLS = [
       const max = a.maxChars ?? 12000;
       if (a.page) {
         const p = resolve(pages, a.page, "page");
-        return { journal: head, page: { id: p._id, name: p.name, type: p.type, ...sliceText(pageText(p), a.offset, max) } };
+        return { journal: head, page: { id: p._id, name: p.name, type: p.type, ...sliceText(pageText(p, a.html), a.offset, max) } };
       }
       const toc = pages.map((p, n) => ({ n, id: p._id, name: p.name, type: p.type }));
       const content = [];
       let left = max;
       let n = a.fromPage ?? 0;
       for (; n < pages.length && left > 0; n++) {
-        const text = pageText(pages[n]);
+        const text = pageText(pages[n], a.html);
         if (content.length && text.length > left) break;
         const part = sliceText(text, 0, left);
         content.push({ n, id: pages[n]._id, name: pages[n].name, ...part });
@@ -382,13 +383,14 @@ export const TOOLS = [
       name: str("Document name"),
       pack: str("Compendium id"),
       path: str("Dot path inside the document"),
+      raw: { type: "boolean", description: "Keep HTML as stored" },
       offset, maxChars,
     }),
     async run(world, a) {
       const { type, doc } = await findDocument(world, a);
       const head = { document: type, id: doc._id, name: doc.name };
       if (!a.path) return { ...head, data: prune(clean(doc), { maxString: 1500, maxArray: 40, maxDepth: 7 }) };
-      const value = clean(atPath(doc, a.path));
+      const value = a.raw ? atPath(doc, a.path) : clean(atPath(doc, a.path));
       if (typeof value === "string") return { ...head, path: a.path, ...sliceText(value, a.offset, a.maxChars) };
       if (Array.isArray(value)) return { ...head, path: a.path, ...paginate(prune(value, { maxArray: Infinity, maxString: 500, maxDepth: 5 }), { limit: 40, offset: a.offset }) };
       return { ...head, path: a.path, value };

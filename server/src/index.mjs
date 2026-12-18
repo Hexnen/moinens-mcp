@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // stdio entry point. stdout carries the protocol; all logging goes to stderr.
+import { join } from "node:path";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { loadConfig } from "./config.mjs";
 import { World } from "./foundry/world.mjs";
 import { createServer } from "./server.mjs";
+import { homeDir } from "./config.mjs";
+import { History } from "./write/history.mjs";
+import { Writer } from "./write/engine.mjs";
 
 let config;
 try {
@@ -15,6 +19,7 @@ try {
 
 const log = (message) => console.error(`moinens-mcp: ${world.redactor.text(message)}`);
 const world = new World(config, { log });
+world.writer = new Writer(world, { history: new History(join(homeDir(), "history")), config });
 const handle = serveStdio(() => createServer(world), { onerror: (e) => log(e.message) });
 
 let closing = false;

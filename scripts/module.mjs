@@ -1,0 +1,19 @@
+import { sync } from "./shared/sync/index.mjs";
+import { createBridge, QUERY } from "./bridge.mjs";
+
+const ID = "moinens-mcp";
+
+Hooks.once("init", () => {
+  const { BooleanField, StringField } = foundry.data.fields;
+  game.settings.register(ID, "allowEdits", {
+    name: "MOINENSMCP.AllowEdits.Name", hint: "MOINENSMCP.AllowEdits.Hint",
+    scope: "world", config: true, type: new BooleanField({ initial: false }),
+  });
+  game.settings.register(ID, "allowedAccounts", {
+    name: "MOINENSMCP.Accounts.Name", hint: "MOINENSMCP.Accounts.Hint",
+    scope: "world", config: true, type: new StringField({ initial: "MCP", blank: true }),
+  });
+  // one executor per user: every tab of the queried user gets the query, only the acting one answers
+  const { page } = sync(ID);
+  CONFIG.queries[QUERY] = createBridge(page);
+});

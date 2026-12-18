@@ -61,7 +61,7 @@ const settle = () => new Promise((r) => setTimeout(r, 700));
 try {
   client = await start();
   const { tools } = await client.listTools();
-  assert.ok(tools.every((t) => t.annotations.readOnlyHint));
+  assert.ok(tools.some((t) => t.annotations.readOnlyHint));
   ok("handshake (legacy era, as Claude Code)", `${client.getNegotiatedProtocolVersion()}, ${tools.length} tools: ${tools.map((t) => t.name).join(" ")}`);
 
   const status = (await call("status")).json;

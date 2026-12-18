@@ -1,0 +1,14 @@
+{
+  "id": "moinens-mcp",
+  "title": "Moinens MCP Bridge",
+  "description": "Executes the writes of the moinens-mcp server in a Gamemaster's browser tab, so that system rules apply.",
+  "version": "0.2.0",
+  "compatibility": { "minimum": "14", "verified": "14" },
+  "authors": [{ "name": "Moinen" }],
+  "esmodules": ["scripts/module.mjs"],
+  "languages": [
+    { "lang": "en", "name": "English", "path": "lang/en.json" },
+    { "lang": "pl", "name": "Polski", "path": "lang/pl.json" }
+  ],
+  "socket": true
+}

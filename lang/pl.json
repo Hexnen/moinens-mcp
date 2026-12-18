@@ -1,0 +1,10 @@
+{
+  "MOINENSMCP.AllowEdits.Name": "Pozwól Claude zmieniać świat",
+  "MOINENSMCP.AllowEdits.Hint": "Wyłączone: tylko odczyt. Włączone: serwer moinens-mcp może tworzyć i edytować aktorów i dzienniki. Usuwanie zawsze pyta najpierw MG.",
+  "MOINENSMCP.Accounts.Name": "Konta, które mogą używać mostka",
+  "MOINENSMCP.Accounts.Hint": "Nazwy lub identyfikatory konta serwera MCP, po przecinku. Liczą się tylko konta Asystenta MG i Mistrza Gry.",
+  "MOINENSMCP.Confirm.Title": "Claude chce usunąć",
+  "MOINENSMCP.Confirm.Text": "{user} prosi o trwałe usunięcie:",
+  "MOINENSMCP.Confirm.Yes": "Usuń",
+  "MOINENSMCP.Confirm.No": "Odmów"
+}

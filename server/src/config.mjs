@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const defaultConfigPath = () => join(homedir(), ".moinens-mcp", "config.json");
+/** Where config and the undo journal live: never under Foundry's Data folder. */
+export const homeDir = (env = process.env) => env.MOINENS_MCP_HOME || join(homedir(), ".moinens-mcp");
+export const defaultConfigPath = () => join(homeDir(), "config.json");
 
 export class ConfigError extends Error {}
 
@@ -29,6 +31,8 @@ export function parseConfig(json, name) {
     user: String(c.user),
     password: String(c.password ?? ""),
     allowUnsupportedVersion: !!c.allowUnsupportedVersion,
+    readOnly: !!c.readOnly,
+    confirmSeconds: Math.min(45, Math.max(3, Number(c.confirmSeconds) || 45)),
   };
 }
 

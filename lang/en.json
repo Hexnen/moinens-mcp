@@ -1,0 +1,10 @@
+{
+  "MOINENSMCP.AllowEdits.Name": "Allow Claude to change the world",
+  "MOINENSMCP.AllowEdits.Hint": "Off: read-only. On: the moinens-mcp server may create and edit actors and journals. Deleting always asks a Gamemaster first.",
+  "MOINENSMCP.Accounts.Name": "Accounts allowed to use the bridge",
+  "MOINENSMCP.Accounts.Hint": "User names or ids of the MCP server's account, comma separated. Only Assistant GM or Gamemaster accounts count.",
+  "MOINENSMCP.Confirm.Title": "Claude wants to delete",
+  "MOINENSMCP.Confirm.Text": "{user} asks to permanently delete:",
+  "MOINENSMCP.Confirm.Yes": "Delete",
+  "MOINENSMCP.Confirm.No": "Refuse"
+}

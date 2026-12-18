@@ -2,6 +2,7 @@
 // sends are "world", "getUserActivity" and modifyDocument with action "get".
 import { login, request, FoundryError } from "./login.mjs";
 import { createRedactor } from "../redact.mjs";
+import { randomId } from "../write/diff.mjs";
 
 /** Document type -> key in the "world" dump. Setting and User are deliberately not here. */
 export const COLLECTIONS = {
@@ -258,6 +259,49 @@ export class World {
       }
       pack.index = new Map(index.map((e) => [e._id, this.redactor.data(e)]));
     }
+  }
+
+  /* ---------- writing (stage 2) ---------- */
+
+  /** Unfiltered source of world documents, for the undo journal. Never return this to the model. */
+  async raw(type, ids) {
+    return ids.length ? this.#get(type, { query: { _id__in: ids } }) : [];
+  }
+
+  /** A world setting's stored value (undefined when never changed from the default). */
+  async setting(key) {
+    const [found] = await this.#get("Setting", { query: { key } });
+    if (!found) return undefined;
+    try { return JSON.parse(found.value); } catch { return found.value; }
+  }
+
+  async modify(type, action, operation) {
+    if (!this.#socket) throw new FoundryError("unreachable", "not connected to Foundry");
+    const response = await request(this.#socket, "modifyDocument", { type, action, operation });
+    const all = response?.results ?? [response];
+    const failed = all.find((r) => r?.error);
+    if (failed) throw new FoundryError("protocol", `Foundry refused to ${action} ${type}: ${this.redactor.text(String(failed.error.message))}`);
+    // Foundry does not broadcast to the sender: mark our own change ourselves
+    for (const r of all) this.apply(r);
+    return all.at(-1)?.result ?? [];
+  }
+
+  /** CONFIG.queries handler in another user's browser. Foundry never answers for a user with no tab, hence our timer. */
+  query(userId, name, data, timeout) {
+    const socket = this.#socket;
+    if (!socket) return Promise.reject(new FoundryError("unreachable", "not connected to Foundry"));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new FoundryError("no-answer", "no reply from the Gamemaster's browser")), timeout + 2000);
+      socket.emit("userQuery", userId, randomId(), name, data, { timeout }, (response) => {
+        clearTimeout(timer);
+        if (response?.status === "fulfilled") resolve(response.value);
+        else {
+          const reason = String(response?.reason ?? "no reply");
+          const code = /timed out|disconnected|not active/i.test(reason) ? "no-answer" : "rejected";
+          reject(new FoundryError(code, this.redactor.text(reason)));
+        }
+      });
+    });
   }
 
   /** A full compendium document (never cached). */
