@@ -8,13 +8,15 @@ const names = (description) => ({ type: "array", items: { type: "string" }, desc
 const dryRun = bool("Preview without writing");
 const combat = str("Combat id (see combat_list). Default: the one the Gamemaster is viewing");
 const who = names("Combatant ids or names");
+const ASKS = "Anything players would see is first confirmed by the Gamemaster in Foundry.";
 const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
-/** A change: the bridge handler of the same kind does it in the Gamemaster's tab. */
+/** A change: the bridge handler of the same kind does it in the Gamemaster's tab. It asks the Gamemaster
+ *  about anything players would see, so every change gets the longer wait (confirm: true). */
 const change = (name, title, description, input, kind, check, more = {}) =>
-  tool(name, title, description, input, (world, a) => {
+  tool(name, title, name === "combat_end" ? description : `${description} ${ASKS}`, input, (world, a) => {
     check?.(a);
-    return world.writer.act({ tool: name, title: [title, a.action, a.combat].filter(Boolean).join(" "), data: { ...a, kind }, confirm: !!more.confirm });
+    return world.writer.act({ tool: name, title: [title, a.action, a.combat].filter(Boolean).join(" "), data: { ...a, kind }, confirm: true });
   }, { write: true, destructive: !!more.destructive });
 
 export const COMBAT_TOOLS = [
@@ -38,7 +40,10 @@ export const COMBAT_TOOLS = [
       formula: str("Roll formula instead of the system's"),
       dryRun,
     }),
-    "combat_initiative", (a) => { if (!a.roll === !a.set?.length) throw new ToolError("give either roll or set"); }),
+    "combat_initiative", (a) => {
+      if (!a.roll === !a.set?.length) throw new ToolError("give either roll or set");
+      if (typeof a.roll === "string" && !["missing", "npc"].includes(a.roll)) throw new ToolError('roll is "missing", "npc" or a list of combatants');
+    }),
   change("combat_turn", "Run the turns", "Start the combat, or move to the next or previous turn or round. The system's and modules' rules apply, so the result says where the combat really is.",
     object({ combat, action: { enum: ["start", "next_turn", "previous_turn", "next_round", "previous_round"] }, tactical: bool("With start: begin an invincible-plus-ultra tactical combat"), dryRun }, ["action"]),
     "combat_turn"),
@@ -46,5 +51,5 @@ export const COMBAT_TOOLS = [
     object({ combat, combatants: who, hidden: bool("Hidden from players"), defeated: bool("Defeated"), dryRun }, ["combatants"]),
     "combat_flags", (a) => { if (a.hidden === undefined && a.defeated === undefined) throw new ToolError("give hidden and/or defeated"); }),
   change("combat_end", "End combat", "End a combat and delete it. The Gamemaster confirms in Foundry; cannot be undone.",
-    object({ combat: str("Combat id"), dryRun }, ["combat"]), "combat_end", null, { confirm: true, destructive: true }),
+    object({ combat: str("Combat id"), dryRun }, ["combat"]), "combat_end", null, { destructive: true }),
 ];

@@ -89,6 +89,12 @@ function validate(s, value) {
 
 const requiredModules = (module) => [...(module.relationships?.requires ?? [])].filter((r) => (r.type ?? "module") === "module").map((r) => r.id);
 
+/** Which modules are switched on: the stored configuration, which is ahead of this tab until it reloads. */
+function switchedOn() {
+  const config = game.settings.get("core", "moduleConfiguration") ?? {};
+  return (id) => config[id] ?? !!game.modules.get(id).active;
+}
+
 /** What switching these modules would do; refuses anything that leaves a dependency unmet. */
 function planModules({ enable = [], disable = [] }) {
   for (const id of [...enable, ...disable]) {
@@ -96,9 +102,10 @@ function planModules({ enable = [], disable = [] }) {
   }
   if (enable.some((id) => disable.includes(id))) throw new Error("a module is both enabled and disabled");
   if (disable.includes(ID)) throw new Error("the bridge module cannot be switched off from outside");
-  const on = enable.filter((id) => !game.modules.get(id).active);
-  const off = disable.filter((id) => game.modules.get(id).active);
-  const after = new Set([...game.modules.values()].filter((m) => m.active).map((m) => m.id));
+  const active = switchedOn();
+  const on = enable.filter((id) => !active(id));
+  const off = disable.filter((id) => active(id));
+  const after = new Set([...game.modules.values()].filter((m) => active(m.id)).map((m) => m.id));
   on.forEach((id) => after.add(id));
   off.forEach((id) => after.delete(id));
   for (const id of after) {
@@ -146,10 +153,11 @@ export async function applyConfiguration(plan) {
 
 export async function confirmConfiguration(plan, user, ms) {
   const esc = foundry.utils.escapeHTML;
-  const show = (v) => esc(JSON.stringify(v) ?? "").slice(0, 200);
+  // the whole value: the Gamemaster must see everything that is approved
+  const show = (v) => esc(JSON.stringify(v, null, 1) ?? "");
   const t = (key, data) => game.i18n.format(`MOINENSMCP.Configure.${key}`, data);
   const rows = [
-    ...plan.changes.map((c) => `<li><strong>${esc(c.module)}</strong> › ${esc(c.name ?? c.key)} (${esc(c.key)}): <code>${show(c.before)}</code> → <code>${show(c.after)}</code></li>`),
+    ...plan.changes.map((c) => `<li><strong>${esc(c.module)}</strong> › ${esc(c.name ?? c.key)} (${esc(c.key)}): <pre style="max-height:12em;overflow:auto;white-space:pre-wrap">${show(c.before)}</pre>→<pre style="max-height:12em;overflow:auto;white-space:pre-wrap">${show(c.after)}</pre></li>`),
     ...plan.enabled.map((id) => `<li>${t("Enable")}: <strong>${esc(game.modules.get(id).title)}</strong> (${esc(id)})</li>`),
     ...plan.disabled.map((id) => `<li>${t("Disable")}: <strong>${esc(game.modules.get(id).title)}</strong> (${esc(id)})</li>`),
   ];

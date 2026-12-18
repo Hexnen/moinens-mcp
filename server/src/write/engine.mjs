@@ -7,6 +7,7 @@ export class WriteError extends Error {}
 
 const MODULE_ID = "moinens-mcp";
 const REDACTED = "[REDACTED]";
+const holdsText = (v) => (typeof v === "string" ? v !== "" : !!v && typeof v === "object" && Object.values(v).some(holdsText));
 const QUERY = `${MODULE_ID}.call`;
 const ROOT_TYPES = ["Folder", "Actor", "JournalEntry"];
 
@@ -100,7 +101,10 @@ export class Writer {
     return found;
   }
 
+  /** Every string inside the value of a credential setting, keys of the structure kept. */
   #hide(value) {
+    if (Array.isArray(value)) return value.map((v) => this.#hide(v));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.#hide(v)]));
     if (typeof value !== "string" || !value) return value;
     this.world.redactor.addSecret(value);
     return REDACTED;
@@ -151,7 +155,7 @@ export class Writer {
       throw new WriteError(`${e.message}. It may still happen, check before retrying.`);
     }
     this.history.save(this.scope, { ...entry, status: "done", custom: { undo: answer?.undo ?? null } });
-    return { ok: true, ...(answer?.undo ? { undoId: id } : { note: "this cannot be undone" }), ...answer?.result };
+    return { ok: true, ...(answer?.undo ? { undoId: id } : undoes ? {} : { note: "this cannot be undone" }), ...answer?.result };
   }
 
   /** Change module settings and switch modules, one change at a time, confirmed in Foundry. */
@@ -171,7 +175,7 @@ export class Writer {
     for (const c of plan.changes) {
       const name = `${c.module}.${c.key}`;
       // never write credentials, nor values that hold some: a filtered copy would destroy them
-      if ((isSecretSetting(name) && typeof c.before === "string" && c.before) || !same(this.world.redactor.data({ v: c.before }).v, c.before)) {
+      if ((isSecretSetting(name) && holdsText(c.before)) || !same(this.world.redactor.data({ v: c.before }).v, c.before)) {
         throw new WriteError(`${name} holds a credential and is changed by hand`);
       }
     }
@@ -356,7 +360,7 @@ export class Writer {
     await this.world.sync();
     await this.assertAllowed();
     const entries = this.history.list(this.scope);
-    const entry = id ? entries.find((e) => e.id === id) : entries.find((e) => !e.undone && !e.undoes);
+    const entry = id ? entries.find((e) => e.id === id) : entries.find((e) => !e.undone && !e.undoes && !("custom" in e && !e.custom?.undo));
     if (!entry) throw new WriteError(id ? `no change "${id}" in the history of this world` : "nothing to undo");
     if (entry.undone && !force) throw new WriteError(`change ${entry.id} is already undone`);
     if (entry.config) return this.#undoConfig(entry, { force, dryRun });

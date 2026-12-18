@@ -71,3 +71,17 @@ test("a refused change leaves no history", async () => {
   assert.match((await call("settings_set", { module: "mod", key: "size", value: 5 })).error, /not confirmed/);
   assert.equal((await call("history")).changes.length, 0);
 });
+
+test("secret settings holding a list or object are hidden and cannot be written", async () => {
+  const { h, call } = await make();
+  const query = h.world.query;
+  h.world.query = async (u, n, data) => {
+    if (data.kind === "settings") return { total: 1, settings: [{ module: "ai", key: "apiKeys", value: { openai: "plainkey123456" } }] };
+    if (data.kind === "configure") return { changes: [{ module: "ai", key: "apiKeys", before: { openai: "plainkey123456" }, after: {} }], enabled: [], disabled: [] };
+    return query(u, n, data);
+  };
+  assert.doesNotMatch(JSON.stringify(await call("settings_list", { module: "ai" })), /plainkey123456/);
+  const refused = await call("settings_set", { module: "ai", key: "apiKeys", value: {} });
+  assert.match(refused.error, /credential/);
+  assert.doesNotMatch(refused.error, /plainkey123456/);
+});

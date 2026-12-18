@@ -58,7 +58,10 @@ function foundryWorld({ yze = false, tactics = false } = {}) {
   };
   globalThis.getDocumentClass = () => Combat;
   globalThis.CONFIG = { specialStatusEffects: { DEFEATED: "dead" }, statusEffects: [{ id: "fastAction" }] };
-  globalThis.foundry = { utils: { escapeHTML: (s) => s.replaceAll("<", "&lt;").replaceAll(">", "&gt;") } };
+  globalThis.foundry = {
+    utils: { escapeHTML: (s) => s.replaceAll("<", "&lt;").replaceAll(">", "&gt;") },
+    dice: { Roll: { validate: () => true } },
+  };
   return { combats, tokens, calls };
 }
 
@@ -189,8 +192,8 @@ test("ending needs the Gamemaster, and names are escaped in the dialog", async (
   dialog.answer = false;
   assert.match((await call("combat_end", { combat: combat.id })).error, /not confirmed/);
   assert.equal(combats.length, 1);
-  assert.ok(!dialog.shown[0].rows.join("").includes("<b>"));
-  assert.match(dialog.shown[0].title, /zakończyć/);
+  assert.ok(!dialog.shown.at(-1).rows.join("").includes("<b>"));
+  assert.match(dialog.shown.at(-1).title, /zakończyć/);
   dialog.answer = true;
   assert.equal((await call("combat_end", { combat: combat.id })).ok, true);
   assert.equal(combats.length, 0);
@@ -205,5 +208,66 @@ test("undoing a new combat asks, and refuses once it has started", async () => {
   combats[0].round = 0;
   assert.equal((await call("undo", { id: made.undoId })).ok, true);
   assert.equal(combats.length, 0);
-  assert.equal(dialog.shown.length, 1);
+  assert.match(dialog.shown.at(-1).title, /zakończyć/);
+});
+
+test("what players would see is asked for, and refusing changes nothing", async () => {
+  const { call, started, combats, dialog } = await make();
+  dialog.answer = false;
+  assert.match((await call("combat_create", { all: true })).error, /not confirmed/);
+  assert.equal(combats.length, 0);
+  dialog.answer = true;
+  const combat = await started();
+  dialog.answer = false;
+  for (const [name, args] of [
+    ["combat_turn", { action: "next_turn" }],
+    ["combat_remove", { combatants: ["Mark"] }],
+    ["combat_initiative", { roll: "missing" }],
+    ["combat_combatant", { combatants: ["Mark"], defeated: true }],
+  ]) assert.match((await call(name, args)).error, /not confirmed/, name);
+  assert.deepEqual([combat.turn, combat.combatants.length, combat.combatants[0].initiative, combat.combatants[0].defeated], [0, 2, null, false]);
+  assert.equal((await call("history")).changes.length, 2);
+});
+
+test("hidden combatants of an unstarted combat change without a dialog, revealing them asks", async () => {
+  const { call, combats, dialog } = await make();
+  await call("combat_create", {});
+  const asked = dialog.shown.length;
+  await call("combat_add", { all: true, hidden: true });
+  await call("combat_initiative", { set: [{ combatant: "Mark", value: 4 }] });
+  assert.equal(dialog.shown.length, asked);
+  combats[0].combatants[0].token.hidden = true;
+  await call("combat_combatant", { combatants: ["Mark"], defeated: true });
+  assert.equal(dialog.shown.length, asked);
+  await call("combat_combatant", { combatants: ["Mark"], hidden: false });
+  assert.equal(dialog.shown.length, asked + 1);
+});
+
+test("a roll formula is checked and shown", async () => {
+  const { call, started, dialog, combats } = await make();
+  await started();
+  const asked = dialog.shown.length;
+  assert.match((await call("combat_initiative", { roll: "missing", formula: "1d6[Look here]" })).error, /formula/);
+  assert.match((await call("combat_initiative", { roll: "missing", formula: "@name" })).error, /formula/);
+  assert.equal(dialog.shown.length, asked);
+  assert.equal(combats[0].combatants[0].initiative, null);
+  await call("combat_initiative", { roll: "missing", formula: "1d6+2" });
+  assert.ok(dialog.shown.at(-1).rows.some((r) => r.includes("1d6+2")));
+});
+
+test("a change that fails halfway is rolled back or can be undone", async () => {
+  const { call, started, combats } = await make();
+  const Combat = getDocumentClass();
+  const create = Combat.prototype.createEmbeddedDocuments;
+  Combat.prototype.createEmbeddedDocuments = async () => { throw new Error("boom"); };
+  assert.match((await call("combat_create", { all: true })).error, /nothing was created/);
+  assert.equal(combats.length, 0);
+  Combat.prototype.createEmbeddedDocuments = create;
+  const combat = await started();
+  combat.combatants[1].update = async () => { throw new Error("boom"); };
+  const out = await call("combat_combatant", { combatants: ["Mark", "Thug"], hidden: true });
+  assert.equal(out.ok, false);
+  assert.ok(out.undoId);
+  await call("undo", { id: out.undoId });
+  assert.equal(combat.combatants[0].hidden, false);
 });

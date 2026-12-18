@@ -27,7 +27,7 @@ function checkText(value, what, max = MAX_TEXT) {
   return value.trim();
 }
 
-function checkFormula(formula) {
+export function checkFormula(formula) {
   const text = checkText(formula, "formula", 100);
   const Roll = foundry.dice.Roll;
   const tooMany = [...text.matchAll(/(\d+)\s*d/gi)].some((m) => Number(m[1]) > MAX_DICE);

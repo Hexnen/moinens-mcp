@@ -223,6 +223,23 @@ run("module flags: added ones are removed by undo, existing ones restored", asyn
   assert.deepEqual(docks.flags, { on: { mode: "calm" } });
 });
 
+run("undo of an added flag keeps what the module stored next to it since", async () => {
+  const { set, call, docks } = await make();
+  const done = await set({ "flags.sys.tags": ["a"], "flags.on.deep.er.level": 3, "flags.on.deep.er.other": 4 });
+  assert.equal(done.ok, true, done.error);
+  docks.updateSource({ flags: { sys: { later: 1 }, on: { deep: { later: 2 } } } });
+  const back = await call("undo", { id: done.undoId });
+  assert.equal(back.ok, true, back.error);
+  assert.deepEqual(docks.flags, { on: { mode: "calm", deep: { later: 2 } }, sys: { later: 1 } });
+});
+
+run("the dialog shows long values in full", async () => {
+  const { call, state } = await make();
+  const long = `${"<x>".repeat(200)}END`;
+  await call("scene_set", { scene: "Cellar", changes: { "flags.on.note": long } });
+  assert.match(state.dialogs[0].rows.join(), /(&lt;x&gt;){200}END/);
+});
+
 run("undo does not overwrite a later change unless forced", async () => {
   const { set, call, docks } = await make();
   const done = await set({ navName: "Port" });

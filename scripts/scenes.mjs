@@ -166,7 +166,31 @@ function checkFlag(scene, path, value, restoring) {
   if (old !== undefined && old !== null && value !== null && shape(old) !== shape(value)) fail(`is a ${shape(old)} now, not a ${shape(value)}`);
 }
 
-/** The shortest part of a flag path that does not exist yet: removing it undoes adding the flag. */
+/** What to delete to take added flag values out again: the value itself, plus the parents that came
+ *  with it (up to `root`) only as far as nothing else has been put in them since. */
+function removals(source, unset) {
+  const copy = { flags: structuredClone(source.flags ?? {}) };
+  const drop = (path) => {
+    const keys = path.split(".");
+    const parent = get(copy, keys.slice(0, -1).join("."));
+    if (parent) delete parent[keys.at(-1)];
+  };
+  for (const { path } of unset) drop(path);
+  const out = unset.map(({ path, root }) => {
+    const keys = path.split(".");
+    let gone = path;
+    for (let i = keys.length - 1; i >= root.split(".").length; i--) {
+      const parent = keys.slice(0, i).join(".");
+      const node = get(copy, parent);
+      if (!isPlain(node) || Object.keys(node).length) break;
+      drop(gone = parent);
+    }
+    return gone;
+  });
+  return [...new Set(out)].filter((path) => !out.some((other) => path.startsWith(`${other}.`)));
+}
+
+/** The shortest part of a flag path that does not exist yet (how far up an undo may clean). */
 function created(source, path) {
   const keys = path.split(".");
   for (let i = 2, node = source.flags?.[keys[1]]; i <= keys.length; i++) {
@@ -223,9 +247,11 @@ async function planUpdate({ scene: ref, level: levelRef, changes = {}, unset = [
     const before = get(scene._source, path);
     if (before === undefined || !equal(before, value)) planned.push({ path, before: before ?? null, after: value, ...(before === undefined ? { added: true } : {}) });
   }
-  for (const path of unset) {
+  for (const { path } of unset) {
     if (!path.startsWith("flags.")) throw new Error("only flags can be removed");
     checkFlag(scene, path, null, true);
+  }
+  for (const path of removals(scene._source, unset)) {
     const before = get(scene._source, path);
     if (before !== undefined) planned.push({ path, before, after: null, removed: true });
   }
@@ -279,7 +305,8 @@ function reasons({ scene, changes, move, count }) {
 }
 
 const esc = (v) => foundry.utils.escapeHTML(String(v));
-const show = (v) => esc((JSON.stringify(v) ?? "").slice(0, 150));
+// in full: the Gamemaster must be able to see everything they agree to
+const show = (v) => `<pre style="max-height:12em;overflow:auto;white-space:pre-wrap;word-break:break-all">${esc(JSON.stringify(v, null, 1) ?? "")}</pre>`;
 const allowed = () => {
   if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
 };
@@ -316,7 +343,7 @@ async function updateScene(data, ctx) {
   if (why.length) {
     const rows = [
       ...why.map((r) => `<li><strong>${esc(r)}</strong></li>`),
-      ...plan.changes.map((c) => `<li>${esc(c.path)}: <code>${show(c.before)}</code> → <code>${c.removed ? L("usunięte", "removed") : show(c.after)}</code></li>`),
+      ...plan.changes.map((c) => `<li>${esc(c.path)}: ${show(c.before)} → ${c.removed ? L("usunięte", "removed") : show(c.after)}</li>`),
     ];
     const title = `${L("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${scene.name} (${ctx.user.name})`;
     if (!await ctx.confirm(title, rows)) throw new Error("the change was not confirmed by the Gamemaster");
@@ -343,8 +370,7 @@ async function updateScene(data, ctx) {
   for (const c of done) {
     undo.expect[c.path] = c.after;
     if (c.added) {
-      const root = roots.get(c.path);
-      if (!undo.unset.includes(root)) undo.unset.push(root);
+      undo.unset.push({ path: c.path, root: roots.get(c.path) });
     } else undo.changes[c.path] = c.before;
   }
   return {
