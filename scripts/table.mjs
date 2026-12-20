@@ -291,11 +291,14 @@ function audioPlan(data) {
     return { playlists: [playlist], sounds: pairs(targets), ask: false, run: () => (sound ? playlist.stopSound(sound) : playlist.stopAll()) };
   }
   if (action === "play") {
-    if (sound) return { playlists: [playlist], sounds: pairs([sound]), ask: true, run: () => playlist.playSound(sound) };
+    // a sequential or shuffled playlist plays one track: starting another stops the one that plays
+    const stopped = (to) => (ordered ? pairs(playing.filter((s) => to.every((x) => x.id !== s.id))) : []);
+    if (sound) return { playlists: [playlist], sounds: pairs([sound]), stops: stopped([sound]), ask: true, run: () => playlist.playSound(sound) };
     if (playlist.mode === M.DISABLED) throw new Error(`"${playlist.name}" is a soundboard: name the sound to play`);
     if (!all.length) throw new Error(`playlist "${playlist.name}" has no sounds`);
     const first = all.find((s) => s.pausedTime) ?? playlist.sounds.get(playlist.playbackOrder[0]);
-    return { playlists: [playlist], sounds: pairs(playlist.mode === M.SIMULTANEOUS ? all : [first]), ask: true, run: () => playlist.playAll() };
+    const starts = playlist.mode === M.SIMULTANEOUS ? all : [first];
+    return { playlists: [playlist], sounds: pairs(starts), stops: stopped(starts), ask: true, run: () => playlist.playAll() };
   }
   if (sound) throw new Error(`${action} takes no sound`);
   if (!ordered) throw new Error(`"${playlist.name}" has no track order (only sequential and shuffled playlists have next/previous)`);
@@ -303,7 +306,7 @@ function audioPlan(data) {
   const order = playlist.playbackOrder;
   const step = action === "next" ? 1 : -1;
   const to = playlist.sounds.get(order[(order.indexOf(playing[0].id) + step + order.length) % order.length]);
-  return { playlists: [playlist], sounds: pairs([to]), ask: true, run: () => playlist.playNext(undefined, { direction: step }) };
+  return { playlists: [playlist], sounds: pairs([to]), stops: pairs(playing.filter((s) => s.id !== to.id)), ask: true, run: () => playlist.playNext(undefined, { direction: step }) };
 }
 
 writes.table_sound = async (data, ctx) => {
@@ -315,8 +318,8 @@ writes.table_sound = async (data, ctx) => {
     const titles = { play: ["play", "włączyć"], next: ["switch to the next track of", "przełączyć na następny utwór"], previous: ["switch back a track of", "cofnąć utwór"], volume: ["turn up", "pogłośnić"] };
     const [en, pl] = titles[data.action];
     await confirmed(ctx, t(`Claude wants to ${en} audio`, `Claude chce ${pl} (dźwięk)`),
-      [...plan.sounds.map(([p, s]) => soundRow(p, s, plan.volume)), heardWarning()],
-      () => { const p = audioPlan(data); return p.sounds.map(([, s]) => [s.id, s.name, s.volume, s.playing]); });
+      [...plan.sounds.map(([p, s]) => soundRow(p, s, plan.volume)), ...(plan.stops ?? []).map(([p, s]) => stopRow(p, s)), heardWarning()],
+      () => { const p = audioPlan(data); return [p.sounds.map(([, s]) => [s.id, s.name, s.volume, s.playing]), (p.stops ?? []).map(([, s]) => s.id)]; });
   }
   ctx.inTime();
   const before = snapshot(plan.playlists);

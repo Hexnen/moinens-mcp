@@ -349,3 +349,14 @@ test("grant: observer gives the permission and shows in one dialog; undo takes i
   assert.match((await call("table_show_journal", { journal: "Secrets", to: ["Jan"], grant: "observer" })).error, /switched off.*journals/);
   assert.deepEqual(journal._source.ownership, { default: 0 });
 });
+
+test("audio: starting another track in an ordered playlist says which one it stops", async () => {
+  const { call, state, sounds } = await make();
+  state.answer = true;
+  await call("table_sound", { action: "play", playlist: "Tavern" });
+  state.dialogs.length = 0;
+  await call("table_sound", { action: "next", playlist: "Tavern" });
+  assert.match(state.dialogs[0].rows, /Zatrzyma się/);
+  assert.match(state.dialogs[0].rows, /song-a/);
+  assert.deepEqual(sounds.map((s) => s.playing), [false, true]);
+});
