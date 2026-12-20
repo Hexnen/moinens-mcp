@@ -328,7 +328,7 @@ export class Writer {
     });
   }
 
-  async #run({ tool, title, ops, dryRun = false, extra = {}, undoes, confirm = false, watch = false }) {
+  async #run({ tool, title, ops, dryRun = false, extra = {}, undoes, confirm = false, watch = false, tab = false }) {
     await this.assertAllowed();
     if (!ops.length) throw new WriteError("nothing to change");
     // macros are code: only the macro_* requests of the bridge write them, each shown to the Gamemaster
@@ -349,7 +349,8 @@ export class Writer {
       ask = external.some((address) => !known.has(address));
     }
     let gm = null;
-    if ((ask && (!dryRun || deletes)) || ops.some((op) => TAB_TYPES.includes(rootOf(op).type))) {
+    // tab: the text needs the browser (Markdown is turned into HTML there)
+    if ((ask && (!dryRun || deletes)) || tab || ops.some((op) => TAB_TYPES.includes(rootOf(op).type))) {
       gm = await this.executor();
       if (!gm) {
         throw new WriteError(deletes

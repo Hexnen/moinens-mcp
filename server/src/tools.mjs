@@ -371,19 +371,32 @@ export const TOOLS = [
       const j = resolve(all(world, "JournalEntry"), a.journal, "journal");
       const pages = sortedPages(j);
       const used = usedIn(world, "JournalEntry", j._id);
+      const categories = [...(j.categories ?? [])].sort((x, y) => (x.sort ?? 0) - (y.sort ?? 0));
       const head = {
         ...summary(world, "JournalEntry", j),
+        ...(j.categories?.length ? { categories: categories.map((c) => ({ id: c._id, name: c.name })) } : {}),
         ...(j.ownership ? { ownership: ownershipByName(world, j.ownership) } : {}),
         ...(Object.keys(used).length ? { usedIn: used } : {}),
       };
+      // category, text format and options of a page, only what is not the default
+      const kind = (p) => ({
+        ...(p.category && categories.some((c) => c._id === p.category) ? { category: categories.find((c) => c._id === p.category).name } : {}),
+        ...(p.type === "text" ? { format: p.text?.format === 2 ? "markdown" : "html" } : {}),
+      });
+      const options = (p) => ({
+        ...(p.title && (p.title.show === false || (p.title.level ?? 1) !== 1) ? { title: { show: p.title.show !== false, level: p.title.level ?? 1 } } : {}),
+        ...(p.image?.caption ? { caption: p.image.caption } : {}),
+        ...(p.type === "video" && p.video && Object.keys(p.video).length ? { video: p.video } : {}),
+        ...(p.type !== "text" && !["image", "pdf", "video"].includes(p.type) && p.system && Object.keys(p.system).length ? { system: clean(p.system) } : {}),
+      });
       // only pages with permissions of their own
       const own = (p) => (Object.entries(p.ownership ?? {}).some(([k, v]) => k !== "default" || v !== -1) ? { ownership: ownershipByName(world, p.ownership) } : {});
       const max = a.maxChars ?? 12000;
       if (a.page) {
         const p = resolve(pages, a.page, "page");
-        return { journal: head, page: { id: p._id, name: p.name, type: p.type, ...own(p), ...sliceText(pageText(p, a.html), a.offset, max) } };
+        return { journal: head, page: { id: p._id, name: p.name, type: p.type, ...kind(p), ...options(p), ...own(p), ...sliceText(pageText(p, a.html), a.offset, max) } };
       }
-      const toc = pages.map((p, n) => ({ n, id: p._id, name: p.name, type: p.type, ...own(p) }));
+      const toc = pages.map((p, n) => ({ n, id: p._id, name: p.name, type: p.type, ...kind(p), ...own(p) }));
       const content = [];
       let left = max;
       let n = a.fromPage ?? 0;

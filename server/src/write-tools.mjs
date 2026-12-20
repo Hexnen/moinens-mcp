@@ -5,9 +5,9 @@ import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
 import { randomId, expand } from "./write/diff.mjs";
 import { fold, looksLikeHtml } from "./text.mjs";
 import { REDACTED } from "./redact.mjs";
+import { PAGE_OPTIONS, CATEGORY_INPUT, TEXT_EDIT_INPUT, categoryOf, pageOptions, needsSource, editText, newText } from "./journal-pages.mjs";
 
 const LEVELS = { inherit: -1, none: 0, limited: 1, observer: 2, owner: 3 };
-const PAGE_TYPES = ["text", "image", "pdf", "video"];
 const STEP = 100000;
 
 const str = (description) => ({ type: "string", description });
@@ -80,46 +80,27 @@ async function rawJournal(world, ref) {
   return doc;
 }
 
-function newPage(page, sort) {
+function newPage(page, sort, categories = []) {
   const type = page.type ?? "text";
-  const data = { name: page.name, type, sort };
-  if (type === "text") data.text = { content: toHtml(page.content), format: 1 };
+  const data = { name: page.name, type, sort, ...pageOptions(page, categories) };
+  if (type === "text") data.text = newText(page, toHtml);
   else {
-    if (!page.src) throw new ToolError(`a ${type} page needs "src"`);
-    data.src = page.src;
+    if (needsSource(type) && !page.src) throw new ToolError(`a ${type} page needs "src"`);
+    if (page.src !== undefined) data.src = page.src;
   }
+  if (page.format === "markdown" && type !== "text") throw new ToolError("format markdown is for text pages");
   return data;
 }
 
-function editPage(world, page, edit) {
-  const data = {};
+function editPage(world, page, edit, categories = []) {
+  const data = { ...pageOptions(edit, categories) };
+  if (edit.type !== undefined && edit.type !== page.type) throw new ToolError(`the type of page "${page.name}" (${page.type}) cannot be changed`);
   if (edit.name !== undefined) data.name = edit.name;
   if (edit.src !== undefined) data.src = edit.src;
-  const changesText = edit.content !== undefined || edit.append !== undefined || edit.find !== undefined;
+  const changesText = ["content", "markdown", "append", "prepend", "insert", "find"].some((k) => edit[k] !== undefined);
   if (changesText) {
     if (page.type !== "text") throw new ToolError(`page "${page.name}" is not a text page`);
-    const markdown = page.text?.format === 2;
-    let html = page.text?.content ?? "";
-    if (edit.content !== undefined) {
-      const current = markdown ? page.text.markdown ?? "" : html;
-      if (world.redactor.text(current) !== current) {
-        throw new ToolError(`page "${page.name}" holds something that looks like a credential and is hidden from you; replacing the whole page would lose it. Use find/replace or append.`);
-      }
-      html = toHtml(edit.content);
-    } else if (markdown) throw new ToolError(`page "${page.name}" is written in Markdown: only a full "content" (HTML) replacement is supported`);
-    if (edit.find !== undefined) {
-      // whether a fragment is found must not depend on text the model may not see: that would spell it out
-      if (world.redactor.text(html) !== html) {
-        throw new ToolError(`page "${page.name}" holds something that looks like a credential; find/replace is off for it. Use append, or ask the user to edit it.`);
-      }
-      const parts = html.split(edit.find);
-      if (!edit.find || parts.length !== 2) {
-        throw new ToolError(`"find" must occur exactly once in page "${page.name}" (found ${edit.find ? parts.length - 1 : 0}); read it with journal_get html: true`);
-      }
-      html = parts.join(edit.replace ?? "");
-    }
-    if (edit.append !== undefined) html += toHtml(edit.append);
-    data.text = { content: html, format: 1, ...(markdown ? { markdown: "" } : {}) };
+    data.text = editText(page, edit, { html: toHtml, hidden: (text) => world.redactor.text(text) !== text });
   }
   return data;
 }
@@ -157,6 +138,9 @@ export function writeTool(name, title, description, input, plan, more = {}) {
   };
 }
 
+/** Does a change write Markdown pages? Their HTML is made in the Gamemaster's browser. */
+const usesMarkdown = (ops) => ops.some((op) => [op.data, ...(op.data?.pages ?? [])].some((d) => d?.text?.format === 2 && typeof d.text.markdown === "string"));
+
 const owned = (world, a) => (a.default || a.users ? { ownership: ownership(world, a) } : {});
 const prototype = (a) => (a.token && Object.keys(a.token).length ? { token: a.token } : {});
 
@@ -189,45 +173,71 @@ function actorUpdate() {
 }
 
 export const WRITE_TOOLS = [
-  writeTool("journal_create", "Create journal", "Create a journal entry with pages. Page content is HTML or plain text.",
+  writeTool("journal_create", "Create journal", "Create a journal entry with pages. Page content is HTML or plain text; format: \"markdown\" makes a Markdown page. Pages can have a category (categories lists them first), a caption (image), heading options, video options, or a system-defined type with its system data.",
     object({
       name: str("Journal name"),
-      pages: list(object({ name: str("Page name"), content: str("HTML or plain text"), type: { enum: PAGE_TYPES }, src: str("File path for image/pdf/video pages") }, ["name"]), "Pages in order"),
+      categories: list(CATEGORY_INPUT, "Categories of the journal, in order"),
+      pages: list(object({
+        name: str("Page name"), content: str("HTML or plain text (Markdown with format markdown)"), format: { enum: ["html", "markdown"], description: "Text format (default html)" },
+        src: str("File path for image/pdf/video pages"), ...PAGE_OPTIONS,
+      }, ["name"]), "Pages in order"),
       folder, createFolder, default: level, users: { type: "object", additionalProperties: level, description: "Ownership per user name" }, dryRun,
     }, ["name"]),
     (world, a) => {
       const target = folderTarget(world, "JournalEntry", a.folder, a.createFolder);
-      const pages = (a.pages ?? []).map((p, i) => ({ _id: randomId(), ...newPage(p, (i + 1) * STEP) }));
-      const op = create("JournalEntry", { name: a.name, folder: target.id, pages, ...(a.default || a.users ? { ownership: ownership(world, a) } : {}) });
-      return { ops: [...target.ops, op], extra: { uuid: `JournalEntry.${op.id}` } };
+      const categories = (a.categories ?? []).map((c, i) => ({ _id: randomId(), name: c.name, sort: (i + 1) * STEP }));
+      const pages = (a.pages ?? []).map((p, i) => ({ _id: randomId(), ...newPage(p, (i + 1) * STEP, categories) }));
+      const op = create("JournalEntry", { name: a.name, folder: target.id, pages, ...(categories.length ? { categories } : {}), ...(a.default || a.users ? { ownership: ownership(world, a) } : {}) });
+      return { ops: [...target.ops, op], ...(usesMarkdown([op]) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${op.id}` } };
     }),
 
   writeTool("journal_update", "Edit journal",
-    "Rename a journal; add, edit, remove or reorder its pages. To change a fragment use find/replace on the stored HTML (journal_get html: true). Removing pages needs the Gamemaster's confirmation.",
+    "Rename a journal; add, edit, remove or reorder its pages and categories. Text of a page: content (whole), markdown (whole, as Markdown), append, prepend, insert {text, before|after}, find/replace (all: true for every occurrence); Markdown pages (journal_get shows format) are edited as their Markdown source, which needs a Gamemaster tab (it makes the HTML). Page options: type of a new page (system-defined ones with system data), category, caption (image), showTitle/headingLevel, video {controls, loop, autoplay, volume, timestamp, width, height}. Categories: addCategories, editCategories, removeCategories (their pages become uncategorized), categoryOrder. To change a fragment use find/replace on the stored text (journal_get html: true). Removing pages needs the Gamemaster's confirmation.",
     object({
       journal: str("Journal id or name"), name: str("New name"),
-      addPages: list(object({ name: str("Page name"), content: str("HTML or plain text"), type: { enum: PAGE_TYPES }, src: str("File path") }, ["name"]), "Appended pages"),
-      editPages: list(object({
-        page: str("Page id or name"), name: str("New name"), content: str("Replace the whole text"), append: str("Add at the end"),
-        find: str("Exact fragment of the stored HTML, occurring once"), replace: str("Its replacement"), src: str("File path"),
-      }, ["page"]), "Changes to existing pages"),
-      removePages: list(str("Page id or name")), pageOrder: list(str("Page id or name"), "These pages first, in this order"), dryRun,
+      addPages: list(object({ name: str("Page name"), content: str("HTML or plain text (Markdown with format markdown)"), format: { enum: ["html", "markdown"], description: "Text format of a new page (default html)" }, src: str("File path"), ...PAGE_OPTIONS }, ["name"]), "Appended pages"),
+      editPages: list(object({ page: str("Page id or name"), name: str("New name"), src: str("File path"), ...TEXT_EDIT_INPUT, ...PAGE_OPTIONS }, ["page"]), "Changes to existing pages"),
+      removePages: list(str("Page id or name")), pageOrder: list(str("Page id or name"), "These pages first, in this order"),
+      addCategories: list(CATEGORY_INPUT, "New categories, after the existing ones"),
+      editCategories: list(object({ category: str("Category id or name"), name: str("New name") }, ["category", "name"]), "Renamed categories"),
+      removeCategories: list(str("Category id or name")), categoryOrder: list(str("Category id or name"), "These categories first, in this order"), dryRun,
     }, ["journal"]),
     async (world, a) => {
       const journal = await rawJournal(world, a.journal);
       const parent = { type: "JournalEntry", id: journal._id };
       const pages = [...(journal.pages ?? [])].sort((x, y) => (x.sort ?? 0) - (y.sort ?? 0));
       const page = (ref) => resolve(pages, ref, "page");
+      // categories: existing ones, then the new ones, so that pages can name either
+      const own = [...(journal.categories ?? [])].sort((x, y) => (x.sort ?? 0) - (y.sort ?? 0));
+      let lastCategory = own.at(-1)?.sort ?? 0;
+      const newCategories = (a.addCategories ?? []).map((c) => create("JournalEntryCategory", { name: c.name, sort: (lastCategory += STEP) }, parent));
+      const categories = [...own, ...newCategories.map((o) => ({ _id: o.id, ...o.data }))];
+      const categoryChanges = new Map();
+      for (const edit of a.editCategories ?? []) categoryChanges.set(categoryOf(categories, edit.category), { name: edit.name });
+      const goneCategories = (a.removeCategories ?? []).map((ref) => categoryOf(categories, ref));
+      if (a.categoryOrder?.length) {
+        const known = categories.filter((c) => !goneCategories.includes(c._id));
+        const first = a.categoryOrder.map((ref) => resolve(known, ref, "category"));
+        [...new Set([...first, ...known])].forEach((c, i) => {
+          const sort = (i + 1) * STEP;
+          const fresh = newCategories.find((o) => o.id === c._id);
+          if (fresh) fresh.data.sort = sort;
+          else if (c.sort !== sort) categoryChanges.set(c._id, { ...categoryChanges.get(c._id), sort });
+        });
+      }
+      const pageCategories = categories.filter((c) => !goneCategories.includes(c._id));
       const changes = new Map(); // one op per page
       const change = (id, data) => changes.set(id, { ...changes.get(id), ...data });
       for (const edit of a.editPages ?? []) {
         const old = page(edit.page);
         const current = { ...old, ...changes.get(old._id), type: old.type };
-        change(old._id, editPage(world, current, edit));
+        change(old._id, editPage(world, current, edit, pageCategories));
       }
       const removed = (a.removePages ?? []).map((ref) => page(ref)._id);
+      // pages of a removed category stay, without it
+      for (const p of pages) if (goneCategories.includes(p.category) && !removed.includes(p._id) && changes.get(p._id)?.category === undefined) change(p._id, { category: null });
       let last = pages.at(-1)?.sort ?? 0;
-      const added = (a.addPages ?? []).map((p) => create("JournalEntryPage", newPage(p, (last += STEP)), parent));
+      const added = (a.addPages ?? []).map((p) => create("JournalEntryPage", newPage(p, (last += STEP), pageCategories), parent));
       if (a.pageOrder?.length) {
         const known = [...pages.filter((p) => !removed.includes(p._id)), ...added.map((o) => ({ _id: o.id, ...o.data }))];
         const first = a.pageOrder.map((ref) => resolve(known, ref, "page"));
@@ -241,11 +251,14 @@ export const WRITE_TOOLS = [
       }
       const ops = [
         ...(a.name !== undefined ? [update("JournalEntry", journal._id, { name: a.name })] : []),
+        ...newCategories,
+        ...[...categoryChanges].filter(([id]) => !goneCategories.includes(id) && own.some((c) => c._id === id)).map(([id, data]) => update("JournalEntryCategory", id, data, parent)),
         ...[...changes].filter(([id, data]) => !removed.includes(id) && Object.keys(data).length).map(([id, data]) => update("JournalEntryPage", id, data, parent)),
         ...added,
         ...removed.map((id) => remove("JournalEntryPage", id, parent)),
+        ...goneCategories.filter((id) => own.some((c) => c._id === id)).map((id) => remove("JournalEntryCategory", id, parent)),
       ];
-      return { ops, extra: { uuid: `JournalEntry.${journal._id}` } };
+      return { ops, ...(usesMarkdown(ops) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${journal._id}` } };
     }, { destructive: true }),
 
   writeTool("journal_move", "Move journal", "Put a journal into a folder.",

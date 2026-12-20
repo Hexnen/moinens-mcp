@@ -66,7 +66,7 @@ class StoreSocket extends FakeSocket {
     if (operation.parentUuid) {
       const [rootType, rootId] = operation.parentUuid.split(".");
       const root = this.state[KEYS[rootType]].find((d) => d._id === rootId);
-      field = { Item: "items", JournalEntryPage: "pages" }[type];
+      field = { Item: "items", JournalEntryPage: "pages", JournalEntryCategory: "categories" }[type];
       list = root[field] ??= [];
     } else list = this.state[KEYS[type]];
     if (action === "create") list.push(...structuredClone(operation.data));

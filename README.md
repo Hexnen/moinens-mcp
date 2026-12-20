@@ -73,6 +73,13 @@ Zmiany: `journal_create`, `journal_update`, `journal_move`, `journal_ownership`,
 `actor_create`, `actor_update`, `actor_items`, `actor_import`, `actor_move`, `actor_ownership`,
 `actor_delete`, `undo`. Wszystkie przyjmują `dryRun: true` (podgląd bez zapisu).
 
+Dzienniki (`journal_create`, `journal_update`) obsługują też: kategorie stron (`categories`,
+`addCategories`, `editCategories`, `removeCategories`, `categoryOrder`, `category` strony), podpis obrazu
+(`caption`), nagłówek strony (`showTitle`, `headingLevel`), opcje wideo (`video`), strony typów
+definiowanych przez system (`type` + `system`) oraz fragmenty tekstu: `insert` (przed lub po fragmencie),
+`prepend`, `append`, `find`/`replace` (z `all: true` wszystkie wystąpienia). `journal_get` pokazuje
+kategorie, format tekstu (`html` lub `markdown`) i opcje stron.
+
 | | bez karty MG | z otwartą kartą MG |
 |---|---|---|
 | dzienniki: tworzenie, edycja, przenoszenie | tak | tak |
@@ -158,9 +165,29 @@ odpowiada serwerowi.
   MG zatwierdza w Foundry. Zawartość scen: zob. „Zawartość scen”.
 - **Czat:** `chat_read` (bez karty MG), `chat_send`, `chat_roll`. Wszystko, co dostałby gracz, MG
   zatwierdza w Foundry; wiadomości tylko do MG idą od razu. Cudze szepty i ukryte rzuty nie są widoczne.
+  `chat_send` przyjmuje `text` (zwykły tekst) albo `html`: proste HTML (akapity, listy, nagłówki, tabele,
+  `<a>` do ścieżki tego serwera, `<img>` z plikiem tego serwera), linki `@UUID[Actor.id]{nazwa}` (nie do
+  makr: kliknięcie uruchomiłoby makro) i rzuty w treści `[[/r 1d20]]`. Skrypty, style, procedury zdarzeń,
+  adresy internetowe i inne enrichery są odrzucane (nic nie jest „naprawiane po cichu”), a okno MG pokazuje
+  gdzie prowadzą linki, co będzie rzucone i cały HTML.
+- **Edycja czatu:** `chat_edit` (tekst, HTML lub opis dowolnej wiadomości; okno pokazuje stare i nowe;
+  `undo` przywraca), `chat_delete` (do 50 wiadomości po id; `undo` je odtwarza), `chat_clear` (cały czat albo
+  tylko starszy niż `before`; okno mówi, ile wiadomości zniknie, i ostrzega, że **nie da się tego cofnąć**),
+  `chat_export` (zapis dziennika czatu, tak jak widzi go konto MCP, do pliku .txt w folderze plików;
+  istniejącego pliku nie nadpisuje bez `overwrite` i `allowOverwrite` w konfiguracji). Wszystko w obszarze „Czat”.
+- **Czas i kalendarz:** `time_get` (data świata według kalendarza systemu/modułu i sam kalendarz),
+  `time_set` (`advance`: lata, miesiące, tygodnie, dni, godziny, minuty, sekundy, także ujemne; `to`: data
+  i godzina, miesiąc liczbą lub nazwą; `seconds`: surowy czas). Nieistniejące daty i czas przed początkiem
+  kalendarza są odrzucane; MG widzi starą i nową datę i zatwierdza; `undo` przywraca czas. Obszar „Stół”.
 - **Walka:** `combat_list`, `combat_get`, `combat_create`, `combat_add`, `combat_remove`,
   `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
   cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
+  Dalej: `combat_goto` (skok do wybranej tury, rundy lub uczestnika, w przód i w tył; czas świata
+  idzie za skokiem, chyba że `keepTime`), `combat_switch` (która walka jest aktywna dla graczy
+  i którą MG ogląda w śledzeniu walki), `combat_group` (grupy uczestników: `create`, `edit` z nazwą
+  i wspólną inicjatywą, `assign`, `unassign`, `delete`; `combat_get` podaje grupy), `combat_add_actor`
+  (uczestnicy bez żetonu, także ponumerowane kopie) i `combat_edit_combatant` (nazwa i obraz w śledzeniu
+  walki, bez zmiany aktora ani żetonu). Wszystko cofa `undo`; zmiany widoczne dla graczy MG zatwierdza.
 - **Rzuty z karty postaci** (tylko system `invincible`): `sheet_rolls` (co postać lub token może rzucić,
   z pulą i obrażeniami liczonymi przez system, oraz reszta karty: zdrowie i determinacja, wszystkie moce
   z ulepszeniami i ograniczeniami, ekwipunek, talenty, efekty, stany, rany krytyczne), `sheet_roll` (karta czatu systemu, kości premiowe, tryb
@@ -236,6 +263,19 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
 - Zachowania regionów zmieniają osobne narzędzia `region_*` (niżej); flag i adresów zewnętrznych w grafikach
   i dźwiękach nie da się zapisać.
 - Usunięcie tokenu usuwa go też z walki; `undo` przywraca token, ale nie udział w walce.
+
+### Dodatkowe ustawienia ścian, świateł i kafli
+
+- Ściany: `threshold` (`light`, `sight`, `sound` jako odległość albo `null`, `attenuation`; działa na ścianach
+  „proximity” i „distance”) oraz `doorAnimation` (`type`: ascend, descend, slide, swing, swivel; `direction`
+  -1 lub 1; `double`, `flip`, `duration` w ms, `strength` 0-2).
+- Światła: `priority`, `attenuation`, `luminosity`, `saturation`, `contrast`, `shadows`, `coloration`.
+- Kafle: `restrictions` (`light`, `weather`), `occlusion` (`modes`: fade, surface, radial, vision; `alpha`),
+  `video` (`loop`, `autoplay`, `volume`). `scene_contents` z `details: true` pokazuje je przy kaflach.
+- Nie ma skrótów klawiszowych (to ustawienie przeglądarki każdego użytkownika, nie świata: żadna bezpieczna
+  ścieżka zapisu z mostka) ani odkrywania/zakrywania mgły wojny dla obszaru. Mgła graczy to obraz zapisywany
+  przez ich własne przeglądarki; zapisać można tylko jej skasowanie (`scene_fog_reset`). Szczegóły i instalacja
+  modułów/kopie zapasowe: `docs/setup-packages.md`.
 
 ### Zachowania i kształty regionów
 
@@ -334,6 +374,19 @@ MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
   (tworzenie, nazwa, przenoszenie, usuwanie pustego), `pack_move_entries`, `pack_add` z `createFolder`;
 - foldery makr wymagają włączonego obszaru „Makra”.
 
+## Import z kompendiów
+
+- `adventure_import` wczytuje dokument Przygody z kompendium do świata (jak przycisk Importuj w Foundry:
+  aktorzy, przedmioty, sceny, dzienniki, tabele, playlisty, karty, walki i foldery z zachowaniem id). `dryRun`
+  wypisuje, co powstanie, co zostanie nadpisane i co pominięto. Istniejące dokumenty świata **nie są
+  nadpisywane**, chyba że `overwrite: true` (inaczej nie importuje się nic). Sceny nie są aktywowane i nie
+  trafiają na pasek nawigacji, playlisty nie startują, sceny z regionami uruchamiającymi skrypty są pomijane,
+  a **makra (kod) są pomijane, dopóki obszar „Makra” jest wyłączony**; po włączeniu MG widzi je w oknie
+  w całości. Każdy rodzaj tworzonych dokumentów musi mieć włączony swój obszar. `fields` ogranicza import
+  do części. `undo` usuwa utworzone i przywraca nadpisane.
+- `macro_import` kopiuje jedno makro z kompendium do świata na zasadach `macro_create` (obszar „Makra”,
+  cały kod w oknie, brak dostępu graczy, nie jest uruchamiane).
+
 ## Makra
 
 `macro_list`, `macro_get` (bez karty MG), `macro_create`, `macro_update`, `macro_delete`, `macro_hotbar`
@@ -415,7 +468,8 @@ automatycznych). Ustawienia „dla tej przeglądarki” pochodzą z karty MG, kt
   `macro_*` (zob. „Makra”); ich uruchamiania nie ma.
 - Widać wartości zapisane, bez tych, które system wylicza w przeglądarce.
 - Kompendia przeszukiwane są po nazwach. Zapisywać można tylko kompendia świata.
-- Strony w Markdown można tylko zastąpić w całości.
+- Strony w Markdown edytuje się jako Markdown (`journal_update`: `find`/`replace`, `insert`,
+  `prepend`, `append`, `markdown`), ale HTML strony robi karta MG: bez otwartej karty zapis jest odrzucany.
 - Strony z czymś, co wygląda na sekret, nie przyjmują zamiany fragmentu, tylko dopisywanie.
 
 ## Testy

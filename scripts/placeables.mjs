@@ -29,13 +29,16 @@ export const TYPES = {
   region: { doc: "Region", coll: "regions" },
 };
 
+// light settings that are plain numbers of the light's config: [key, min, max, whole number]
+const LIGHT_NUMBERS = [["priority", 0, 1000, true], ["attenuation", 0, 1], ["luminosity", 0, 1], ["saturation", -1, 1], ["contrast", -1, 1], ["shadows", 0, 1]];
+export const OCCLUSION = { fade: 1, surface: 2, radial: 4, vision: 8 };
 const COMMON = ["square", "x", "y", "by", "elevation", "level", "hidden", "locked"];
 const KEYS = {
   token: [...COMMON, ...TOKEN_KEYS, "sort"],
-  tile: [...COMMON, "name", "src", "size", "width", "height", "rotation", "alpha", "sort"],
-  light: [...COMMON, "name", "rotation", "bright", "dim", "color", "alpha", "angle", "animation", "negative", "walls", "vision", "darkness"],
+  tile: [...COMMON, "name", "src", "size", "width", "height", "rotation", "alpha", "sort", "restrictions", "occlusion", "video"],
+  light: [...COMMON, "name", "rotation", "bright", "dim", "color", "alpha", "angle", "animation", "negative", "walls", "vision", "darkness", "coloration", ...LIGHT_NUMBERS.map(([k]) => k)],
   sound: [...COMMON, "name", "path", "radius", "volume", "repeat", "walls", "easing", "darkness"],
-  wall: ["from", "to", "c", "preset", "move", "sight", "light", "sound", "direction", "door", "state", "doorSound", "level"],
+  wall: ["from", "to", "c", "preset", "move", "sight", "light", "sound", "direction", "door", "state", "doorSound", "level", "threshold", "doorAnimation"],
   note: [...COMMON.filter((k) => k !== "hidden"), "journal", "page", "text", "icon", "iconSize", "fontSize", "textColor", "global", "sort"],
   drawing: [...COMMON, "name", "shape", "size", "width", "height", "points", "rotation", "text", "fontSize", "textColor", "textAlpha", "fillColor", "fillAlpha", "strokeColor", "strokeWidth", "strokeAlpha", "sort"],
   region: ["name", "color", "shape", "square", "x", "y", "size", "width", "height", "radius", "angle", "length", "rotation", "points", "elevation", "level", "hidden", "locked", "visibility"],
@@ -314,7 +317,25 @@ async function patch(scene, type, input, doc, base = null) {
     Object.assign(out, pixelSize(scene, input));
     put("rotation", "rotation", angle);
     put("alpha", "alpha", (v) => number(v, "alpha", 0, 1));
+    subfields(input, out, "restrictions", { light: flag, weather: flag });
+    subfields(input, out, "video", { loop: flag, autoplay: flag, volume: (v, k) => number(v, k, 0, 1) });
+    if (input.occlusion !== undefined) {
+      const o = input.occlusion;
+      if (!isPlain(o) || Object.keys(o).some((k) => !["modes", "alpha"].includes(k))) fail("occlusion is {modes, alpha}");
+      if (o.modes !== undefined) {
+        if (!Array.isArray(o.modes) || o.modes.some((m) => !Object.hasOwn(OCCLUSION, m))) fail(`occlusion.modes is a list of: ${Object.keys(OCCLUSION).join(", ")} (empty list: none)`);
+        out["occlusion.modes"] = [...new Set(o.modes.map((m) => OCCLUSION[m]))].sort((a, b) => a - b);
+      }
+      if (o.alpha !== undefined) out["occlusion.alpha"] = number(o.alpha, "occlusion.alpha", 0, 1);
+    }
   } else if (type === "light") {
+    for (const [k, min, max, whole] of LIGHT_NUMBERS) put(k, `config.${k}`, (v) => (whole && !Number.isInteger(v) ? fail(`${k} must be a whole number`) : number(v, k, min, max)));
+    put("coloration", "config.coloration", (v) => {
+      if (!Number.isInteger(v)) fail("coloration must be a whole number (a lighting technique of this Foundry)");
+      const known = globalThis.foundry?.canvas?.rendering?.shaders?.AdaptiveLightingShader?.SHADER_TECHNIQUES;
+      if (known && !Object.values(known).some((t) => (t?.id ?? t) === v)) fail(`coloration is one of: ${Object.values(known).map((t) => t?.id ?? t).join(", ")}`);
+      return v;
+    });
     put("rotation", "rotation", angle);
     for (const k of ["walls", "vision"]) put(k, k, flag);
     for (const k of ["bright", "dim"]) put(k, `config.${k}`, (v) => number(v, k, 0));
@@ -399,6 +420,26 @@ async function patch(scene, type, input, doc, base = null) {
       if (v && !Object.hasOwn(CONFIG.Wall?.doorSounds ?? {}, v)) fail(`doorSound is one of: ${Object.keys(CONFIG.Wall?.doorSounds ?? {}).join(", ")}`);
       return v;
     });
+    if (input.threshold !== undefined) {
+      const t = input.threshold;
+      if (!isPlain(t) || Object.keys(t).some((k) => !["light", "sight", "sound", "attenuation"].includes(k))) fail("threshold is {light, sight, sound, attenuation}: distances, null for none");
+      for (const k of ["light", "sight", "sound"]) if (t[k] !== undefined) out[`threshold.${k}`] = t[k] === null ? null : number(t[k], `threshold.${k}`, 0.0001);
+      if (t.attenuation !== undefined) out["threshold.attenuation"] = flag(t.attenuation, "threshold.attenuation");
+    }
+    if (input.doorAnimation !== undefined) {
+      const a = input.doorAnimation;
+      if (!isPlain(a) || Object.keys(a).some((k) => !["type", "direction", "double", "duration", "flip", "strength"].includes(k))) fail("doorAnimation is {type, direction (-1 or 1), double, duration (ms), flip, strength (0-2)}");
+      const known = CONFIG.Wall?.animationTypes;
+      if (a.type !== undefined) {
+        text(a.type, "doorAnimation.type");
+        if (known && a.type !== "" && !Object.hasOwn(known, a.type)) fail(`doorAnimation.type is one of: ${Object.keys(known).join(", ")}`);
+        out["animation.type"] = a.type;
+      }
+      if (a.direction !== undefined) out["animation.direction"] = [-1, 1].includes(a.direction) ? a.direction : fail("doorAnimation.direction is -1 or 1");
+      for (const k of ["double", "flip"]) if (a[k] !== undefined) out[`animation.${k}`] = flag(a[k], `doorAnimation.${k}`);
+      if (a.duration !== undefined) out["animation.duration"] = Number.isInteger(a.duration) && a.duration > 0 && a.duration <= 60000 ? a.duration : fail("doorAnimation.duration is milliseconds, a whole number up to 60000");
+      if (a.strength !== undefined) out["animation.strength"] = number(a.strength, "doorAnimation.strength", 0, 2);
+    }
     if (out.ds !== undefined && !(out.door ?? current?.door)) fail("this wall is not a door");
   }
 
@@ -428,6 +469,14 @@ async function patch(scene, type, input, doc, base = null) {
     if (type === "drawing" && out.text) Object.assign(out, { strokeWidth: out.strokeWidth ?? 0, textAlpha: out.textAlpha ?? 1 });
   }
   return out;
+}
+
+/** An object under one key (restrictions: {light}) becomes dotted paths ("restrictions.light"). */
+function subfields(input, out, key, checks) {
+  if (input[key] === undefined) return;
+  const v = input[key];
+  if (!isPlain(v) || Object.keys(v).some((k) => !Object.hasOwn(checks, k))) fail(`${key} is {${Object.keys(checks).join(", ")}}`);
+  for (const [k, check] of Object.entries(checks)) if (v[k] !== undefined) out[`${key}.${k}`] = check(v[k], `${key}.${k}`);
 }
 
 async function tokenPatch(scene, input, doc) {
@@ -885,6 +934,8 @@ function row(scene, type, doc, details = false) {
     for (const k of ["move", "sight", "light", "sound"]) out[k] = named(k === "move" ? MOVE : SENSE, s[k]);
     if (s.dir) out.direction = named(DIRECTIONS, s.dir);
     if (s.door) out.door = named(DOORS, s.door), out.state = named(DOOR_STATES, s.ds);
+    if (s.threshold && ["light", "sight", "sound"].some((k) => s.threshold[k] != null)) out.threshold = s.threshold;
+    if (s.door && s.animation?.type) out.doorAnimation = s.animation;
   } else if (type === "region") {
     out.shapes = s.shapes;
     out.elevation = s.elevation;
@@ -919,8 +970,18 @@ function row(scene, type, doc, details = false) {
       for (const [k, v] of Object.entries(tokenRead(s))) out[k] ??= v;
     }
   }
-  if (type === "tile") Object.assign(out, { src: s.texture?.src, width: s.width, height: s.height, rotation: s.rotation });
-  if (type === "light") Object.assign(out, { bright: s.config?.bright, dim: s.config?.dim, color: s.config?.color, animation: s.config?.animation?.type });
+  if (type === "tile") {
+    Object.assign(out, { src: s.texture?.src, width: s.width, height: s.height, rotation: s.rotation });
+    if (details) {
+      const modes = list(s.occlusion?.modes);
+      Object.assign(out, { restrictions: s.restrictions, occlusion: { modes: Object.keys(OCCLUSION).filter((k) => modes.includes(OCCLUSION[k])), alpha: s.occlusion?.alpha }, video: s.video });
+    }
+  }
+  if (type === "light") {
+    Object.assign(out, { bright: s.config?.bright, dim: s.config?.dim, color: s.config?.color, animation: s.config?.animation?.type });
+    if (details) for (const [k] of LIGHT_NUMBERS) out[k] = s.config?.[k];
+    else if (s.config?.priority) out.priority = s.config.priority;
+  }
   if (type === "sound") Object.assign(out, { path: s.path, radius: s.radius, volume: s.volume, repeat: s.repeat });
   if (type === "note") Object.assign(out, { journal: s.entryId ? reference(s.entryId, entryName(s.entryId)) : null, page: s.pageId ?? undefined });
   if (type === "drawing") Object.assign(out, { shape: s.shape, text: s.text || undefined });

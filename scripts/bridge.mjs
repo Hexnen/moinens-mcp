@@ -3,7 +3,11 @@ import { isAllowed, checkOp, expand, CHILDREN, MAX_BULK, isBulk, playersSee, uns
 import { assertSceneDeletable } from "./deletion.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
+import * as chatEdit from "./chat-edit.mjs";
+import * as adventure from "./adventure.mjs";
+import * as worldTime from "./time.mjs";
 import * as combat from "./combat.mjs";
+import * as combatMore from "./combat-more.mjs";
 import * as packs from "./packs.mjs";
 import * as admin from "./admin.mjs";
 import * as actions from "./actions.mjs";
@@ -20,6 +24,7 @@ import * as tokenActor from "./token-actor.mjs";
 import * as consoleLog from "./console.mjs";
 import * as sheet from "./sheet.mjs";
 import * as view from "./dialog-view.mjs";
+import { withMarkdown } from "./journal-markdown.mjs";
 import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
 import { kind, checkSystem, checkSubtype } from "./system-check.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
@@ -113,7 +118,7 @@ async function prepare(ops) {
   if (new Set(ops.map((o) => (o.parent ? o.parent.id : o.id))).size > MAX_BULK * 2) throw new Error(`too many documents in one request (at most ${MAX_BULK})`);
   for (const raw of ops) {
     checkOp(raw);
-    let op = await resolveFrom(raw);
+    let op = withMarkdown(await resolveFrom(raw));
     if (op.token) op = await withToken(op);
     // the server chose the id: it is how it finds the document again (and Item data given for undo already has it)
     if (op.action === "create") op.data = { ...op.data, _id: op.id };
@@ -347,7 +352,7 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
-const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, play, rollRequest, tokens, levels, behaviors, effects, tokenActor, consoleLog, sheet];
+const EXTENSIONS = [scenes, chat, combat, combatMore, packs, admin, actions, macros, placeables, table, play, rollRequest, tokens, levels, behaviors, effects, tokenActor, consoleLog, sheet, chatEdit, adventure, worldTime];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
 /** The window of every other request. `meta`: headline flags, see view() in dialog-view.mjs. */

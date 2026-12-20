@@ -65,9 +65,9 @@ export function diff(before, after, path = "", out = []) {
   return out;
 }
 
-export const EMBEDDED_KEY = { Item: "items", JournalEntryPage: "pages", TableResult: "results", PlaylistSound: "sounds", Card: "cards" };
+export const EMBEDDED_KEY = { Item: "items", JournalEntryPage: "pages", JournalEntryCategory: "categories", TableResult: "results", PlaylistSound: "sounds", Card: "cards" };
 // per parent: a scene also has "sounds" (ambient ones), which are not playlist sounds
-const CHILD_OF = { Actor: "Item", JournalEntry: "JournalEntryPage", RollTable: "TableResult", Playlist: "PlaylistSound", Cards: "Card" };
+const CHILD_OF = { Actor: ["Item"], JournalEntry: ["JournalEntryPage", "JournalEntryCategory"], RollTable: ["TableResult"], Playlist: ["PlaylistSound"], Cards: ["Card"] };
 export const rootOf = (op) => op.parent ?? { type: op.type, id: op.id };
 export const rootKey = (ref) => `${ref.type}.${ref.id}`;
 
@@ -142,7 +142,7 @@ export function undoOps(targets, current) {
     const data = {};
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (IGNORED.has(key) || same(before[key], after[key])) continue;
-      const childType = EMBEDDED_KEY[CHILD_OF[type]] === key ? CHILD_OF[type] : null;
+      const childType = (CHILD_OF[type] ?? []).find((c) => EMBEDDED_KEY[c] === key) ?? null;
       if (childType && isCollection(before[key] ?? []) && isCollection(after[key] ?? [])) {
         undoChildren(childType, { type, id }, before[key] ?? [], after[key] ?? [], now[key] ?? [], ops, conflicts);
         continue;

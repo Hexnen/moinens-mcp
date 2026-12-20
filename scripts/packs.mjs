@@ -824,7 +824,7 @@ writes.pack_import = async (data, ctx) => {
 };
 
 /** The same refusals as deleting through the document tools; `force` does not lift them. */
-async function assertDeletable(type, docs) {
+export async function assertDeletable(type, docs) {
   for (const doc of docs) {
     const why = unsafe({ type, action: "delete", id: doc.id }, doc.toObject());
     if (why) throw new Error(why);

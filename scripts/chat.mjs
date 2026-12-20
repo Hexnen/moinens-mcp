@@ -6,6 +6,7 @@ export const reads = {};
 export const writes = {};
 
 import * as view from "./dialog-view.mjs";
+import { checkRich } from "./chat-rich.mjs";
 
 const ID = "moinens-mcp";
 const MAX_TEXT = 4000;
@@ -78,7 +79,9 @@ function planMessage(data, user) {
     };
   }
 
-  const text = checkText(data.text, "text");
+  const rich = data.html !== undefined ? richContent(data.html) : null;
+  if (rich && data.text !== undefined) throw new Error("give text or html, not both");
+  const text = rich ? rich.text : checkText(data.text, "text");
   const mode = data.mode ?? "ooc";
   if (!["ic", "ooc", "emote"].includes(mode)) throw new Error(`unknown mode "${mode}"`);
   if (mode === "ic" && !data.actor) throw new Error("speaking in character needs an actor");
@@ -86,16 +89,45 @@ function planMessage(data, user) {
   const shown = mode === "emote" ? `${speaker.alias} ${text}` : text;
   const style = { ic: styles.IC, ooc: styles.OOC, emote: styles.EMOTE }[mode];
   return {
-    roll: false, mode, names, gmOnly, shown, alias: speaker.alias, blind: false,
-    data: { ...base, speaker, style, content: `<p>${html(shown)}</p>` },
+    roll: false, mode, names, gmOnly, shown, alias: speaker.alias, blind: false, ...(rich ? { rich: richSummary(rich) } : {}),
+    data: { ...base, speaker, style, content: rich ? (mode === "emote" ? `<p>${esc(speaker.alias)} </p>${rich.html}` : rich.html) : `<p>${html(shown)}</p>` },
   };
+}
+
+/** HTML for the chat, checked (see chat-rich.mjs). */
+export const richContent = (source) => checkRich(source, { formula: checkFormula });
+
+/** The name of the document a link points at (null when it cannot be found here). */
+function nameOf(uuid) {
+  try { return globalThis.fromUuidSync?.(uuid)?.name ?? null; } catch { return null; }
+}
+
+/** What the Gamemaster is shown besides the text: where the links lead and what will be rolled. */
+export function richSummary(rich) {
+  return {
+    html: rich.html,
+    ...(rich.links.length ? { links: rich.links.map((l) => ({ uuid: l.uuid, ...(l.label ? { label: l.label } : {}), name: nameOf(l.uuid) })) } : {}),
+    ...(rich.rolls.length ? { rolls: rich.rolls.map((r) => r.formula) } : {}),
+    ...(rich.images.length ? { images: rich.images } : {}),
+  };
+}
+
+/** The lines of the dialog for rich content. */
+export function richRows(rich) {
+  const t = (en, polish) => (pl() ? polish : en);
+  return [
+    ...(rich.links ?? []).map((l) => view.field(t("Link", "Odnośnik"), `${l.label ?? l.uuid} → ${l.name ?? t("not found in this world (compendium or missing)", "brak w tym świecie (kompendium albo nie istnieje)")} (${l.uuid})`)),
+    ...(rich.rolls ?? []).map((r) => view.field(t("Inline roll", "Rzut w treści"), r)),
+    ...(rich.images ?? []).map((src) => view.field(t("Image", "Obraz"), src)),
+    view.field("HTML", rich.html),
+  ];
 }
 
 function preview(plan) {
   return {
     recipients: plan.names ?? "everyone",
     speaker: plan.alias,
-    ...(plan.roll ? { formula: plan.formula, flavor: plan.shown || undefined, blind: plan.blind } : { mode: plan.mode, text: plan.shown }),
+    ...(plan.roll ? { formula: plan.formula, flavor: plan.shown || undefined, blind: plan.blind } : { mode: plan.mode, text: plan.shown, ...(plan.rich ? { rich: plan.rich } : {}) }),
     needsConfirmation: !plan.gmOnly,
   };
 }
@@ -107,7 +139,7 @@ function rows(plan) {
     view.field(t("Speaker", "Mówi"), plan.alias),
     ...(plan.roll
       ? [view.field(t("Dice roll", "Rzut"), plan.formula), ...(plan.shown ? [view.whole(t("Description", "Opis"), plan.shown)] : [])]
-      : [view.whole(t("Text", "Treść"), plan.shown)]),
+      : [view.whole(t("Text", "Treść"), plan.shown), ...(plan.rich ? richRows(plan.rich) : [])]),
     view.note(t("Players will see this; it cannot be unseen.", "Gracze to zobaczą; nie da się tego cofnąć z ich pamięci.")),
   ];
 }

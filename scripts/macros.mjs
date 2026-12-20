@@ -405,7 +405,8 @@ writes.macro_create = async (data, ctx) => {
   const ownership = { default: 0 };
   // the new macro has no name in the world yet, so the row is built from what will be created
   const note = plan ? `<p>${say("Trafi na twój pasek makr, slot", "Goes on your hotbar, slot")} <strong>${plan.slot}</strong>${plan.before ? ` (${say("zastąpi", "replaces")}: ${esc(find(plan.before)?.name ?? `Macro.${plan.before}`)})` : ""}</p>` : "";
-  await agree(ctx, say("Utwórz makro", "Create macro"), next, { ownership }, undefined, (folders ? folderRow(folders) : "") + note);
+  const origin = data.fromPack ? `<p>${say("Z kompendium", "From the compendium")}: <strong>${esc(data.fromPack)}</strong></p>` : "";
+  await agree(ctx, say("Utwórz makro", "Create macro"), next, { ownership }, undefined, (folders ? folderRow(folders) : "") + origin + note);
   unmoved(changes);
   const made = folders ? await makeFolders(planFolders(folders.id, folders.planned)) : [];
   try {
@@ -544,4 +545,20 @@ writes.macro_undo = async ({ step, id, data, after, user, slots, moves, folders 
   await dropFolders(folders);
   await assign(back);
   return { result: summary(id, data.name), undo: null };
+};
+
+/** A macro of a compendium copied into the world: the same rules (and the same dialog with all of the code) as a new macro. */
+writes.macro_import = async (data, ctx) => {
+  const pack = game.packs.get(data.pack);
+  if (!pack) throw new Error(`no compendium "${data.pack}"`);
+  if (pack.documentName !== "Macro") throw new Error(`"${data.pack}" is a compendium of ${pack.documentName}, not of Macro`);
+  const source = await pack.getDocument(data.entry);
+  if (!source) throw new Error(`no macro "${data.entry}" in ${pack.collection}`);
+  const made = { ...data, name: data.name ?? source.name, type: source.type, command: normalizeCode(source.command ?? ""), fromPack: `${pack.metadata?.label ?? pack.collection} (${pack.collection})` };
+  delete made.pack; delete made.entry;
+  // the compendium's icon may be a file this server does not have: then the default icon
+  if (source.img && made.img === undefined) {
+    try { made.img = await icon(source.img); } catch { /* default icon */ }
+  }
+  return writes.macro_create(made, ctx);
 };

@@ -130,6 +130,8 @@ function describeCombatant(c, current) {
     ...(c.isDefeated && !c.defeated ? { defeatedByStatus: true } : {}),
     ...(current ? { current: true } : {}),
     tokenId: c.tokenId ?? null, sceneId: c.sceneId ?? null,
+    ...(c.actorId && !c.tokenId ? { withoutToken: true } : {}),
+    ...(c._source?.group ? { group: c._source.group } : {}),
     ...(actor ? {
       actor: {
         id: actor.id, name: actor.name, type: actor.type,
@@ -160,7 +162,11 @@ reads.combat_get = ({ combat: ref }) => {
   const combat = findCombat(ref);
   const turns = combat.turns?.length ? combat.turns : list(combat.combatants);
   const currentId = combat.round > 0 ? combat.combatant?.id : null;
-  return { ...head(combat), combatants: turns.map((c) => describeCombatant(c, c.id === currentId)) };
+  const groups = list(combat.groups).map((g) => ({
+    id: g.id, name: g.name || null, initiative: g.initiative ?? null, hidden: !!g.hidden, defeated: !!g.defeated,
+    members: [...(g.members ?? [])].map((m) => m.id),
+  }));
+  return { ...head(combat), ...(groups.length ? { groups } : {}), combatants: turns.map((c) => describeCombatant(c, c.id === currentId)) };
 };
 
 /* ---------- creating, adding, removing ---------- */
@@ -577,3 +583,7 @@ writes.combat_end = async (data, ctx) => {
   }
   return { result: { ended: summary.combat, scene: summary.scene, ...(warning ? { warning } : {}) }, undo: null };
 };
+
+/* ---------- for the handlers of scripts/combat-more.mjs ---------- */
+
+export { approve, findCombat, findCombatants, say, esc, list, where, named, unseen, failed, position, samePlace, isTactics, tell };

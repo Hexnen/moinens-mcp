@@ -12,7 +12,7 @@ export function isAllowed(user, list) {
 /** Top-level documents the bridge will touch, with the keys it accepts. */
 const ROOT_KEYS = {
   Actor: ["_id", "name", "type", "img", "folder", "system", "ownership", "sort", "items"],
-  JournalEntry: ["_id", "name", "folder", "ownership", "sort", "pages"],
+  JournalEntry: ["_id", "name", "folder", "ownership", "sort", "pages", "categories"],
   Folder: ["_id", "name", "type", "folder", "color", "sorting", "sort"],
   Item: ["_id", "name", "type", "img", "folder", "system", "ownership", "sort"],
   RollTable: ["_id", "name", "img", "description", "formula", "replacement", "displayRoll", "folder", "sort", "ownership", "results"],
@@ -26,7 +26,8 @@ const ROOT_UPDATE_KEYS = { Scene: ["_id", "folder", "sort"] };
 /** Embedded documents: the parent's type, the parent's field, the accepted keys. No `playing`: audio is never started here. */
 export const CHILDREN = {
   Item: { parent: "Actor", field: "items", keys: ["_id", "name", "type", "img", "system", "sort"] },
-  JournalEntryPage: { parent: "JournalEntry", field: "pages", keys: ["_id", "name", "type", "text", "src", "image", "video", "title", "ownership", "sort"] },
+  JournalEntryPage: { parent: "JournalEntry", field: "pages", keys: ["_id", "name", "type", "text", "src", "image", "video", "title", "category", "system", "ownership", "sort"] },
+  JournalEntryCategory: { parent: "JournalEntry", field: "categories", keys: ["_id", "name", "sort"] },
   TableResult: { parent: "RollTable", field: "results", keys: ["_id", "type", "name", "img", "description", "documentUuid", "weight", "range", "drawn"] },
   PlaylistSound: { parent: "Playlist", field: "sounds", keys: ["_id", "name", "description", "path", "channel", "repeat", "volume", "fade", "sort"] },
   Card: { parent: "Cards", field: "cards", keys: ["_id", "name", "type", "description", "suit", "value", "back", "faces", "face", "width", "height", "rotation", "sort"] },
@@ -102,7 +103,7 @@ export function isBulk(ops) {
 
 const ADDRESS_KEY = /^(img|src|path|back|face|thumb|banner|icon)$/i;
 const ENTITIES = { colon: ":", sol: "/", bsol: "\\", tab: "", newline: "", quot: '"', apos: "'", amp: "&" };
-const unentity = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all, hex, dec, name) => {
+export const unentity = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all, hex, dec, name) => {
   if (name) return ENTITIES[name.toLowerCase()] ?? all;
   const code = parseInt(hex ?? dec, hex ? 16 : 10);
   return code <= 0x10ffff ? String.fromCodePoint(code) : all;

@@ -131,7 +131,7 @@ export const PACK_TOOLS = [
       });
     }, { destructive: false }),
 
-  writeTool("pack_import", "Import from a compendium", `Copy up to ${MAX_BULK} compendium entries (from any compendium) into the world, hidden from players. The Gamemaster confirms the list. Macros, adventures and scenes that run scripts are imported by hand.`,
+  writeTool("pack_import", "Import from a compendium", `Copy up to ${MAX_BULK} compendium entries (from any compendium) into the world, hidden from players. The Gamemaster confirms the list. Adventures: adventure_import; one macro: macro_import; scenes that run scripts are imported by hand.`,
     object({ pack: packRef, entries: entryRefs("Entry ids or names; omit for all"), folder: str("World folder: name, path or id"), createFolder: { type: "boolean" }, dryRun }, ["pack"]),
     (world, a) => {
       const pack = findPack(world, a.pack);
