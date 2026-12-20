@@ -8,6 +8,7 @@ import { assertWritable, isPrivate, joinData, reallyPublic, referencedAssets, un
 import { upload, exists, makeDirs, pool } from "./remote.mjs";
 import { hydrate, loadLevel, readRecords } from "./leveldb.mjs";
 import { PACK_COLLECTION, SAFE_NAME } from "./pull.mjs";
+import { createRedactor, isSecretSetting } from "../redact.mjs";
 
 /** Foundry lowercases and slugifies a new world's id, so only ids it keeps as they are. */
 const WORLD_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -43,6 +44,21 @@ async function readLocalWorld(config, id) {
     .map((e) => relative(dir, join(e.parentPath, e.name)).replace(/\\/g, "/"))
     .filter((f) => !/^(data|packs)\//.test(f) && f !== "world.json" && !isPrivate(f));
   return { dir, manifest, docs, packs, files };
+}
+
+/** Names that say "credential" by themselves; other suspicious names also need a value that looks like one. */
+const SURE_NAME = /password|passwd|passphrase|secret|api[_-]?key|credential|webhook|licen[cs]e/i;
+
+const strings = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
+
+/** Does this stored world setting hold a key or password? Those stay on this PC. */
+export function holdsCredential({ key = "", value }) {
+  let parsed = value;
+  try { parsed = JSON.parse(value); } catch { /* plain string */ }
+  // the name after the module id: everything of a "token..." module must not look secret
+  const name = String(key).slice(String(key).indexOf(".") + 1);
+  if (isSecretSetting(name) && strings(parsed).some((s) => (SURE_NAME.test(name) ? s !== "" : s.length >= 8 && !/\s/.test(s) && /[^A-Za-z]/.test(s)))) return true;
+  return JSON.stringify(createRedactor().data({ v: parsed })) !== JSON.stringify({ v: parsed });
 }
 
 /** An administrator session on a host with no world running. */
@@ -112,6 +128,8 @@ export async function pushWorld({ config, world: id, dryRun = true }) {
   if (!config.localData) throw new ToolError('set "localData" in the config: the Foundry user data folder on this PC');
   if (!WORLD_ID.test(id ?? "")) throw new ToolError(`cannot send "${id}": a world id must be lowercase letters, digits and hyphens`);
   const local = await readLocalWorld(config, id);
+  const settingsNotSent = local.docs.settings.filter(holdsCredential).map((s) => s.key);
+  local.docs.settings = local.docs.settings.filter((s) => !holdsCredential(s));
 
   const status = await hostStatus(config);
   if (status.active) throw new ToolError(`the host is running world "${status.world}". Return it to setup first: a world can only be created when none runs.`);
@@ -130,6 +148,7 @@ export async function pushWorld({ config, world: id, dryRun = true }) {
     documents: Object.fromEntries([...Object.entries(local.docs).filter(([n]) => n !== "users").map(([n, d]) => [n, d.length]), ...local.packs.map((p) => [`packs/${p.pack.name}`, p.docs.length])]),
     worldFiles: local.files.length,
     usersNotSent: local.docs.users.map((u) => u.name),
+    ...(settingsNotSent.length ? { settingsNotSent, settingsNotSentBecause: "they look like API keys or passwords: enter them on the host by hand" } : {}),
     modulesMissingOnHost: active.filter((m) => !installed.has(m)),
     ...(system.version !== local.manifest.systemVersion ? { systemVersion: `local ${local.manifest.systemVersion}, host ${system.version}` } : {}),
   };
@@ -245,7 +264,7 @@ async function fill(config, local, session) {
       notes: [
         'The world is running on the host. Log in as "Gamemaster" with newWorldPassword.',
         "Users and their passwords are not sent: create them by hand; ownership of their characters has to be set again.",
-        "Change dates and authors in documents are new. The API key store is not sent.",
+        "Change dates and authors in documents are new. The API key store and settings that look like credentials (settingsNotSent) are not sent.",
       ],
     };
   } finally {

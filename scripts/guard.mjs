@@ -96,13 +96,16 @@ const unentity = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all
 export function externalAddresses(value, key = "", out = new Set()) {
   if (typeof value === "string") {
     const text = unentity(value).replace(/[\t\r\n\0]/g, "").replace(/\\/g, "/");
-    const add = (address) => { const a = String(address ?? "").trim(); if (/^(https?:|\/\/)/i.test(a)) out.add(a); };
+    const add = (address) => { const a = String(address ?? "").replace(/^[\x00-\x20]+/, "").trim(); if (/^(https?:|\/\/)/i.test(a)) out.add(a); };
     if (ADDRESS_KEY.test(key.split(".").at(-1))) add(text);
     for (const m of text.matchAll(/\b(src|srcset|poster|background|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
       const found = m[2] ?? m[3] ?? m[4];
       for (const part of m[1].toLowerCase() === "srcset" ? found.split(",") : [found]) add(part);
     }
     for (const m of text.matchAll(/(?:url\(|@import\s)\s*["']?\s*((?:https?:|\/\/)[^)"'\s;]*)/gi)) add(m[1]);
+    for (const set of text.matchAll(/image-set\(([^;{}<>]*)/gi)) {
+      for (const m of set[1].matchAll(/["']\s*((?:https?:|\/\/)[^"']*)/gi)) add(m[1]);
+    }
     for (const m of text.matchAll(/!\[[^\]]*\]\(\s*<?((?:https?:|\/\/)[^)\s>]*)/g)) add(m[1]);
   } else if (value && typeof value === "object") {
     for (const [k, v] of Object.entries(value)) externalAddresses(v, Array.isArray(value) ? key : k, out);

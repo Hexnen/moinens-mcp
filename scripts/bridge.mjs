@@ -363,11 +363,14 @@ export function createBridge(page) {
       approved.delete(data.requestId);
     }
     inTime(deadline);
-    admin.assertAllowed(data);
+    // a folder deleted on the way no longer says which documents it held: note that before writing
+    const checked = { ...data, ops: ops.map((op) => (op.type === "Folder" && !op.data?.type
+      ? { ...op, data: { ...op.data, type: game.folders.get(op.id)?.type } } : op)) };
+    admin.assertAllowed(checked);
     let done = 0;
     try {
       // the emergency stop also ends a request that is already being written
-      for (const op of ops) { admin.assertAllowed(data); await apply(op); done++; }
+      for (const op of ops) { admin.assertAllowed(checked); await apply(op); done++; }
     } catch (e) {
       throw new Error(`${e.message} (${done} of ${ops.length} operations were applied)`);
     }
@@ -387,7 +390,7 @@ export function createBridge(page) {
     // the world may have moved while the dialog was open: apply only what was shown
     const now = planConfiguration(data);
     if (JSON.stringify(now) !== JSON.stringify(plan)) throw new Error("the settings changed while the dialog was open, nothing was applied");
-    await applyConfiguration(plan);
+    await applyConfiguration(plan, () => { admin.assertAllowed(data); editsOn(); });
     return plan;
   }
 

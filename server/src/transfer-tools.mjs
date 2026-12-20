@@ -107,7 +107,7 @@ export const TRANSFER_TOOLS = [
   tool("world_pull", "Copy world to this PC", "Copy the running world from the host into the local Foundry data folder, then compare. Passwords, modules and the system are not copied. An existing local world is only replaced with replace: true (moved to a backup).",
     object({ replace: bool("Move an existing local world aside and replace it"), dryRun }),
     (world, a) => pullWorld({ conn: world.connection(), config: world.config, dryRun: a.dryRun, replace: a.replace }), { write: true }),
-  tool("world_push", "Send world to host", "Create a NEW world on the host from a local, closed world. Needs allowWorldPush, adminPassword and newWorldPassword in the config, and no world running on the host. dryRun is true unless set to false. Ask the user before running with dryRun: false.",
+  tool("world_push", "Send world to host", "Create a NEW world on the host from a local, closed world. Needs allowWorldPush, adminPassword and newWorldPassword in the config, and no world running on the host. Settings that look like API keys or passwords are not sent (settingsNotSent lists them); keys kept inside documents or files still go along. dryRun is true unless set to false. Ask the user before running with dryRun: false.",
     object({ world: str("Local world id"), dryRun: bool("Default true: only report what would be sent") }, ["world"]),
     (world, a) => pushWorld({ config: world.config, world: a.world, dryRun: a.dryRun !== false }), { write: true, destructive: true, offline: true }),
 ];

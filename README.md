@@ -115,8 +115,11 @@ podgląd (`dryRun`). Użytkownicy i hasła nie są wysyłane, daty i autorzy zmi
 po utworzeniu nowy MG ma puste hasło; serwer ustawia je od razu, a jeśli mu się nie uda, każe
 zatrzymać świat.
 
-Magazyn kluczy API modułu moinens-ai-gen nigdy nie jest przenoszony. Kopia świata zawiera
-natomiast ustawienia, w których inne moduły mogą trzymać swoje klucze.
+Magazyn kluczy API modułu moinens-ai-gen nigdy nie jest przenoszony. `world_push` nie wysyła też
+ustawień, które z nazwy lub wartości wyglądają na klucz API albo hasło: ich nazwy są w wyniku
+(`settingsNotSent`), wpisz je na hoście ręcznie. To rozpoznanie nie jest pewne, a klucze wpisane
+w dokumenty (flagi, dzienniki, makra) albo pliki świata idą razem z nim. `world_pull` kopiuje
+ustawienia w całości.
 
 ## Moduły i ustawienia
 

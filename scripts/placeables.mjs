@@ -248,6 +248,8 @@ function regionShape(scene, input, current) {
   if (!["rectangle", "circle", "ellipse", "cone", "line", "polygon"].includes(type)) fail("shape is rectangle, circle, ellipse, cone, line or polygon");
   const shape = current?.type === type ? { ...current } : { type, rotation: 0 };
   if (type === "polygon") {
+    const ignored = ["square", "x", "y", "size", "width", "height", "radius", "angle", "length", "rotation"].filter((k) => input[k] !== undefined);
+    if (ignored.length) fail(`a polygon is placed and moved by its points alone, not by ${ignored.join(", ")}`);
     if (input.points !== undefined) shape.points = polygon(scene, input.points).flat();
     if (!shape.points) fail("a polygon needs points");
     shape.origin ??= null;

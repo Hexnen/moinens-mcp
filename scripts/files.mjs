@@ -18,6 +18,10 @@ export function localPath(path) {
 
 /** Whether a path accepted by localPath is in user data or in Foundry's own files. */
 export async function fileExists(path) {
+  // without the permission every browse fails, which must not read as "there is no such file"
+  if (globalThis.game?.user?.hasPermission?.("FILES_BROWSE") === false) {
+    throw new Error(`cannot check the file "${path}": the account of the Gamemaster tab lacks the permission to browse files (Configure Permissions, "Use File Browser")`);
+  }
   const Picker = foundry.applications.apps.FilePicker.implementation;
   const real = decoded(path);
   const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";

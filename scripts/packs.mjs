@@ -102,6 +102,26 @@ const undoLine = (possible) => (possible
   ? say("Można to cofnąć.", "This can be undone.")
   : say("TEGO NIE DA SIĘ COFNĄĆ.", "THIS CANNOT BE UNDONE."));
 
+/** Characters of document data a dialog shows: for all documents together, and at most for one. */
+const SHOWN_ALL = 30_000;
+const SHOWN_ONE = 4000;
+
+/** What players will be able to read: every document with its data, cut short where it says so. */
+function contentLines(documents) {
+  const max = Math.min(SHOWN_ONE, Math.floor(SHOWN_ALL / documents.length));
+  return documents.map((d) => {
+    const { _id, _stats, name, ...rest } = d;
+    const text = JSON.stringify(rest, (_k, v) => (v === null || v === "" ? undefined : v), 1) ?? "";
+    // too many documents to show anything useful of each: say that instead
+    if (max < 200) return `+ ${name} (${say(`treść niepokazana, ${text.length} znaków`, `contents not shown, ${text.length} characters`)})`;
+    const cut = text.length - max;
+    return {
+      html: `+ <strong>${esc(name)}</strong><pre style="max-height:10em;overflow:auto;white-space:pre-wrap">${esc(text.slice(0, max))}</pre>`
+        + (cut > 0 ? `<em>${say(`Nie pokazano jeszcze ${cut} znaków; gracze dostaną całość.`, `${cut} more characters are not shown; players get all of it.`)}</em>` : ""),
+    };
+  });
+}
+
 /** Undo data only when it is complete and not too big. */
 const keep = (undo) => (JSON.stringify(undo).length <= UNDO_CAP ? undo : null);
 
@@ -147,8 +167,19 @@ writes.pack_create = async (data, ctx) => {
   ctx.inTime();
   const ownership = visible ? VISIBLE : HIDDEN;
   const pack = await createPack({ label, name, type: data.type, ownership });
-  await settle(pack, { ownership });
-  return { result: { ...preview, pack: pack.collection }, undo: { kind: "pack_delete", pack: pack.collection, expect: {}, confirm: true } };
+  const undo = { kind: "pack_delete", pack: pack.collection, expect: {}, confirm: true };
+  try {
+    await settle(pack, { ownership });
+  } catch (e) {
+    // the compendium exists already: remove it again, or else report it so that it can be undone
+    try {
+      await pack.deleteCompendium();
+    } catch {
+      return { result: { ...preview, pack: pack.collection, ok: false, error: e.message, warning: "the compendium was created, but its settings could not be applied: check who can see it" }, undo };
+    }
+    throw new Error(`${e.message} (the new compendium was removed again, nothing was created)`);
+  }
+  return { result: { ...preview, pack: pack.collection }, undo };
 };
 
 /** Everything needed to make a deleted pack again, or why that is not possible. */
@@ -251,7 +282,16 @@ writes.pack_rename = async (data, ctx) => {
     ...(m.flags ? { flags: clone(m.flags) } : {}),
     ...(m.banner ? { banner: m.banner } : {}),
   }, { source: old });
-  await settle(copy, { ownership, folder: config.folder, sort: config.sort });
+  try {
+    await settle(copy, { ownership, folder: config.folder, sort: config.sort });
+  } catch (e) {
+    try {
+      await copy.deleteCompendium();
+    } catch {
+      return { result: { ...preview, newPack: copy.collection, ok: false, error: e.message, warning: "nothing was renamed, and the unfinished copy could not be removed: delete it, and check who can see it" }, undo: null };
+    }
+    throw new Error(`${e.message} (the copy was removed again, nothing was renamed)`);
+  }
   const copied = list(await copy.getIndex()).length;
   if (copied !== size || list(copy.folders).length !== folders) {
     await copy.deleteCompendium();
@@ -295,6 +335,8 @@ writes.pack_add = async (data, ctx) => {
     if (!source || source.documentName !== type) throw new Error(`no ${type} at "${uuid}" (this compendium holds ${type})`);
     const doc = source.toCompendium(pack, { clearFolder: true });
     doc._id = foundry.utils.randomID();
+    // without the key Foundry activates the scene itself when no scene is active
+    if (type === "Scene") doc.active = false;
     if (data.folder) doc.folder = data.folder;
     documents.push(doc);
   }
@@ -305,7 +347,7 @@ writes.pack_add = async (data, ctx) => {
   const visible = visibleToPlayers(pack);
   if (pack.locked || visible) {
     await approve(ctx, say("Claude chce dodać do kompendium", "Claude wants to add to a compendium"),
-      [packLine(pack), ...(visible ? [playersLine()] : []), ...documents.map((d) => `+ ${d.name}`)], pack);
+      [packLine(pack), ...(visible ? [playersLine(), ...contentLines(documents)] : documents.map((d) => `+ ${d.name}`))], pack);
   }
   ctx.inTime();
   const made = await unlocked(pack, () => classOf(type).createDocuments(documents, { pack: pack.collection, keepId: true }));

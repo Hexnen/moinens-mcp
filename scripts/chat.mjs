@@ -30,9 +30,10 @@ function checkText(value, what, max = MAX_TEXT) {
 export function checkFormula(formula) {
   const text = checkText(formula, "formula", 100);
   const Roll = foundry.dice.Roll;
-  const tooMany = [...text.matchAll(/(\d+)\s*d/gi)].some((m) => Number(m[1]) > MAX_DICE);
+  // a computed count, as in (999)d6 or max(999,1)d6, cannot be checked before rolling: refused
+  const tooMany = /\)\s*d(?![hl])/i.test(text) || [...text.matchAll(/(\d+(?:\.\d+)?)\s*d/gi)].some((m) => Number(m[1]) > MAX_DICE);
   if (!FORMULA.test(text) || tooMany || !Roll.validate(text)) {
-    throw new Error(`not a usable dice formula: "${text}" (plain dice such as 2d6+3 or 4d6cs=6, at most ${MAX_DICE} dice per term)`);
+    throw new Error(`not a usable dice formula: "${text}" (plain dice such as 2d6+3 or 4d6cs=6, at most ${MAX_DICE} dice per term, the number of dice written out)`);
   }
   return text;
 }

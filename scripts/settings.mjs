@@ -133,10 +133,12 @@ export function planConfiguration({ changes = [], modules = {} }) {
   return { changes: planned, enabled: on, disabled: off };
 }
 
-export async function applyConfiguration(plan) {
+/** `check` throws when nothing more may be written (emergency stop, switched-off area). */
+export async function applyConfiguration(plan, check = () => {}) {
   const done = [];
   try {
     for (const c of plan.changes) {
+      check();
       await game.settings.set(c.module, c.key, foundry.utils.deepClone(c.after));
       done.push(`${c.module}.${c.key}`);
     }
@@ -144,6 +146,7 @@ export async function applyConfiguration(plan) {
       const config = foundry.utils.deepClone(game.settings.get("core", "moduleConfiguration"));
       for (const id of plan.enabled) config[id] = true;
       for (const id of plan.disabled) config[id] = false;
+      check();
       await game.settings.set("core", "moduleConfiguration", config);
     }
   } catch (e) {
