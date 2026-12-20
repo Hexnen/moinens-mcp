@@ -599,7 +599,8 @@ async function createObjects(data, ctx) {
   for (const [i, input] of inputs.entries()) {
     try {
       if (type === "token") {
-        const made = await tokenData(scene, input, level);
+        // a token is on exactly one level; left out, Foundry stores "defaultLevel0000", which this scene may not have
+        const made = await tokenData(scene, input, level ?? scene.initialLevel?.id ?? list(scene.levels)[0]?.id);
         const probe = new (getDocumentClass("Token"))({ ...made.actor.prototypeToken.toObject(), actorId: made.actor.id, ...made.data }, { parent: scene });
         probes.push([probe, placeOf(sourceOf(probe), made.data)]);
         triggered(scene, probe, null, probes.at(-1)[1]); // refused here, so that the object is named
@@ -832,7 +833,9 @@ async function undoChange(data, ctx) {
   for (const c of data.changes) {
     const doc = scene[coll].get(c.id);
     if (!doc) continue;
-    if (!data.force && Object.entries(c.expect).some(([path, value]) => !equal(get(sourceOf(doc), path) ?? null, value))) {
+    // a value already back (an earlier attempt that stopped halfway) is not somebody else's change
+    const now = (path) => get(sourceOf(doc), path) ?? null;
+    if (!data.force && Object.entries(c.expect).some(([path, value]) => !equal(now(path), value) && !equal(now(path), c.data[path]))) {
       fail("not undone, somebody changed it since. Pass force: true to overwrite.");
     }
     // a text never set reads as null, but its field only takes ""
@@ -857,7 +860,9 @@ async function undoDelete(data, ctx) {
   await approve(ctx, scene, why, missing.flatMap((d) => [`+ ${d.name ?? d.text ?? d._id}`, ...fullRows("+", d)]),
     () => [sceneState(scene, type, missing.map((d) => d._id)), triggersNow()]);
   await scene.createEmbeddedDocuments(docName, structuredClone(missing), { keepId: true });
-  return { result: { ...head(scene, type), restored: missing.filter((d) => scene[coll].get(d._id)).length }, undo: null };
+  const restored = missing.filter((d) => scene[coll].get(d._id)).length;
+  if (!restored) fail("Foundry, the system or a module refused, nothing was restored");
+  return { result: { ...head(scene, type), restored, ...(restored < missing.length ? { ok: false, warning: `${missing.length - restored} were not restored` } : {}) }, undo: null };
 }
 
 /* ---------- reading ---------- */

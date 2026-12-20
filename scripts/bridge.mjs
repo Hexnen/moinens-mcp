@@ -1,5 +1,5 @@
 // The GM-client executor: document writes here; settings, scene settings, chat and combat in their own files.
-import { isAllowed, checkOp, checkFields, checkTemplate, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode } from "./guard.mjs";
+import { isAllowed, checkOp, checkFields, checkTemplate, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode, externalAddresses } from "./guard.mjs";
 import { assertSceneDeletable } from "./deletion.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
@@ -198,6 +198,28 @@ function changeRows(ops) {
     return out;
   };
   const value = (v) => `<span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(v ?? null)}</span>`;
+  const users = [...(game.users ?? [])];
+  const players = users.filter((u) => !u.isGM).map((u) => u.id);
+  // "ownership.<id>: 0 -> 2" says nothing to a person: name who and what
+  const LEVEL = pl ? ["brak", "ograniczony", "obserwator", "właściciel"] : ["none", "limited", "observer", "owner"];
+  const level = (v) => (v === undefined || v === null || v === -1 ? (pl ? "domyślne" : "default") : LEVEL[v] ?? v);
+  const who = (id) => (id === "default" ? (pl ? "wszyscy gracze" : "all players") : users.find((u) => u.id === id)?.name ?? id);
+  const warnings = (op, doc) => {
+    const type = op.parent?.type ?? op.type;
+    const root = op.parent ? collectionOf(type).get(op.parent.id) : doc;
+    const before = root?.toObject?.();
+    const after = op.parent || op.action === "delete" ? null : foundry.utils.mergeObject(before ?? {}, expand(op.data ?? {}), { inplace: false });
+    let out = "";
+    if (players.length && type !== "Folder" && (playersSee(before, players) || playersSee(after, players))) {
+      out += ` <strong>(${pl ? "gracze to widzą" : "players see this"})</strong>`;
+    }
+    const known = new Set(externalAddresses(doc?.toObject?.()));
+    const fresh = externalAddresses(op.data).filter((a) => !known.has(a));
+    if (fresh.length) {
+      out += `<p style="overflow-wrap:anywhere"><strong>⚠ ${pl ? "Adres obcego serwera, przeglądarka połączy się z nim przy wyświetleniu" : "Address of another server, browsers call it when this is shown"}: ${fresh.map(esc).join(", ")}</strong></p>`;
+    }
+    return out;
+  };
   return ops.map((op) => {
     const doc = op.action === "create" ? null : find(op, none);
     if (op.action !== "create" && !doc) throw new Error(`${op.type}.${op.id} does not exist`);
@@ -215,12 +237,14 @@ function changeRows(ops) {
     } else {
       const old = doc?.toObject();
       const lines = flat(expand(op.data ?? {}), "", []).filter(([path]) => path !== "_id").map(([path, next]) => {
-        const before = old ? `${value(foundry.utils.getProperty(old, path))} → ` : "";
-        return `<li>${esc(path)}: ${before}${value(next)}</li>`;
+        const owner = /^ownership\.([^.]+)$/.exec(path)?.[1];
+        const shown = (v) => value(owner ? level(v) : v);
+        const before = old ? `${shown(foundry.utils.getProperty(old, path))} → ` : "";
+        return `<li>${owner ? `${pl ? "Uprawnienia" : "Permission"}: ${esc(who(owner))}` : esc(path)}: ${before}${shown(next)}</li>`;
       });
       more = `<ul>${lines.join("")}</ul>`;
     }
-    return `<li>${head}${more}</li>`;
+    return `<li>${head}${warnings(op, doc)}${more}</li>`;
   });
 }
 

@@ -264,7 +264,9 @@ writes.combat_restore_combatants = async (data, ctx) => {
     await approve(ctx, say("przywrócić do walki?", "put back into the combat?"), [where(combat), ...missing.map((d) => `+ ${named({ name: nameOf(d) }, d.hidden)}`)], combat);
   }
   if (missing.length) await combat.createEmbeddedDocuments("Combatant", missing, { keepId: true });
-  return { result: { combat: combat.id, restored: missing.length }, undo: null };
+  const restored = missing.filter((d) => list(combat.combatants).some((c) => c.id === d._id)).length;
+  if (missing.length && !restored) throw new Error("Foundry, the system or a module refused, nothing was restored");
+  return { result: { combat: combat.id, restored, ...(restored < missing.length ? { ok: false, warning: `${missing.length - restored} were not restored` } : {}) }, undo: null };
 };
 
 /* ---------- initiative ---------- */
@@ -331,7 +333,9 @@ writes.combat_initiative_restore = async (data, ctx) => {
   const combat = findCombat(data.combat);
   if (isTactics(combat)) throw new Error("initiative of a tactical combat cannot be set from here");
   const get = (id) => list(combat.combatants).find((c) => c.id === id);
-  const moved = data.expect.filter((e) => get(e.id) && (get(e.id).initiative ?? null) !== e.initiative);
+  // a value already back (an earlier attempt that stopped halfway) is not somebody else's change
+  const back = (id) => data.values.some((v) => v.id === id && v.initiative === (get(id).initiative ?? null));
+  const moved = data.expect.filter((e) => get(e.id) && (get(e.id).initiative ?? null) !== e.initiative && !back(e.id));
   if (moved.length && !data.force) throw new Error("not undone, initiative was changed since. Pass force: true to overwrite.");
   const values = data.values.filter((v) => get(v.id));
   if (data.dryRun) return { preview: values };

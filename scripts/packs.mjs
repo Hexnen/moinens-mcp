@@ -577,6 +577,8 @@ writes.pack_unimport = async (data, ctx) => {
     await assertDeletable(type, current());
     await classOf(type).deleteDocuments(docs.map((d) => d.id));
   }
+  const left = current();
+  if (docs.length && left.length === docs.length) throw new Error("Foundry, the system or a module refused the deletion, nothing was deleted");
   // folders made by the import go too, unless something else is in them now
   const removed = [];
   for (const id of [...folders].reverse()) {
@@ -588,5 +590,11 @@ writes.pack_unimport = async (data, ctx) => {
     await classOf("Folder").deleteDocuments([id]);
     removed.push(folder.name);
   }
-  return { result: { deleted: docs.map((d) => d.name), ...(removed.length ? { removedFolders: removed } : {}) }, undo: null };
+  return {
+    result: {
+      deleted: docs.filter((d) => !left.some((l) => l.id === d.id)).map((d) => d.name), ...(removed.length ? { removedFolders: removed } : {}),
+      ...(left.length ? { ok: false, warning: `${left.length} were not deleted` } : {}),
+    },
+    undo: null,
+  };
 };

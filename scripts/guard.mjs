@@ -83,6 +83,33 @@ export function isBulk(ops) {
   return roots.size > 1;
 }
 
+const ADDRESS_KEY = /^(img|src|path|back|face|thumb|banner|icon)$/i;
+const ENTITIES = { colon: ":", sol: "/", bsol: "\\", tab: "", newline: "", quot: '"', apos: "'", amp: "&" };
+const unentity = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all, hex, dec, name) => {
+  if (name) return ENTITIES[name.toLowerCase()] ?? all;
+  const code = parseInt(hex ?? dec, hex ? 16 : 10);
+  return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+});
+
+/** Addresses of other servers that a browser would call just by showing this data (images, media,
+ *  frames, styles): text hidden from players could leave the machine in such an address. */
+export function externalAddresses(value, key = "", out = new Set()) {
+  if (typeof value === "string") {
+    const text = unentity(value).replace(/[\t\r\n\0]/g, "").replace(/\\/g, "/");
+    const add = (address) => { const a = String(address ?? "").trim(); if (/^(https?:|\/\/)/i.test(a)) out.add(a); };
+    if (ADDRESS_KEY.test(key.split(".").at(-1))) add(text);
+    for (const m of text.matchAll(/\b(src|srcset|poster|background|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      const found = m[2] ?? m[3] ?? m[4];
+      for (const part of m[1].toLowerCase() === "srcset" ? found.split(",") : [found]) add(part);
+    }
+    for (const m of text.matchAll(/(?:url\(|@import\s)\s*["']?\s*((?:https?:|\/\/)[^)"'\s;]*)/gi)) add(m[1]);
+    for (const m of text.matchAll(/!\[[^\]]*\]\(\s*<?((?:https?:|\/\/)[^)\s>]*)/g)) add(m[1]);
+  } else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) externalAddresses(v, Array.isArray(value) ? key : k, out);
+  }
+  return [...out];
+}
+
 /** Why an update or deletion cannot be done safely, or null. `root` is the stored top-level document. */
 export function unsafe(op, root) {
   if (!root || op.action === "create") return null;

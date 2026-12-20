@@ -313,10 +313,16 @@ writes.table_sound = async (data, ctx) => {
   }
   ctx.inTime();
   const before = snapshot(plan.playlists);
-  await plan.run();
+  let error;
+  try {
+    await plan.run();
+  } catch (e) {
+    error = e;
+  }
   const changed = changedSounds(before, snapshot(plan.playlists));
+  if (error && !changed.length) throw error;
   return {
-    result: { action: data.action, sounds: listed },
+    result: { action: data.action, sounds: listed, ...(error ? { ok: false, error: error.message, warning: "only part may have been applied" } : {}) },
     undo: changed.length ? { kind: "table_audio", sounds: changed, confirm: true } : null,
   };
 };
@@ -329,7 +335,9 @@ writes.table_audio = async (data, ctx) => {
     return sound ? [{ ...c, doc: playlist, sound }] : [];
   });
   const found = plan();
-  const moved = found.filter((c) => c.sound.playing !== c.after.playing || c.sound.volume !== c.after.volume).map((c) => c.sound.name);
+  // a sound already as it was (an earlier attempt that stopped halfway) is not somebody else's change
+  const differs = (c, state) => c.sound.playing !== state.playing || c.sound.volume !== state.volume;
+  const moved = found.filter((c) => differs(c, c.after) && differs(c, c.before)).map((c) => c.sound.name);
   if (moved.length && !data.force) throw new Error(`not undone, somebody changed it since: ${moved.join(", ")}. Pass force: true to overwrite.`);
   // one track at a time: tracks started since in such a playlist, next to which one would be started again
   const inTheWay = () => {

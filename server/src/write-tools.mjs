@@ -147,7 +147,8 @@ export function writeTool(name, title, description, input, plan, more = {}) {
     name, title, description, input, write: true, ...more,
     async run(world, a) {
       noRedacted(a);
-      return world.writer.run(async () => ({ tool: name, ...(await plan(world, a)), dryRun: !!a.dryRun }));
+      // watch: whatever players would notice at once is confirmed by the Gamemaster
+      return world.writer.run(async () => ({ tool: name, watch: true, ...(await plan(world, a)), dryRun: !!a.dryRun }));
     },
   };
 }

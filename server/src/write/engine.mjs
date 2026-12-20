@@ -2,7 +2,7 @@
 // Gamemaster's tab through the bridge module), read back, report what really changed.
 import { applyOps, diff, differences, rootKey, rootOf, same, undoOps, randomId } from "./diff.mjs";
 import { isSecretSetting } from "../redact.mjs";
-import { isBulk, playersSee } from "../../../scripts/guard.mjs";
+import { externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
 
 export class WriteError extends Error {}
 
@@ -235,8 +235,15 @@ export class Writer {
       modules: { enable: disabled, disable: enabled },
       expect: new Map(changes.map((c) => [`${c.module}.${c.key}`, c.after])),
     });
-    if (!dryRun && result.ok) this.history.save(this.scope, { ...entry, undone: true });
+    if (!dryRun && result.ok) this.#markUndone(entry);
     return result;
+  }
+
+  /** Taking back an undo applies the earlier change again, so that one can be undone once more (and so on up). */
+  #markUndone(entry) {
+    const all = new Map(this.history.list(this.scope).map((e) => [e.id, e]));
+    let undone = true;
+    for (let e = all.get(entry.id) ?? entry; e; e = all.get(e.undoes), undone = !undone) this.history.save(this.scope, { ...e, undone });
   }
 
   /** One change at a time: the recorded before/after must belong to this change alone. A plan given as a
@@ -263,8 +270,14 @@ export class Writer {
       const players = [...this.world.users.values()].filter((u) => !(u.role >= 3)).map((u) => u.id);
       ask = [now, applyOps(now, ops)].some((docs) => [...docs.values()].some((doc) => playersSee(doc, players)));
     }
+    // a new address of another server is called by whoever views the document: the Gamemaster reads it first
+    const external = ask ? [] : externalAddresses(ops.map((op) => op.data));
+    if (external.length) {
+      const known = new Set(externalAddresses([...(await this.#snapshot(refs)).values()]));
+      ask = external.some((address) => !known.has(address));
+    }
     let gm = null;
-    if (ask || ops.some((op) => TAB_TYPES.includes(rootOf(op).type))) {
+    if ((ask && (!dryRun || deletes)) || ops.some((op) => TAB_TYPES.includes(rootOf(op).type))) {
       gm = await this.executor();
       if (!gm) {
         throw new WriteError(deletes
@@ -403,7 +416,9 @@ export class Writer {
     await this.world.sync();
     await this.assertAllowed();
     const entries = this.history.list(this.scope);
-    const entry = id ? entries.find((e) => e.id === id) : entries.find((e) => !e.undone && !e.undoes && !("custom" in e && !e.custom?.undo));
+    // a change whose answer never came has no undo data: it must not stand in the way of older ones
+    const entry = id ? entries.find((e) => e.id === id)
+      : entries.find((e) => !e.undone && !e.undoes && (e.config || e.targets.length || e.custom?.undo));
     if (!entry) throw new WriteError(id ? `no change "${id}" in the history of this world` : "nothing to undo");
     if (entry.undone && !force) throw new WriteError(`change ${entry.id} is already undone`);
     if (entry.config) return this.#undoConfig(entry, { force, dryRun });
@@ -411,7 +426,7 @@ export class Writer {
       const reverse = entry.custom?.undo;
       if (!reverse) throw new WriteError(`change ${entry.id} (${entry.tool}) cannot be undone`);
       const result = await this.#act({ tool: "undo", title: `undo ${entry.title}`, data: { ...reverse, force, dryRun }, confirm: !!reverse.confirm, undoes: entry.id });
-      if (!dryRun && result.ok) this.history.save(this.scope, { ...entry, undone: true });
+      if (!dryRun && result.ok) this.#markUndone(entry);
       return result;
     }
     const current = await this.#snapshot(entry.targets);
@@ -420,17 +435,14 @@ export class Writer {
     const { ops, conflicts } = undoOps(targets, current);
     if (conflicts.length && !force) throw new WriteError(`not undone, somebody changed it since: ${conflicts.join("; ")}. Pass force: true to overwrite.`);
     if (!ops.length) {
-      if (!dryRun) this.history.save(this.scope, { ...entry, undone: true }); // or it stays "the latest" forever
-      return { ok: true, note: `nothing to undo for ${entry.id}, the documents already look as before` };
+      if (!dryRun) this.#markUndone(entry); // or it stays "the latest" forever
+      return { ok: true, note: `nothing to undo for ${entry.id}, ${conflicts.length ? `left as it is: ${conflicts.join("; ")}` : "the documents already look as before"}` };
     }
     // folders are made first and removed last
     const rank = (op) => (op.type !== "Folder" ? 1 : op.action === "delete" ? 2 : 0);
     ops.sort((a, b) => rank(a) - rank(b));
     const result = await this.#run({ tool: "undo", title: `undo ${entry.title}`, ops, dryRun, undoes: entry.id, watch: entry.watch, confirm: entry.confirm });
-    if (!dryRun && result.ok) {
-      entry.undone = true;
-      this.history.save(this.scope, entry);
-    }
+    if (!dryRun && result.ok) this.#markUndone(entry);
     return result;
   }
 }

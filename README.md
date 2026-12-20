@@ -79,6 +79,10 @@ Zmiany: `journal_create`, `journal_update`, `journal_move`, `journal_ownership`,
 | aktorzy: tworzenie, edycja, przenoszenie | nie | tak |
 | usuwanie (też stron i przedmiotów) | nie | po kliknięciu „Usuń” przez MG |
 
+Aktorów i dzienniki, które gracze widzą (lub zaczęliby widzieć po zmianie uprawnień), MG zatwierdza
+w Foundry, więc wymagają otwartej karty MG. Tak samo każdy nowy obcy adres obrazu, dźwięku lub ramki
+(`http://`, `https://`, `//`): przeglądarka łączy się z nim przy samym wyświetleniu.
+
 ## Pliki i kopia świata
 
 `files_list`, `files_download`, `files_upload`, `files_mkdir`, `world_pull`, `world_push`.
