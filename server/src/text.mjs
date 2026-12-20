@@ -27,7 +27,7 @@ export function htmlToText(html) {
     .trim();
 }
 
-export const looksLikeHtml = (s) => typeof s === "string" && /<\/?(p|h[1-6]|div|ul|ol|li|br|strong|em|table|section|span)\b[^>]*>/i.test(s);
+export const looksLikeHtml = (s) => typeof s === "string" && /<\/?(p|h[1-6]|div|ul|ol|li|br|hr|strong|em|a|img|blockquote|pre|code|figure|iframe|video|audio|table|section|span)\b[^>]*>/i.test(s);
 
 /** Case- and diacritics-insensitive (ł does not decompose, so it is mapped by hand). */
 export const fold = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l").replace(/Ł/g, "L").toLowerCase();
