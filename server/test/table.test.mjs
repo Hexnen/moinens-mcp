@@ -342,6 +342,8 @@ test("grant: observer gives the permission and shows in one dialog; undo takes i
   assert.deepEqual(state.shown[0].users, ["p2"]);
   assert.equal((await call("undo", { id: done.undoId })).ok, true);
   assert.deepEqual(journal._source.ownership, { default: 0 });
+  // taking it back says whose permission changes, and how
+  assert.match(state.dialogs.at(-1).rows, /Jan: obserwator → domyślne/);
 
   state.areas = { journals: false };
   assert.match((await call("table_show_journal", { journal: "Secrets", to: ["Jan"], grant: "observer" })).error, /switched off.*journals/);

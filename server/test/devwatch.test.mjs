@@ -92,6 +92,9 @@ test("a switched-off module's vanished settings are not reported as removed", as
   const out = await call("devwatch_compare", { from: "a", to: "b" });
   assert.deepEqual(out.items, [{ area: "module", id: "on", change: "deactivated" }]);
   assert.match(out.notes.join(), /not listed: on/);
+  // without from, a saved snapshot is compared with an older one, not with itself
+  assert.equal((await call("devwatch_compare", { to: "b" })).from.name, "a");
+  assert.match((await call("devwatch_compare", { to: "a" })).note, /no earlier snapshot/);
 });
 
 test("without a Gamemaster tab it says settings are missing; auto snapshot is filled in later", async () => {

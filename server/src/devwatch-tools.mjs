@@ -355,7 +355,10 @@ export const DEVWATCH_TOOLS = [
       const env = await environment(world);
       const to = live ? await current(world, env) : find(list, a.to);
       const now = versions(env);
-      const from = a.from ? find(list, a.from) : list.find((s) => !s.auto || versions(s) !== now) ?? list[0];
+      // against a saved snapshot only older ones qualify, or it would be compared with itself or backwards
+      const older = live ? list : list.filter((s) => s.id.localeCompare(to.id) < 0);
+      const other = live ? now : versions(to);
+      const from = a.from ? find(list, a.from) : older.find((s) => !s.auto || versions(s) !== other) ?? older[0];
       const auto = await automatic(world, env, list, live ? to : undefined);
       if (!from) return { ...auto, note: "there was no earlier snapshot, so there is nothing to compare with yet" };
       // both sides through today's filter: what is hidden in one must be hidden in the other

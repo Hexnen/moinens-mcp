@@ -251,6 +251,7 @@ function changedSounds(before, after) {
 }
 
 const soundRow = (playlist, sound, volume) => row(t("Sound", "Dźwięk"), `${playlist.name} → ${sound.name} (${t("volume", "głośność")} ${percent(volume ?? sound.volume)}%)`);
+const stopRow = (playlist, sound) => row(t("Stops", "Zatrzyma się"), `${playlist.name} → ${sound.name}`);
 const heardWarning = () => warning(t("Everyone at the table will hear this and see the names of the playing playlist and sounds.",
   "Wszyscy przy stole to usłyszą i zobaczą nazwy grającej playlisty i utworów."));
 
@@ -314,7 +315,7 @@ writes.table_sound = async (data, ctx) => {
     const titles = { play: ["play", "włączyć"], next: ["switch to the next track of", "przełączyć na następny utwór"], previous: ["switch back a track of", "cofnąć utwór"], volume: ["turn up", "pogłośnić"] };
     const [en, pl] = titles[data.action];
     await confirmed(ctx, t(`Claude wants to ${en} audio`, `Claude chce ${pl} (dźwięk)`),
-      [...plan.sounds.slice(0, MAX_LISTED).map(([p, s]) => soundRow(p, s, plan.volume)), heardWarning()],
+      [...plan.sounds.map(([p, s]) => soundRow(p, s, plan.volume)), heardWarning()],
       () => { const p = audioPlan(data); return p.sounds.map(([, s]) => [s.id, s.name, s.volume, s.playing]); });
   }
   ctx.inTime();
@@ -361,8 +362,15 @@ writes.table_audio = async (data, ctx) => {
   const louder = found.filter((c) => c.before.playing && (!c.sound.playing || c.before.volume > c.sound.volume));
   if (louder.length) {
     await confirmed(ctx, t("Claude wants to restore audio", "Claude chce przywrócić dźwięk"),
-      [...louder.slice(0, MAX_LISTED).map((c) => soundRow(c.doc, c.sound, c.before.volume)), heardWarning()],
-      () => plan().map((c) => [c.id, c.sound.name, c.sound.playing, c.sound.volume]));
+      [
+        // everything the restore writes, not only what gets louder
+        ...found.filter((c) => differs(c, c.before)).map((c) => (c.before.playing ? soundRow(c.doc, c.sound, c.before.volume)
+          : c.sound.playing ? stopRow(c.doc, c.sound)
+            : soundRow(c.doc, c.sound, c.before.volume))),
+        ...inTheWay().map((o) => stopRow(o.doc, o.sound)),
+        heardWarning(),
+      ],
+      () => [plan().map((c) => [c.id, c.sound.name, c.sound.playing, c.sound.volume]), inTheWay().map((o) => o.sound.id)]);
   }
   ctx.inTime();
   assertFree();
@@ -426,7 +434,7 @@ writes.table_show_journal = async (data, ctx) => {
   if (needsConfirmation) {
     await confirmed(ctx, t("Claude wants to show a journal to players", "Claude chce pokazać graczom dziennik"), [
       row(t("Journal", "Dziennik"), journal.name),
-      row(page ? t("Page", "Strona") : t("Pages", "Strony"), cut(now.pages.map((p) => p.name).join(", "), 1000) || "—"),
+      row(page ? t("Page", "Strona") : t("Pages", "Strony"), now.pages.map((p) => p.name).join(", ") || "—"),
       row(t("Recipients", "Odbiorcy"), names(shown)),
       ...(grants.length ? [warning(t(`Permission to read is granted and stays: ${granting.join("; ")}`, `Zostaną nadane trwałe uprawnienia: ${granting.join("; ")}`))] : []),
       ...(hidden.length && force ? [warning(t(`HIDDEN from these users by its permissions, they will see it anyway: ${names(hidden)}`,
@@ -460,8 +468,17 @@ writes.table_revoke_journal = async (data, ctx) => {
   const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
   if (!data.force && found.some((r) => !same(r.doc._source.ownership, r.after))) throw new Error("not undone, the permissions were changed since. Pass force: true to overwrite.");
   if (data.dryRun) return { journal: journal.name, restores: found.map((r) => r.doc.name), gamemasterAsked: true };
+  // the permissions are replaced as a whole: say for whom that changes what
+  const LEVEL = { [-1]: t("default", "domyślne"), 0: t("none", "brak"), 1: t("limited", "ograniczony"), 2: t("observer", "obserwator"), 3: t("owner", "właściciel") };
+  const who = (id) => (id === "default" ? t("all players", "wszyscy gracze") : [...game.users].find((u) => u.id === id)?.name ?? id);
+  const differences = (r) => {
+    const now = r.doc._source.ownership ?? {};
+    return [...new Set([...Object.keys(now), ...Object.keys(r.ownership ?? {})])]
+      .filter((id) => now[id] !== r.ownership?.[id])
+      .map((id) => `${who(id)}: ${LEVEL[now[id] ?? -1]} → ${LEVEL[r.ownership?.[id] ?? -1]}`).join("; ");
+  };
   await confirmed(ctx, t("Claude wants to take a permission back", "Claude chce cofnąć uprawnienia"),
-    [row(t("Journal", "Dziennik"), journal.name), row(t("Restored", "Przywracane"), found.map((r) => r.doc.name).join(", "))],
+    [row(t("Journal", "Dziennik"), journal.name), ...found.map((r) => row(r.doc.name, differences(r) || t("no change", "bez zmian")))],
     () => found.map((r) => r.doc._source.ownership), { undo: false });
   for (const r of found) await r.doc.update({ ownership: r.ownership }, { recursive: false, diff: false });
   return { result: { journal: journal.name, restored: found.map((r) => r.doc.name) }, undo: null };

@@ -86,8 +86,8 @@ export const picture = (type, img) => (local(img)
 
 /** One document with what happens to it. kind: "new" | "edit" | "delete". `name`, `head`, `rows`, `tech` are HTML
  *  apart from `name`. */
-export function group({ kind = "edit", type, name, img, head = "", rows = [], tech = [], seen = false, quiet = false }) {
-  const badge = { new: say("Nowe", "New"), edit: say("Zmiana", "Change"), delete: say("Usunięcie", "Deletion") }[kind];
+export function group({ kind = "edit", type, name, img, head = "", rows = [], tech = [], seen = false, quiet = false, badge }) {
+  badge ??= { new: say("Nowe", "New"), edit: say("Zmiana", "Change"), delete: say("Usunięcie", "Deletion") }[kind];
   const marker = seen ? `<span class="mm-seen${quiet ? " mm-quiet" : ""}"><i class="fa-solid fa-eye" inert></i> ${say("gracze to widzą", "players see this")}</span>` : "";
   const ids = tech.length
     ? `<details class="mm-tech"><summary title="${say("Szczegóły techniczne", "Technical details")}">${say("techn.", "tech")}</summary><ul>${tech.map((t) => `<li><code>${esc(t)}</code></li>`).join("")}</ul></details>` : "";

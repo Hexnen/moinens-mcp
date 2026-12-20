@@ -248,8 +248,12 @@ function changeRows(ops) {
   /** What disappears together with a deleted document. */
   const goesWith = (doc) => {
     const data = doc.toObject?.() ?? {};
-    return ["items", "pages", "effects", "results", "sounds", "cards", "tokens"].flatMap((key) => (Array.isArray(data[key]) && data[key].length
-      ? [view.removed(`${view.fieldLabel(key)} (${data[key].length}): ${data[key].map((d) => d.name || d.text || d._id).join(", ")}`)] : []));
+    return ["items", "pages", "categories", "effects", "results", "sounds", "cards", "levels", "tokens", "walls", "lights", "tiles", "notes", "drawings", "regions", "templates"].flatMap((key) => {
+      if (!Array.isArray(data[key]) || !data[key].length) return [];
+      // walls and lights have no names: the count says it, their ids would not
+      const names = data[key].map((d) => d.name || d.text).filter(Boolean);
+      return [view.removed(`${view.fieldLabel(key)} (${data[key].length})${names.length ? `: ${names.join(", ")}` : ""}`)];
+    });
   };
 
   const groups = new Map();
@@ -280,6 +284,7 @@ function changeRows(ops) {
       rows.push(...goesWith(doc));
     } else if (op.copyOf !== undefined) {
       rows.push(view.note(pl ? `Kopia „${op.copyOf}”` : `Copy of "${op.copyOf}"`));
+      if (op.data?.folder) rows.push(view.field(view.fieldLabel("folder", op.type), game.folders.get(op.data.folder)?.name ?? made.get(op.data.folder)?.data?.name ?? op.data.folder));
     } else {
       const old = doc?.toObject();
       const subtype = doc?.type ?? op.data?.type;

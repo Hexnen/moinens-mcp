@@ -95,7 +95,7 @@ test("a scene added to a compendium is never left for Foundry to activate", asyn
   assert.equal(h.made[0].active, false);
 });
 
-test("adding to a player-visible compendium shows the contents, bounded and says what is left out", async () => {
+test("adding to a player-visible compendium shows all of the contents, a long one folded", async () => {
   const h = packWorld({ type: "JournalEntry", visible: true });
   h.add();
   const text = `<b>the butler did it</b>${"x".repeat(10_000)}`;
@@ -103,8 +103,8 @@ test("adding to a player-visible compendium shows the contents, bounded and says
   const dialogs = [];
   await packs.pack_add({ pack: "world.p", sources: ["JournalEntry.a"] }, ctx(dialogs));
   assert.match(dialogs[0], /&lt;b>the butler did it/);
-  assert.match(dialogs[0], /\d+ more characters are not shown/);
-  assert.ok(dialogs[0].length < 6000);
+  assert.match(dialogs[0], /<details/);
+  assert.ok(dialogs[0].includes("x".repeat(10_000)));
 });
 
 test("world settings that look like credentials stay at home", () => {

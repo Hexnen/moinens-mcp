@@ -105,23 +105,12 @@ const undoLine = (possible) => (possible
   ? say("Można to cofnąć.", "This can be undone.")
   : say("TEGO NIE DA SIĘ COFNĄĆ.", "THIS CANNOT BE UNDONE."));
 
-/** Characters of document data a dialog shows: for all documents together, and at most for one. */
-const SHOWN_ALL = 30_000;
-const SHOWN_ONE = 4000;
-
-/** What players will be able to read: every document with its data, cut short where it says so. */
+/** What players will be able to read: every document with all its data, a long one folded. */
 function contentLines(documents) {
-  const max = Math.min(SHOWN_ONE, Math.floor(SHOWN_ALL / documents.length));
   return documents.map((d) => {
     const { _id, _stats, name, ...rest } = d;
-    const text = JSON.stringify(rest, (_k, v) => (v === null || v === "" ? undefined : v), 1) ?? "";
-    // too many documents to show anything useful of each: say that instead
-    if (max < 200) return `+ ${name} (${say(`treść niepokazana, ${text.length} znaków`, `contents not shown, ${text.length} characters`)})`;
-    const cut = text.length - max;
-    return {
-      html: `<span class="mm-tag">${say("Dodane", "Added")}</span> <strong>${esc(name)}</strong><pre>${esc(text.slice(0, max))}</pre>`
-        + (cut > 0 ? `<em>${say(`Nie pokazano jeszcze ${cut} znaków; gracze dostaną całość.`, `${cut} more characters are not shown; players get all of it.`)}</em>` : ""),
-    };
+    const data = JSON.stringify(rest, (_k, v) => (v === null || v === "" ? undefined : v), 1) ?? "";
+    return { html: `<span class="mm-tag">${say("Dodane", "Added")}</span> <strong>${esc(name)}</strong> ${view.text(data)}` };
   });
 }
 
@@ -580,7 +569,8 @@ writes.pack_add = async (data, ctx) => {
   const visible = visibleToPlayers(pack);
   if (pack.locked || visible) {
     await approve(ctx, say("Claude chce dodać do kompendium", "Claude wants to add to a compendium"),
-      [packLine(pack), ...newFolders.map((f) => `${say("Nowy folder", "New folder")}: ${f.name}`), ...(visible ? [playersLine(), ...contentLines(documents)] : documents.map((d) => `+ ${d.name}`))], pack);
+      [packLine(pack), ...(data.folder && !data.newFolder ? [`${say("Folder", "Folder")}: ${packPath(pack, data.folder)}`] : []), ...newFolders.map((f) => newFolderLine(f.name)),
+        ...(visible ? [playersLine(), ...contentLines(documents)] : documents.map((d) => `+ ${d.name}`))], pack, { players: visible });
   }
   ctx.inTime();
   const made = await unlocked(pack, async () => {
@@ -649,7 +639,8 @@ writes.pack_restore = async (data, ctx) => {
   for (const d of documents) new cls(clone(d), { pack: pack.collection }); // cannot be built: do not delete anything
   if (data.dryRun) return { pack: pack.collection, restore: documents.map((d) => d.name) };
   const seen = prints(present);
-  await approve(ctx, say("Przywrócić wpisy kompendium?", "Restore compendium entries?"), [packLine(pack), ...documents.map((d) => d.name)], pack);
+  await approve(ctx, say("Przywrócić wpisy kompendium?", "Restore compendium entries?"),
+    [packLine(pack), ...(visibleToPlayers(pack) ? [playersLine()] : []), ...documents.map((d) => d.name)], pack, { players: visibleToPlayers(pack) });
   const ids = documents.map((d) => d._id);
   await unchangedSince(seen, () => loadEntries(pack, ids, { missing: "skip" }));
   const folders = new Set(list(pack.folders).map((f) => f.id));
@@ -806,7 +797,8 @@ writes.pack_import = async (data, ctx) => {
   const seen = prints(docs);
   await approve(ctx, say("Claude chce zaimportować z kompendium do świata", "Claude wants to import from a compendium into the world"), [
     `${say("Kompendium", "Compendium")}: ${pack.metadata.label} (${pack.collection})`,
-    ...folders.map((f) => `${say("Nowy folder", "New folder")}: ${f.name}`),
+    ...(target && !folders.some((f) => f._id === target) ? [`${say("Folder", "Folder")}: ${game.folders.get(target).name}`] : []),
+    ...folders.map((f) => newFolderLine(f.name)),
     ...create.map((d) => `+ ${type}: ${d.name}`),
   ]);
   areaOn(type);

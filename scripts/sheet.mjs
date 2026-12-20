@@ -390,6 +390,11 @@ writes.chatSheetRoll = async (data, ctx) => {
     const { actor, token } = who(data);
     if (!data.force && inFight(actor, token)) throw outsideFight(`"${token?.name ?? actor.name}"`);
     const entry = findRollable(actor, data.roll);
+    // a vehicle weapon is rolled by somebody else: that character's fight counts too
+    if (!data.force && data.by && entry.type === "rollAttackWithActor") {
+      const by = one(list(game.actors), data.by, "actor");
+      if (inFight(by)) throw outsideFight(`"${by.name}"`);
+    }
     const built = await prepare(actor, entry, data);
     const d = actor.system.derived ?? {};
     const broken = ["health", "resolve"].filter((k) => d[k]?.max > 0 && d[k].value === 0);
@@ -424,7 +429,8 @@ writes.chatSheetRoll = async (data, ctx) => {
     if (entry.type === "usePower") {
       // shift-click: the system posts its card without asking who sees it (the audience is set above)
       await answered({ modifiers: data.modifiers }, () => entry.automation.execute({ ...click(), shiftKey: true }));
-      message = await next.made;
+      // the system may end without a card (a refusal of its own): never wait for one forever
+      message = await until(next.made, Promise.resolve());
     } else {
       const { dialog } = built;
       const closed = new Promise((resolve) => { dialog.close = async () => resolve(dialog.result); });
@@ -597,6 +603,8 @@ writes.actorSheetDamage = async (data, ctx) => {
   await approve(ctx, t("Claude wants to apply damage", "Claude chce zadać obrażenia"), [
     row(t("Damage", "Obrażenia"), preview.damage),
     ...preview.targets.map((x) => row(x.name, `${t("health", "zdrowie")} ${x.health}, ${t("after armor", "po pancerzu")} ${x.damageAfterArmor}`)),
+    ...(preview.condition ? [row(t("Condition added", "Dodawany stan"), globalThis.fromUuidSync?.(preview.condition)?.name ?? preview.condition)] : []),
+    ...(preview.note ? [view.warning(t("This attack does no actual damage: health is not lowered, only the condition is applied.", "Ten atak nie zadaje faktycznych obrażeń: zdrowie nie spadnie, nakładany jest tylko stan."))] : []),
     view.warning(plusModule()?.api?.openApplyWindow
       ? t("Players see the report; it can only be undone with the Undo button on the damage card.", "Gracze zobaczą raport; cofnąć można tylko przyciskiem „Cofnij” na karcie obrażeń.")
       : t("Players see the report; this cannot be undone.", "Gracze zobaczą raport; tego nie da się cofnąć.")),

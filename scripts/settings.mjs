@@ -181,10 +181,16 @@ export async function confirmConfiguration(plan, user, ms) {
   const rows = [
     ...plan.changes.map((c) => view.group({
       type: "Setting", name: `${c.module === "core" ? "Foundry" : game.modules.get(c.module)?.title ?? (c.module === game.system?.id ? game.system.title : c.module)} › ${c.name ?? c.key}`,
-      rows: [view.change(say("Wartość", "Value"), c.before, c.after)], tech: [`${c.module}.${c.key}`],
+      rows: [
+        view.change(say("Wartość", "Value"), c.before, c.after),
+        ...(c.scope === "client" ? [view.note(say("Ustawienie klienta: zmieni się tylko w tej przeglądarce.", "A client setting: it changes in this browser only."))] : []),
+        ...(c.requiresReload ? [view.note(say("Zadziała po przeładowaniu.", "Takes effect after a reload."))] : []),
+      ],
+      tech: [`${c.module}.${c.key}`],
     })),
-    ...plan.enabled.map((id) => view.group({ kind: "new", type: "Module", name: game.modules.get(id).title, rows: [view.added(t("Enable"))], tech: [id] })),
-    ...plan.disabled.map((id) => view.group({ kind: "delete", type: "Module", name: game.modules.get(id).title, rows: [view.removed(t("Disable"))], tech: [id] })),
+    // switching a module off deletes nothing: the badge says what happens
+    ...plan.enabled.map((id) => view.group({ kind: "new", badge: say("Włączenie", "Switch on"), type: "Module", name: game.modules.get(id).title, rows: [view.added(t("Enable"))], tech: [id] })),
+    ...plan.disabled.map((id) => view.group({ kind: "delete", badge: say("Wyłączenie", "Switch off"), type: "Module", name: game.modules.get(id).title, rows: [view.removed(t("Disable"))], tech: [id] })),
   ];
   return view.ask({ title: t("Title"), headline: t("Title"), rows, by: user.name, undo: true, ms });
 }

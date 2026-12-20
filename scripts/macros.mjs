@@ -139,7 +139,9 @@ function reach(source) {
 }
 
 async function agree(ctx, verb, next, source, previous, note = "", meta = {}) {
-  const title = say("Claude chce zmienić makro (kod)", "Claude wants to change a macro (code)");
+  const title = meta.title ?? (meta.kind === "delete" ? say("Claude chce usunąć makro", "Claude wants to delete a macro")
+    : previous ? say("Claude chce zmienić makro (kod)", "Claude wants to change a macro (code)")
+      : say("Claude chce utworzyć makro (kod)", "Claude wants to create a macro (code)"));
   const warning = next.type === "script"
     ? say("To skrypt: po uruchomieniu może zrobić w Foundry wszystko, co może klikający. Przeczytaj cały kod.", "This is a script: when run it can do in Foundry anything the person clicking can. Read all of the code.")
     : say("Makro czatu: po uruchomieniu wysyła ten tekst jako polecenie czatu.", "A chat macro: when run it sends this text as a chat command.");
@@ -175,11 +177,13 @@ const preview = (would, next) => ({ would, name: next.name, type: next.type, lin
 const summary = (id, name) => ({ id, uuid: `Macro.${id}`, name });
 const undoStep = (step, id, more) => ({ kind: "macro_undo", step, id, confirm: true, ...more });
 
+const hotbarTitle = () => say("Claude chce dodać makro na twój pasek", "Claude wants to put a macro on your hotbar");
+
 /** One dialog for the macro and the hotbar slots that go with it; the caller then assigns the slots. */
 async function change(ctx, id, next, verb, slots = [], note = "", folders = null) {
   const doc = existing(id);
   const before = content(doc);
-  const now = await agreeAbout(ctx, doc, verb, next, before, note + slots.map(slotRow).join(""));
+  const now = await agreeAbout(ctx, doc, verb, next, before, note + slots.map(slotRow).join(""), same(before, next) ? { title: hotbarTitle() } : undefined);
   unmoved(slots);
   if (!same(before, next)) {
     const img = next.img !== undefined && next.img !== before.img ? { img: next.img } : {};
@@ -269,7 +273,7 @@ writes.macro_hotbar = async ({ id, action = "add", slot, replace, dryRun }, ctx)
     const changes = [{ ...plan, after: id }];
     const replaced = plan.before ? { replaced: occupant(plan.before) } : {};
     if (dryRun) return { would: "add to hotbar", name: doc.name, slot: plan.slot, ...replaced };
-    await agreeAbout(ctx, doc, say("Dodaj na pasek makro", "Put on the hotbar macro"), content(doc), content(doc), changes.map(slotRow).join(""));
+    await agreeAbout(ctx, doc, say("Dodaj na pasek makro", "Put on the hotbar macro"), content(doc), content(doc), changes.map(slotRow).join(""), { title: hotbarTitle() });
     unmoved(changes);
     await assign(changes);
     return { result: { ...summary(id, doc.name), slot: plan.slot, hotbarOf: game.user.name, ...replaced }, undo: hotbarUndo(id, changes) };
@@ -493,7 +497,8 @@ writes.macro_undo = async ({ step, id, data, after, user, slots, moves, folders 
     if (dryRun) return preview("create", next);
     const restored = { ...data, command: next.command, folder: game.folders.get(data.folder) ? data.folder : null };
     delete restored._stats;
-    await agree(ctx, `${verb} ${say("przywróć usunięte makro", "restore the deleted macro")}`, next, restored);
+    await agree(ctx, `${verb} ${say("przywróć usunięte makro", "restore the deleted macro")}`, next, restored, undefined,
+      restored.folder ? folderRow({ id: restored.folder, planned: [] }) : "");
     if (find(id)) throw new Error(`Macro.${id} exists again, nothing was restored`);
     await make(id, restored);
     return { result: summary(id, next.name), undo: null };
