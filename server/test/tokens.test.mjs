@@ -318,3 +318,37 @@ run("a new token shape places the token by that shape", async () => {
   await change({ square: [2, 2], shape: kind[0].toLowerCase() }, { dryRun: true });
   assert.deepEqual(shapes, [kind[1]]);
 });
+
+run("a wildcard image needs randomImg, an existing folder and a matching image", async () => {
+  const { wildcardFiles, tokenValues } = await import("../../scripts/token-fields.mjs");
+  const picker = foundry.applications.apps.FilePicker.implementation;
+  const original = picker.browse;
+  const asked = [];
+  globalThis.CONST ??= base.CONST;
+  globalThis.game = { user: { hasPermission: () => true } };
+  picker.browse = async (source, target, options = {}) => {
+    asked.push([source, target, !!options.wildcard]);
+    if (!target.startsWith("orcs") && !target.startsWith("icons/")) throw new Error("Directory does not exist");
+    return { files: target.includes("goblin") ? [] : target.includes("txt") ? ["orcs/a.txt"] : ["orcs/orc-1.webp"] };
+  };
+  try {
+    const current = { randomImg: false, texture: { src: "orcs/a.webp" } };
+    const set = (input, now = current) => tokenValues(input, now, { prototype: true });
+    assert.deepEqual(await set({ src: "orcs/orc-*.webp", randomImg: true }), { "texture.src": "orcs/orc-*.webp", randomImg: true });
+    assert.deepEqual(asked.at(-1), ["data", "orcs/orc-*.webp", true]);
+    await set({ src: "icons/svg/*", randomImg: true });
+    assert.equal(asked.at(-1)[0], "public");
+    await assert.rejects(set({ src: "orcs/orc-*.webp" }), /needs randomImg/);
+    await assert.rejects(set({ randomImg: false }, { randomImg: true, texture: { src: "orcs/*" } }), /needs randomImg/);
+    await assert.rejects(set({ src: "nowhere/*.webp", randomImg: true }), /no such folder/);
+    await assert.rejects(set({ src: "orcs/goblin-*", randomImg: true }), /no image matches/);
+    await assert.rejects(set({ src: "orcs/txt-*", randomImg: true }), /no image matches/);
+    await assert.rejects(set({ src: "orcs*/a.webp", randomImg: true }), /file name/);
+    await assert.rejects(set({ src: "https://x.y/*.webp", randomImg: true }), /only a file path/);
+    // a placed token never takes a pattern
+    await assert.rejects(tokenValues({ src: "orcs/*.webp" }, current), /no file/);
+    await assert.rejects(wildcardFiles("//x.y/*", "src"), /only a file path/);
+  } finally {
+    picker.browse = original;
+  }
+});

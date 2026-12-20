@@ -41,7 +41,7 @@ function detail(world, s) {
 }
 
 /** {grid: {size: 100}} and {"grid.size": 100} both become {"grid.size": 100}. */
-function flatten(changes, prefix = "", out = {}) {
+export function flatten(changes, prefix = "", out = {}) {
   for (const [key, value] of Object.entries(changes)) {
     const path = prefix + key;
     if (isPlain(value)) {

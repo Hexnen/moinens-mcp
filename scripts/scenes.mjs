@@ -62,7 +62,7 @@ function named(collection, ref, what) {
 /* ---------- validation ---------- */
 
 /** Refuses what Foundry would cast, clamp or round without a word. */
-function checkValue(field, value, path) {
+export function checkValue(field, value, path) {
   const fields = foundry.data.fields;
   const bad = (why) => { throw new Error(`${path} ${why}`); };
   if (value === null) return field.nullable ? null : bad("cannot be empty");

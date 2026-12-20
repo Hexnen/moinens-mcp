@@ -32,6 +32,28 @@ export async function file(path, what) {
   if (!await fileExists(clean)) fail(`${what}: no file at "${path}"`);
   return clean;
 }
+const IMAGE = /\.(apng|avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/i;
+
+/** The image of a random-image prototype token: a "*" pattern needs its folder on the server and at
+ *  least one image matching it; a plain path is a file like any other. */
+export async function wildcardFiles(path, what) {
+  text(path, what);
+  const clean = localPath(path) ?? fail(`${what}: only a file path of this Foundry server, not an address`);
+  if (!clean.includes("*")) return file(clean, what);
+  if (clean.slice(0, Math.max(0, clean.lastIndexOf("/"))).includes("*")) fail(`${what}: "*" only in the file name, not in folders`);
+  if (globalThis.game?.user?.hasPermission?.("FILES_BROWSE") === false) fail(`${what}: the account of the Gamemaster tab may not browse files`);
+  // where Foundry itself will look for the matches
+  const source = (CONST.FILE_PICKER_PUBLIC_DIRS ?? []).some((dir) => clean.startsWith(`${dir}/`)) ? "public" : "data";
+  let found;
+  try {
+    found = await foundry.applications.apps.FilePicker.implementation.browse(source, clean, { wildcard: true });
+  } catch {
+    fail(`${what}: no such folder for "${path}"`);
+  }
+  if (!found.files?.some((f) => IMAGE.test(f))) fail(`${what}: no image matches "${path}"`);
+  return clean;
+}
+
 const optionalFile = async (v, what) => (v === null || v === "" ? null : file(v, what));
 
 const enumerated = (table) => ({ check: (v, k) => choose(table, v, k), read: (v) => named(table, v) });
@@ -177,7 +199,15 @@ export async function tokenValues(input, current, { creating = false, prototype 
       }
       continue;
     }
-    out[f.path] = f.check ? await f.check(value, key, get(current, f.path)) : value;
+    const check = prototype && key === "src" && String(value).includes("*") ? wildcardFiles : f.check;
+    out[f.path] = check ? await check(value, key, get(current, f.path)) : value;
+  }
+  if (prototype && (input.src !== undefined || input.randomImg !== undefined)) {
+    const src = out["texture.src"] ?? current?.texture?.src;
+    const random = out.randomImg ?? current?.randomImg;
+    if (!random && String(src).includes("*")) fail('a "*" pattern in src needs randomImg: true (or give a plain src)');
+    // turned on for the path that is there already: that one has to match something too
+    if (input.randomImg === true && input.src === undefined) await wildcardFiles(src, "src");
   }
   return out;
 }

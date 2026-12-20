@@ -50,7 +50,7 @@ export const TOKEN_TOOLS = [
   tool("prototype_token_get", "Read an actor's default token", "The prototype token of an actor (what new tokens start from), under the keys prototype_token_change takes. Needs a Gamemaster tab.",
     object({ actor: str("Actor id or name") }, ["actor"]),
     (world, a) => world.writer.ask({ kind: "actor_prototype", actor: actorId(world, a.actor) })),
-  tool("prototype_token_change", "Change actors' default tokens", `Change the prototype token of one or more actors. Tokens already on scenes keep their settings (use scene_change). Keys of set: ${TOKEN_HELP} Also randomImg, appendNumber, prependAdjective. Changing several actors is confirmed by the Gamemaster. Undo with undo. Needs a Gamemaster tab.`,
+  tool("prototype_token_change", "Change actors' default tokens", `Change the prototype token of one or more actors. Tokens already on scenes keep their settings (use scene_change). Keys of set: ${TOKEN_HELP} Also randomImg, appendNumber, prependAdjective. With randomImg true, src may be a pattern like tokens/orc-*.webp (\"*\" in the file name only; the folder must exist and an image must match). Changing several actors is confirmed by the Gamemaster. Undo with undo. Needs a Gamemaster tab.`,
     object({ actors: many("Actor ids or names"), set: { type: "object", description: "Key -> new value" }, dryRun }, ["actors", "set"]),
     (world, a) => act(world, "prototype_token_change", `prototype token of ${a.actors.length} actor(s)`,
       { kind: "actor_prototype_update", actors: a.actors.map((x) => actorId(world, x)), set: a.set, dryRun: !!a.dryRun }),

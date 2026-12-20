@@ -69,7 +69,7 @@ const fail = (why) => { throw new Error(why); };
 
 const sourceOf = (doc) => doc._source ?? doc.toObject();
 /** The stored data, without what Foundry keeps for itself and changes on its own. */
-function stored(doc) {
+export function stored(doc) {
   const { _stats, _movementHistory, _regions, ...data } = doc.toObject();
   return data;
 }
@@ -463,7 +463,7 @@ const behaviorsOf = (region) => list(region.behaviors).filter((b) => !b.disabled
   && (typeof b.hasEvent !== "function" || TOKEN_EVENTS.some((e) => b.hasEvent(e))));
 
 /** Regions with behaviors a token sets off by being at, coming to or leaving one of these places. */
-function triggered(scene, token, from, to) {
+export function triggered(scene, token, from, to) {
   const out = new Map();
   for (const region of list(scene.regions)) {
     // a toggle can switch on code that is disabled now, so it counts in any state
@@ -483,7 +483,7 @@ function triggered(scene, token, from, to) {
   return [...out.values()];
 }
 
-const placeOf = (source, data = {}) => Object.fromEntries(MOVEMENT.map((k) => [k, data[k] ?? source[k]]).filter(([, v]) => v !== undefined));
+export const placeOf = (source, data = {}) => Object.fromEntries(MOVEMENT.map((k) => [k, data[k] ?? source[k]]).filter(([, v]) => v !== undefined));
 
 function regionGuard(doc) {
   if (list(doc.behaviors).length) fail(`region "${doc.name}" has behaviors: it is only changed by hand in Foundry`);
@@ -523,7 +523,7 @@ function reasons({ scene, deletes, visible, several, triggers, combatants, relin
 }
 
 /** Ask if there is a reason to, and make sure what was shown is still true afterwards. */
-async function approve(ctx, scene, why, rows, state) {
+export async function approve(ctx, scene, why, rows, state) {
   if (why.length) {
     const before = json(state());
     const title = `${say("Claude chce zmienić zawartość sceny", "Claude wants to change what is on the scene")}: ${scene.name} (${ctx.user?.name})`;

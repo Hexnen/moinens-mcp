@@ -145,7 +145,20 @@ odpowiada serwerowi.
 
 `scene_set` zmienia też nazwę, miniaturę (`thumb`) i poziomy sceny: nazwę, kolejność, wysokości
 (`level.elevation.bottom/top`), widoczne z niego poziomy (`level.visibility.levels`) oraz tło, pierwszy
-plan i obraz mgły. Poziomów nie dodaje się ani nie usuwa.
+plan i obraz mgły. 
+
+Poziomy i mgła (wymagają karty MG):
+
+- `scene_level_add`, `scene_level_reorder`, `scene_level_delete`: dodawanie, kolejność i usuwanie
+  poziomów (edycja: `scene_set`). Usunięcie poziomu usuwa też to, co stoi tylko na nim; odpowiedź
+  wymienia wszystko, MG zatwierdza, a `undo` przywraca całość. Odmowa: jedyny lub początkowy poziom,
+  odkryta mgła na poziomie, tokeny w walce, regiony z zachowaniami lub przypięte do tokenu, ponad
+  2000 obiektów.
+- `scene_fog_reset`: kasuje mgłę wojny sceny u wszystkich graczy, po zatwierdzeniu MG. **Nie da się
+  tego cofnąć.**
+- `token_actor`: zmienia aktora stojącego tokenu (MG zatwierdza, `undo` działa). Token zachowuje nazwę
+  i obraz; własne dane niepowiązanego tokenu są zerowane (wtedy potrzebna też edycja w obszarze
+  „Aktorzy”). Token w walce trzeba z niej najpierw usunąć.
 
 ## Prowadzenie gry
 
@@ -193,7 +206,9 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
   i usunięcie efektów z modyfikatorami. Statusu pochodzącego z przedmiotu nie da się stąd zdjąć.
 - `prototype_token_get`, `prototype_token_change` (obszar „Aktorzy”): token domyślny aktora. Tokeny już
   stojące na scenach się nie zmieniają.
-- Obrazy tylko z plików Foundry (bez adresów i bez wzorców `*`). `dryRun` i `undo` działają.
+- Obrazy tylko z plików Foundry (bez adresów). Wzorzec `*` (np. `tokeny/ork-*.webp`) tylko w tokenie
+  domyślnym z `randomImg: true`, gdy folder istnieje i pasuje do niego co najmniej jeden obraz.
+  `dryRun` i `undo` działają.
 
 ## Pozostałe dokumenty i kompendia
 

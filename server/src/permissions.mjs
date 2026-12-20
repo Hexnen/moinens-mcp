@@ -20,9 +20,9 @@ export const TOOL_AREAS = {
   ...each([], "status bridge_status history"), // status and history are cut down instead
   ...each(["actors"], "actor_search actor_get actor_create actor_update actor_items actor_import actor_move actor_ownership actor_delete"),
   ...each(["journals"], "journal_search journal_get journal_create journal_update journal_move journal_ownership journal_delete"),
-  ...each(["scenes"], "scene_list scene_get scene_set scene_activate scene_contents token_place scene_add scene_change scene_door scene_remove"),
+  ...each(["scenes"], "scene_list scene_get scene_set scene_activate scene_contents token_place scene_add scene_change scene_door scene_remove scene_level_add scene_level_delete scene_level_reorder scene_fog_reset"),
   ...each(["actors"], "actor_status prototype_token_get prototype_token_change"),
-  ...each(["scenes", "actors"], "token_status"),
+  ...each(["scenes", "actors"], "token_status token_actor"),
   status_list: (world, a) => (a.scene ? ["actors", "scenes"] : ["actors"]),
   ...each(["chat"], "chat_read chat_send chat_roll"),
   ...each(["combat"], "combat_list combat_get combat_create combat_add combat_remove combat_initiative combat_turn combat_combatant combat_end"),
