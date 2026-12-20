@@ -135,7 +135,7 @@ export class Writer {
     try {
       return await this.world.query(gm.userId, QUERY, data, timeout);
     } catch (e) {
-      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.5.0 or newer and reload the Gamemaster tab");
+      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.6.0 or newer and reload the Gamemaster tab");
       throw e;
     }
   }

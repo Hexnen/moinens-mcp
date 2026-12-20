@@ -18,7 +18,7 @@ import { DEVWATCH_TOOLS } from "./devwatch-tools.mjs";
 import { fit } from "./text.mjs";
 import { permitted } from "./permissions.mjs";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 
 const INSTRUCTIONS = `Access to a Foundry VTT world. Start with "status". Use actor_search/actor_get and journal_search/journal_get first, "search"/"get" for everything else, "describe" or "schema" for unfamiliar fields.
 Long results are paged (nextOffset, nextPage) or shortened. Actor numbers are stored values, not the derived values shown on sheets.
