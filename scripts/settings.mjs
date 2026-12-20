@@ -6,6 +6,8 @@ const ID = "moinens-mcp";
 
 /** Settings nobody may change from outside: the bridge's own switches and Foundry's permission table. */
 export function assertChangeable(module, key) {
+  // ["moinens-mcp"] would pass the comparisons below and still name the same setting
+  if (typeof module !== "string" || typeof key !== "string") throw new Error("module and key of a setting are text");
   if (module === ID) throw new Error("the bridge's own settings are changed by a Gamemaster only");
   if (module === "core" && key === "permissions") throw new Error("player permissions are changed by a Gamemaster only");
   if (module === "core" && key === "moduleConfiguration") throw new Error("modules are switched with modules_set");

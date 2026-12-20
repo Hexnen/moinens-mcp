@@ -48,7 +48,8 @@ export function createRedactor(initialSecrets = []) {
 
   function text(input) {
     let s = input;
-    for (const l of literals) if (s.includes(l)) s = s.split(l).join(REDACTED);
+    // longest first: a secret that starts with another one must not leave its tail behind
+    for (const l of [...literals].sort((a, b) => b.length - a.length)) if (s.includes(l)) s = s.split(l).join(REDACTED);
     for (const re of VALUE_PATTERNS) s = s.replace(re, REDACTED);
     for (const [re, to] of PARTIAL_PATTERNS) s = s.replace(re, to);
     return s;

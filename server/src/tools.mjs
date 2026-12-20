@@ -444,7 +444,7 @@ export const TOOLS = [
           });
         }
       }
-      if (a.includePacks) {
+      if (a.includePacks && !a.folder) { // a sidebar folder holds no compendium entries
         const packs = [...world.packs.values()].filter((p) => types.includes(p.type));
         hits.push(...packEntries(world, packs, match).filter((e) => !a.subtype || e.type === a.subtype));
       }

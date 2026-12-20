@@ -11,7 +11,7 @@
 // Whatever players can see is confirmed by the Gamemaster first, with the exact change listed. A change
 // that fails halfway is returned with its undo data (ok: false), or rolled back.
 import * as view from "./dialog-view.mjs";
-import { readAllowed } from "./admin.mjs";
+import { assertArea, readAllowed } from "./admin.mjs";
 import { checkFormula } from "./chat.mjs";
 import { matchDocs as matches, uuidTail } from "./match.mjs";
 
@@ -509,12 +509,16 @@ writes.combat_flags = async (data, ctx) => {
     const offStage = doc.hidden && change.hidden !== false && (!doc.token || doc.token.hidden) && !(fields.includes("status") && doc.token?.actorLink);
     return { doc, change, now, fields, seen: fields.length > 0 && !offStage };
   });
+  // the defeated mark is written to the actor: that area has to be open too
+  const marksActor = () => { if (edits.some((e) => e.fields.includes("status"))) assertArea("actors"); };
+  marksActor();
   if (edits.some((e) => e.seen)) {
     const label = { hidden: say("ukryty", "hidden"), defeated: say("pokonany", "defeated"), status: say("znacznik pokonania na aktorze", "defeated mark on the actor") };
     await approve(ctx, say("zmienić uczestników walki?", "change combatants?"), [
       where(combat),
       ...edits.filter((e) => e.fields.length).map((e) => `${e.doc.name}: ${e.fields.map((k) => `${label[k]}: ${yesNo(e.now[k])} → ${yesNo(e.change[k])}`).join(", ")}`),
     ], combat, { undo: true });
+    marksActor(); // may have been switched off while the dialog was open
   }
   const before = found.map((f) => state(f.doc));
   let error;

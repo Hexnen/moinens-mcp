@@ -93,10 +93,55 @@ export function prune(value, { maxString = 2000, maxArray = 50, maxDepth = 8 } =
 
 export const MAX_RESULT_CHARS = 40_000;
 
+/** Fields holding one page of a longer list, next to "offset" and/or "nextOffset". */
+const PAGED = ["items", "messages", "settings", "files", "macros"];
+const size = (value) => JSON.stringify(value, null, 1).length;
+
+/** Every object inside the value (itself included) that passes the test. */
+function holders(value, test, out = []) {
+  if (!value || typeof value !== "object") return out;
+  if (test(value)) out.push(value);
+  for (const v of Object.values(value)) holders(v, test, out);
+  return out;
+}
+
+const pagedKey = (o) => (typeof o.offset === "number" || typeof o.nextOffset === "number"
+  ? PAGED.find((k) => Array.isArray(o[k]) && o[k].length > 1) : undefined);
+const isSlice = (o) => typeof o.text === "string" && typeof o.length === "number" && o.text.length > 200;
+const isToc = (o) => Array.isArray(o.pages) && Array.isArray(o.content) && o.content.length > 1;
+
+/** Make a page smaller and move its "next" marker back accordingly: cutting it without that would make
+ *  the caller skip whatever was cut. Changes `value`. */
+function shortenPages(value, limit) {
+  // whole entries first (list items, then journal pages), text only when a single one is still too long
+  for (let list; size(value) > limit && (list = holders(value, pagedKey).sort((a, b) => size(b) - size(a))[0]);) {
+    const key = pagedKey(list);
+    const all = list[key];
+    const offset = list.offset ?? list.nextOffset - all.length;
+    const keep = Math.max(1, Math.floor(all.length * 0.8));
+    // chat pages are in time order while offsets count from the newest: the oldest go
+    list[key] = key === "messages" ? all.slice(-keep) : all.slice(0, keep);
+    list.nextOffset = offset + keep;
+  }
+  for (const journal of holders(value, isToc)) {
+    while (size(value) > limit && journal.content.length > 1) journal.nextPage = journal.content.pop().n;
+  }
+  for (let slice; size(value) > limit && (slice = holders(value, isSlice).sort((a, b) => b.text.length - a.text.length)[0]);) {
+    const keep = Math.max(200, Math.min(slice.text.length - (size(value) - limit) - 100, Math.floor(slice.text.length * 0.9)));
+    slice.text = slice.text.slice(0, keep);
+    slice.nextOffset = (slice.offset ?? 0) + keep;
+  }
+}
+
 /** JSON text guaranteed to stay under the limit. */
 export function fit(value, limit = MAX_RESULT_CHARS) {
-  let out = JSON.stringify(value, null, 1);
+  let out = JSON.stringify(value ?? null, null, 1);
   if (out.length <= limit) return out;
+  const paged = JSON.parse(out);
+  shortenPages(paged, limit);
+  out = JSON.stringify(paged, null, 1);
+  if (out.length <= limit) return out;
+  value = paged;
   for (const opts of [
     { maxString: 16000, maxArray: 100, maxDepth: 10 },
     { maxString: 4000, maxArray: 50, maxDepth: 8 },

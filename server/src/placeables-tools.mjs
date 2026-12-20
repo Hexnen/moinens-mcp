@@ -48,7 +48,11 @@ export const PLACEABLE_TOOLS = [
       hidden: { type: "boolean", description: "Only hidden (true) or only visible (false)" }, doors: { type: "boolean", description: "Walls: only doors" },
       level: str("Only this scene level"), details: { type: "boolean", description: "Tokens: every setting" }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: MAX_BULK },
     }, ["scene"]),
-    (world, a) => world.writer.ask({ ...a, kind: "scene_place_list", scene: sceneOf(world, a.scene)._id })),
+    async (world, a) => {
+      const out = await world.writer.ask({ ...a, kind: "scene_place_list", scene: sceneOf(world, a.scene)._id });
+      // the offset lets an oversized page be cut without losing its place (see fit)
+      return out?.items ? { offset: a.offset ?? 0, ...out } : out;
+    }),
   tool("token_place", "Place tokens", `Put tokens of world actors on a scene, as dragging the actor there would. Each entry: actor (id or name) plus position and any token key of scene_change (hidden, elevation, level, name, width, lightDim, sightRange...). ${PLACE} ${ASKS}`,
     object({ scene: sceneArg, tokens: many("{actor, square | x, y, ...token keys}"), dryRun }, ["scene", "tokens"]),
     (world, a) => {

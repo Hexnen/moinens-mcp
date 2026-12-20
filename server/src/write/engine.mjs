@@ -73,6 +73,9 @@ export class Writer {
   }
 
   async assertAllowed() {
+    // the copy of the world is dropped when Foundry asks its clients to reload (after a module switch),
+    // possibly while this change was waiting for its turn
+    if (!this.world.info) await this.world.sync();
     if (this.config.readOnly) throw new WriteError('this connection is read-only ("readOnly": true in the MCP config)');
     if (!this.world.info.modules.some((m) => m.id === MODULE_ID)) {
       throw new WriteError("read-only: enable the module \"Moinens MCP Bridge\" (moinens-mcp) in this world to allow changes");

@@ -73,7 +73,12 @@ export const typeName = (type) => {
 };
 
 /** Only pictures of this server: showing another server's address would already call it. */
-const local = (src) => typeof src === "string" && src && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|\\\\)/i.test(src) && !/\.(?:webm|mp4|m4v|ogv)$/i.test(src);
+function local(src) {
+  if (typeof src !== "string") return false;
+  // read as a browser reads an address: line breaks and leading spaces are dropped, "\" is "/"
+  const url = src.replace(/[\t\r\n]/g, "").replace(/^[\u0000-\u0020]+/, "").replace(/\\/g, "/");
+  return !!url && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url) && !/\.(?:webm|mp4|m4v|ogv)$/i.test(url);
+}
 
 export const picture = (type, img) => (local(img)
   ? `<img class="mm-img" src="${esc(img)}" alt="">`

@@ -94,7 +94,7 @@ function localFiles(root, a) {
   return { filesFolder: root, ...page(a.search ? [] : entries.filter((e) => e.isDirectory()).map(name), entries.filter((e) => e.isFile()).map(name).filter((f) => match(f)), a.offset) };
 }
 
-const page = (folders, files, offset = 0) => ({ folders, files: files.slice(offset, offset + PAGE), totalFiles: files.length, ...(offset + PAGE < files.length ? { nextOffset: offset + PAGE } : {}) });
+const page = (folders, files, offset = 0) => ({ folders, offset, files: files.slice(offset, offset + PAGE), totalFiles: files.length, ...(offset + PAGE < files.length ? { nextOffset: offset + PAGE } : {}) });
 
 export const TRANSFER_TOOLS = [
   tool("files_list", "List files", 'Files and folders on the Foundry host: the Data folder, or with source "public" the files Foundry ships (core icons under icons/, read-only, usable as img as they are). search finds files by words in their path, in subfolders too (public without path: icons). local: true lists the files folder on this PC instead (where files_upload reads from).',

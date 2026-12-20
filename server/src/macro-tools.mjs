@@ -82,6 +82,7 @@ export const MACRO_TOOLS = [
       const from = a.offset ?? 0;
       return {
         total: hits.length,
+        offset: from,
         macros: hits.slice(from, from + 100).map((m) => ({ id: m._id, name: m.name, folder: inFolder(world, m), type: m.type, characters: (m.command ?? "").length, img: m.img ?? null, hotbar: onHotbars(world, m._id), players: playerAccess(world, m) })),
         ...(from + 100 < hits.length ? { nextOffset: from + 100 } : {}),
       };

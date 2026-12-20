@@ -20,7 +20,7 @@ export function expand(data) {
     for (const part of parts.slice(0, -1)) node = node[part] = isPlain(node[part]) ? node[part] : {};
     const last = parts.at(-1);
     const next = expand(value);
-    node[last] = isPlain(node[last]) && isPlain(next) ? { ...node[last], ...next } : next;
+    node[last] = isPlain(node[last]) && isPlain(next) ? merge(node[last], next) : next;
   }
   return out;
 }

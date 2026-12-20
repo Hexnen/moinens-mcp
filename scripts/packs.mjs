@@ -7,7 +7,8 @@
 import * as view from "./dialog-view.mjs";
 import { assertSceneDeletable } from "./deletion.mjs";
 import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
-import { assertArea } from "./admin.mjs";
+import { assertArea, assertReadArea } from "./admin.mjs";
+import { areaOfType } from "./areas.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -554,6 +555,8 @@ writes.pack_lock = async (data, ctx) => {
 writes.pack_add = async (data, ctx) => {
   const pack = writable(data.pack);
   const type = pack.documentName;
+  // the copy reads its source: an area switched off for reading must not leak into a compendium
+  assertReadArea(areaOfType(type));
   if (!Array.isArray(data.sources) || !data.sources.length) throw new Error("give documents to add");
   if (data.folder && !list(pack.folders).some((f) => f.id === data.folder)) throw new Error(`no folder "${data.folder}" in this compendium`);
   // the folders still missing on the way to newFolder ("A/B")

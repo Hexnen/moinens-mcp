@@ -62,6 +62,7 @@ const SOURCES = {
   sheet_roll: (world, a) => (a.token ? ["scenes"] : []),
   sheet_damage: (world, a) => (a.targets?.every((x) => String(x).startsWith("Actor.")) ? [] : ["scenes"]),
   table_show_journal: (world, a) => (a.grant ? ["journals"] : []),
+  table_show_image: (world, a) => (a.uuid ? TOOL_AREAS.get(world, { uuid: a.uuid }) : []),
   actor_status: (world, a) => (a.tokens ? ["scenes"] : []),
   actor_update: (world, a) => (a.updatePlaced ? ["scenes"] : []),
   actor_import: (world, a) => copied(world, [a.from]),
