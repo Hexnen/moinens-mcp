@@ -14,8 +14,8 @@ const WRITE = { write: true, destructive: true };
 const act = (world, name, title, data) => world.writer.act({ tool: name, title, data, confirm: true });
 
 export const SHEET_TOOLS = [
-  tool("sheet_rolls", "What a character can roll",
-    'Invincible worlds only. What an actor or token can roll from its sheet, as the system computes it: attributes, block, dodge, slugfest/charge/grapple, gear, weapon and power rolls with pool, breakdown, damage, range, stress cost, optional modifiers. Use the "roll" id with sheet_roll. Needs a Gamemaster tab.',
+  tool("sheet_rolls", "Character sheet: rolls, powers, gear, state",
+    'Invincible worlds only. Read this for every participant BEFORE a fight or before acting for a character. The sheet of an actor or token as the system computes it: health and resolve with computed maximum (and warnings), rolls (attributes, block, dodge, slugfest/charge/grapple, gear, weapon and power rolls with pool, damage, range, stress cost, optional modifiers; use the "roll" id with sheet_roll), and everything else: all powers (also those without a roll) with level, boosts and limits, gear, talents, drawbacks, armor, active effects, conditions, critical injuries. The system applies only what is in the rolls and in active effects: rules written in descriptions are yours to apply, above all where an entry says the system applies nothing. It does NOT subtract block or dodge successes from an attack. Needs a Gamemaster tab.',
     object({ ...who, by: str("The character operating a vehicle weapon") }),
     (world, a) => world.writer.ask({ kind: "actorSheetList", ...a })),
   tool("sheet_roll", "Roll from the character sheet",

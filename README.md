@@ -162,7 +162,8 @@ odpowiada serwerowi.
   `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
   cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
 - **Rzuty z karty postaci** (tylko system `invincible`): `sheet_rolls` (co postać lub token może rzucić,
-  z pulą i obrażeniami liczonymi przez system), `sheet_roll` (karta czatu systemu, kości premiowe, tryb
+  z pulą i obrażeniami liczonymi przez system, oraz reszta karty: zdrowie i determinacja, wszystkie moce
+  z ulepszeniami i ograniczeniami, ekwipunek, talenty, efekty, stany, rany krytyczne), `sheet_roll` (karta czatu systemu, kości premiowe, tryb
   public/gm/blind), `sheet_followup` (przepchnięcie, akceptacja, sztuczki), `sheet_damage` (przycisk
   systemu „zadaj obrażenia”: pancerz, stany, rany; zawsze potwierdzane przez MG, bez cofania).
   Rzuty należą do obszaru „czat” (koszt stresu i zużycie przedmiotu także do „aktorów”), obrażenia do

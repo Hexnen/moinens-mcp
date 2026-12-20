@@ -149,3 +149,36 @@ test("an older bridge is told to update instead of dropping what it does not kno
   await h.world.writer.ask({ kind: "combat_create" });
   assert.equal(asked.length, 1);
 });
+
+test("list shows everything else on the sheet, and says what the system does not apply", async () => {
+  const { call, actor } = await make();
+  const item = (id, name, type, system = {}, effects = []) => ({ id, name, type, system: { description: "", automations: {}, ...system }, effects: list(effects) });
+  const armor = { name: "Skin", changes: [{ key: "bonus.armorProtection", value: "2" }], disabled: false };
+  actor.items = list([
+    item("p1", "Size Alteration", "power", { level: "massive", description: `<p>Grow &amp; hit. @UUID[x.y]{Massive}: +3.</p>${"<p>rule </p>".repeat(100)}<p>END</p>`, automations: { t: { type: "toggleActiveEffect", showAsSelection: true, name: "Toggle" } } }),
+    item("b1", "Fast", "boost", { power: "p1", description: "<p>quick</p>" }),
+    item("p2", "Armor", "power", { powerLevel: "Basic " }, [armor]),
+    item("g1", "Knife", "gear", { automations: { a: { type: "rollAttack", showAsSelection: false, name: "Stab", baseDamage: 2, minRange: 0, maxRange: 1 } } }),
+    item("c1", "Broken Arm", "criticalInjury", { lethal: false, healingTime: "1 week", description: "-2 dice" }),
+  ]);
+  actor.effects = list([{ name: "Prone", statuses: new Set(["prone"]), changes: [], disabled: false }]);
+  actor.system.bonuses = { armorProtection: { Skin: 2 } };
+  actor.system.derived.health = { value: 2, max: 7 };
+  actor.system.derived.resolve.value = 0;
+
+  const out = await call("sheet_rolls", { actor: "Hero" });
+  assert.deepEqual(out.health, { value: 2, max: 7 });
+  assert.equal(out.warnings.length, 2);
+  assert.match(out.warnings.join(" "), /health is below maximum: 2 of 7.*resolve is 0/);
+  const [size, skin] = out.powers;
+  assert.equal(size.level, "massive");
+  assert.match(size.note, /NOTHING.*no active effect/);
+  assert.match(size.description, /^Grow & hit\. Massive: \+3\..*END$/);
+  assert.deepEqual(size.boosts, [{ name: "Fast", description: "quick", systemAppliesNothing: true }]);
+  assert.equal(skin.level, "Basic");
+  assert.match(skin.note, /only its active effects/);
+  assert.deepEqual(out.gear[0].stats, [{ name: "Stab", damage: 2, range: "0-1" }]);
+  assert.match(out.criticalInjuries[0].note, /yourself/);
+  assert.equal(out.armor, 2);
+  assert.deepEqual(out.effects.map((e) => e.name), ["Prone", "Skin"]);
+});

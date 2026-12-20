@@ -7,6 +7,7 @@
 // and submitted as a click would. Macros attached to an automation (postExecution) are never run.
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { fold, matchDocs, uuidTail } from "./match.mjs";
+import { sheetInfo, vitals } from "./sheet-info.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -248,18 +249,19 @@ reads.actorSheetList = async (data) => {
   checkWorld();
   const { actor, token } = who(data);
   const rolls = [];
-  for (const entry of rollables(actor)) {
+  const entries = rollables(actor);
+  for (const entry of entries) {
     try {
       rolls.push(describe(entry, await prepare(actor, entry, { anyAttribute: true, by: data.by })));
     } catch (e) {
       rolls.push({ roll: entry.id, name: entry.name, type: entry.type, unavailable: e.message });
     }
   }
-  const derived = actor.system.derived ?? {};
   return {
     actor: { id: actor.id, name: actor.name, type: actor.type, ...(token ? { token: token.id, unlinked: !token.actorLink } : {}) },
-    health: derived.health, resolve: derived.resolve,
+    ...vitals(actor),
     rolls,
+    ...sheetInfo(actor, entries.filter((e) => e.item)),
   };
 };
 
