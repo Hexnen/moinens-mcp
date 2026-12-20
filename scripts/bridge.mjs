@@ -434,7 +434,8 @@ export function createBridge(page) {
       throw new Error("this account may not use the MCP bridge (module setting \"allowed accounts\")");
     }
     if (data?.kind === "ping") {
-      return { version: game.modules.get(ID).version, allowEdits: game.settings.get(ID, "allowEdits"), gm: game.user.name };
+      // features: raised when known requests take something an older bridge would silently drop
+      return { version: game.modules.get(ID).version, features: 1, allowEdits: game.settings.get(ID, "allowEdits"), gm: game.user.name };
     }
     if (data?.kind === "schema") return describe(data.type, data.subtype);
     if (data?.kind === "settings") return listSettings(data);

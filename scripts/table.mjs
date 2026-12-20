@@ -437,13 +437,19 @@ writes.table_show_journal = async (data, ctx) => {
   ctx.inTime();
   // never with an empty list: the server would take it as "everybody"
   const restore = [];
-  for (const doc of new Set(grants.map((g) => g.doc))) {
-    const before = foundry.utils.deepClone(doc._source.ownership);
-    await doc.update(Object.fromEntries(grants.filter((g) => g.doc === doc).map((g) => [`ownership.${g.user.id}`, g.level])));
-    restore.push({ page: doc === journal ? null : doc.id, ownership: before, after: foundry.utils.deepClone(doc._source.ownership) });
+  try {
+    for (const doc of new Set(grants.map((g) => g.doc))) {
+      const before = foundry.utils.deepClone(doc._source.ownership);
+      await doc.update(Object.fromEntries(grants.filter((g) => g.doc === doc).map((g) => [`ownership.${g.user.id}`, g.level])));
+      restore.push({ doc, page: doc === journal ? null : doc.id, ownership: before, after: foundry.utils.deepClone(doc._source.ownership) });
+    }
+    await foundry.documents.collections.Journal.show(page ?? journal, { force, users: shown.map((u) => u.id) });
+  } catch (e) {
+    // a failed request records no undo: take the permissions back now
+    for (const r of restore) await r.doc.update({ ownership: r.ownership }, { recursive: false, diff: false });
+    throw e;
   }
-  await foundry.documents.collections.Journal.show(page ?? journal, { force, users: shown.map((u) => u.id) });
-  return { result: summary, undo: restore.length ? { kind: "table_revoke_journal", journal: journal.id, restore, confirm: true } : null };
+  return { result: summary, undo: restore.length ? { kind: "table_revoke_journal", journal: journal.id, restore: restore.map(({ doc, ...r }) => r), confirm: true } : null };
 };
 
 /** The undo of a granted permission: the journal's and pages' ownership as it was before. */

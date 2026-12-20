@@ -45,7 +45,7 @@ async function make() {
     _block() { return sheetRoll(this, "Block", "fighting"); }
     _dodge() { return sheetRoll(this, "Dodge", "fighting"); }
     async _slugfest() {
-      const button = await DialogV2.wait({ buttons: ["slugfest", "slugfestWreckZone", "charge", "chargeWreckZone", "grapple"].map((action) => ({ action, callback: () => action })) });
+      const button = await DialogV2.wait({ classes: ["choices-dialog"], buttons: ["slugfest", "slugfestWreckZone", "charge", "chargeWreckZone", "grapple"].map((action) => ({ action, callback: () => action })) });
       return sheetRoll(this, button, "fighting");
     }
   }
@@ -119,4 +119,33 @@ test("refusals: other systems, a broken character, damage with the chat switched
   globalThis.game.system.id = "dnd5e";
   assert.match((await call("sheet_rolls", { actor: "Hero" })).error, /only work in worlds/);
   assert.equal(state.posted.length, 0);
+});
+
+test("while the system is answered, another window (a confirmation) opens as usual", async () => {
+  const { call, DialogV2 } = await make();
+  DialogV2.wait = async () => "asked";
+  let other;
+  globalThis.invincible.applications.InvincibleActorSheet.prototype._block = async function () {
+    other = await DialogV2.wait({ buttons: [{ action: "yes", callback: () => true }] });
+    return new globalThis.invincible.utils.InvincibleRollDialog("Block", { actor: this.actor, breakdown: { fighting: 3 } }).wait();
+  };
+  assert.equal((await call("sheet_rolls", { actor: "Hero" })).rolls.find((r) => r.roll === "block").pool, 3);
+  assert.equal(other, "asked");
+});
+
+test("an older bridge is told to update instead of dropping what it does not know", async () => {
+  const h = await setup();
+  const asked = [];
+  h.socket().gmTab = true;
+  h.world.query = async (_user, _name, data) => {
+    if (data.kind === "ping") return { version: "0.8.0", allowEdits: true };
+    asked.push(data);
+    return {};
+  };
+  for (const data of [{ kind: "combat_create", start: true }, { kind: "macro_update", id: "x", folder: null }, { kind: "table_show_journal", grant: "observer" }, { kind: "scene_place_update", animate: true }]) {
+    await assert.rejects(h.world.writer.ask(data), /version 0\.9\.0/);
+  }
+  assert.equal(asked.length, 0);
+  await h.world.writer.ask({ kind: "combat_create" });
+  assert.equal(asked.length, 1);
 });

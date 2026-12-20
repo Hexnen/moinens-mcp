@@ -99,25 +99,31 @@ const controlling = (tokens) => {
 
 /** Run system code with its questions answered. Returns the roll dialog it built (never shown), if any,
  *  and the optional modifiers it offered. */
-function answered({ attribute, button, modifiers = [] }, run) {
+function answered({ attribute, button, modifiers = [], controlled }, run) {
   return exclusive(async () => {
     const Dialog = globalThis.invincible.utils.InvincibleRollDialog;
     const V2 = foundry.applications.api.DialogV2;
     const seen = { dialog: null, offered: [] };
-    const restore = [
+    // the system's own windows only: anybody else's (a confirmation of the bridge) opens as usual
+    const { input, wait } = V2;
+    const ofSystem = (config, name) => !!config.classes?.includes(name);
+    const restore = controlled ? [controlling(controlled)] : [];
+    restore.push(
       // returning nothing also keeps the automation from running its macro or using up its item
       patch(Dialog.prototype, "wait", method(async function () { seen.dialog = this; })),
-      patch(V2, "input", method(async (config) => {
+      patch(V2, "input", method(async function (config) {
+        if (!ofSystem(config, "roll-application")) return input.call(this, config);
         seen.offered = [...String(config.content).matchAll(/name="([^"]*)"/g)].map((m) => m[1]);
         return Object.fromEntries(seen.offered.filter((n) => modifiers.includes(n)).map((n) => [n, true]));
       })),
-      patch(V2, "wait", method(async (config) => {
+      patch(V2, "wait", method(async function (config) {
+        if (!ofSystem(config, "choices-dialog")) return wait.call(this, config);
         const wanted = button ?? attribute;
         const found = (config.buttons ?? []).find((b) => b.action === wanted);
         if (!found) throw new Error(`choose an attribute: ${(config.buttons ?? []).map((b) => b.action).join(", ")}`);
         return found.callback();
       })),
-    ];
+    );
     try {
       seen.value = await run();
     } finally {
@@ -204,21 +210,15 @@ async function prepare(actor, entry, data) {
   }
 
   const choice = { attribute: data.attribute ?? (data.anyAttribute ? attributes?.[0] : undefined), button: entry.button, modifiers: data.modifiers };
-  let restore = () => {};
   if (entry.type === "rollAttackWithActor") {
     if (!data.by) throw new Error(`"${entry.name}" is rolled by another character: give by (actor id or name)`);
     assertReadArea("actors");
     const by = one(list(game.actors), data.by, "actor");
     const own = game.user.character;
     if (own && own.id !== by.id) throw new Error(`the system takes the Gamemaster's assigned character (${own.name}) for this roll`);
-    if (!own) restore = controlling([{ actor: by }]);
+    if (!own) choice.controlled = [{ actor: by }];
   }
-  let built;
-  try {
-    built = await answered(choice, () => (attack ? automation.execute(click()) : entry.run()));
-  } finally {
-    restore();
-  }
+  const built = await answered(choice, () => (attack ? automation.execute(click()) : entry.run()));
   if (!built.dialog) throw new Error(`the system did not offer a roll for "${entry.name}"`);
   if (data.bonus) built.dialog.bonus = data.bonus;
   return { dialog: built.dialog, offered, stress, attributes };
@@ -515,13 +515,15 @@ writes.actorSheetDamage = async (data, ctx) => {
   const plan = () => {
     const { message, roll } = rollMessage(data.message);
     if (!roll.canApplyDamage) throw new Error("the card offers no Apply Damage button: it needs an attack with successes, pushed or accepted, and with its stunts chosen");
-    const targets = data.targets.map((ref) => {
+    const given = data.targets.map((ref) => {
       const byActor = String(ref).startsWith("Actor.");
       const token = byActor ? null : findToken(ref, data.scene);
       const actor = byActor ? one(list(game.actors), uuidTail(ref), "actor") : token.actor;
       if (!actor || health(actor) === undefined) throw new Error(`"${ref}" has no health the system could lower`);
-      return { actor, name: token?.name ?? actor.name, key: token?.uuid ?? token?.id ?? actor.id };
+      return { actor, name: token?.name ?? actor.name, key: actor.uuid ?? token?.uuid ?? token?.id ?? actor.id };
     });
+    // one actor named twice (or by two linked tokens) is hurt once
+    const targets = [...new Map(given.map((x) => [x.actor, x])).values()];
     const armor = (actor) => (roll.options.bypassArmor ? 0 : Math.max(0, ...Object.values(actor.system.bonuses?.armorProtection ?? {})));
     const done = message.flags?.[ID]?.damaged ?? [];
     const again = targets.filter((x) => done.includes(x.key));
@@ -546,13 +548,16 @@ writes.actorSheetDamage = async (data, ctx) => {
   const { message, roll, targets } = plan();
   const { applyTargetDamage } = await system.load();
   const before = targets.map((x) => ({ health: health(x.actor), items: new Set(list(x.actor.items).map((i) => i.id)) }));
-  const restore = controlling(targets.map((x) => ({ actor: x.actor })));
-  try {
-    await applyTargetDamage(message, roll);
-  } finally {
-    restore();
-  }
-  await message.update({ [`flags.${ID}.damaged`]: [...new Set([...(message.flags?.[ID]?.damaged ?? []), ...targets.map((x) => x.key)])] });
+  await exclusive(async () => {
+    const restore = controlling(targets.map((x) => ({ actor: x.actor })));
+    try {
+      // noted first: after a failure halfway the same damage is not dealt again without force
+      await message.update({ [`flags.${ID}.damaged`]: [...new Set([...(message.flags?.[ID]?.damaged ?? []), ...targets.map((x) => x.key)])] });
+      await applyTargetDamage(message, roll);
+    } finally {
+      restore();
+    }
+  });
   // the system does not wait for the injuries and conditions it adds
   await new Promise((resolve) => setTimeout(resolve, 500));
   return {

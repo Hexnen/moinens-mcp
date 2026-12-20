@@ -21,6 +21,27 @@ function contents(doc) {
 }
 
 const MODULE_ID = "moinens-mcp";
+const UPDATE = "update the \"Moinens MCP Bridge\" module in this world to version 0.9.0 or newer and reload the Gamemaster tab";
+
+/** Additions to requests an older bridge already knows: it would drop them without a word. */
+const NEWER = {
+  combat_create: (d) => d.initiative || d.start,
+  table_show_journal: (d) => d.grant,
+  scene_place_update: (d) => d.animate,
+  macro_create: (d) => d.folder !== undefined,
+  macro_update: (d) => d.folder !== undefined || d.ids,
+  pack_create: (d) => d.folder !== undefined,
+  pack_add: (d) => d.newFolder,
+  "scene.update": (d) => d.scenes,
+  scene_status: (d) => d.actors,
+  confirm: (d) => d.ops?.some((op) => op.activate || op.token),
+  write: (d) => d.ops?.some((op) => op.activate || op.token),
+};
+
+/** A real bridge says its version in the ping; one that says no `features` predates the additions. */
+function assertKnows(gm, data) {
+  if (gm.version !== undefined && !(gm.features >= 1) && NEWER[data.kind]?.(data)) throw new WriteError(UPDATE);
+}
 const REDACTED = "[REDACTED]";
 const holdsText = (v) => (typeof v === "string" ? v !== "" : !!v && typeof v === "object" && Object.values(v).some(holdsText));
 const QUERY = `${MODULE_ID}.call`;
@@ -170,10 +191,11 @@ export class Writer {
   }
 
   async #bridge(gm, data, timeout = this.timeouts.write) {
+    assertKnows(gm, data);
     try {
       return await this.world.query(gm.userId, QUERY, data, timeout);
     } catch (e) {
-      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.9.0 or newer and reload the Gamemaster tab");
+      if (/unknown request/.test(e.message)) throw new WriteError(UPDATE);
       throw e;
     }
   }
@@ -333,6 +355,7 @@ export class Writer {
             : `${[...new Set(refs.map((r) => r.type))].join(", ")} documents can only be changed while the game system is running: ${NO_TAB}`);
       }
       if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
+      assertKnows(gm, { kind: "write", ops });
     }
 
     const requestId = this.history.newId();
