@@ -32,7 +32,7 @@ export async function file(path, what) {
   if (!await fileExists(clean)) fail(`${what}: no file at "${path}"`);
   return clean;
 }
-const IMAGE = /\.(apng|avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/i;
+export const IMAGE = /\.(apng|avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/i;
 
 /** The image of a random-image prototype token: a "*" pattern needs its folder on the server and at
  *  least one image matching it; a plain path is a file like any other. */

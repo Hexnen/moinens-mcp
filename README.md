@@ -254,15 +254,20 @@ MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
 
 ## Makra
 
-`macro_list`, `macro_get` (bez karty MG), `macro_create`, `macro_update`, `macro_delete` (tylko z otwartą
-kartą MG). Makro to kod, który działa z uprawnieniami klikającego, dlatego:
+`macro_list`, `macro_get` (bez karty MG), `macro_create`, `macro_update`, `macro_delete`, `macro_hotbar`
+(tylko z otwartą kartą MG). Makro to kod, który działa z uprawnieniami klikającego, dlatego:
 
 - obszar „Makra” w panelu mostka jest **domyślnie wyłączony**; włącza go tylko MG;
 - każde utworzenie, zmianę i usunięcie (także makr czatu) MG zatwierdza w oknie z **całym kodem**
   w przewijanym polu, z listą graczy, którzy mają dostęp do makra;
 - kod dłuższy niż 20 000 znaków lub 600 wierszy albo z niewidocznymi znakami jest odrzucany; takie
   istniejące makro zmienia się i usuwa ręcznie;
-- nowego makra nie dostaje żaden gracz i nie trafia ono na pasek; **serwer żadnego makra nie uruchamia**;
+- nowego makra nie dostaje żaden gracz; **serwer żadnego makra nie uruchamia**;
+- `img` (ikona w `macro_create`/`macro_update`) to tylko istniejący plik obrazu tego Foundry lub ikona
+  z zestawu Foundry, bez adresów zewnętrznych;
+- `macro_hotbar` (oraz `hotbar`/`slot` w `macro_create`) zmienia pasek wyłącznie MG, którego karta
+  wykonuje prośbę: domyślnie pierwszy wolny slot, zajęty slot (1-50) tylko z `replace: true`; MG
+  zatwierdza, `undo` przywraca poprzednią zawartość slotów;
 - `undo` przywraca poprzedni kod dopiero po takim samym potwierdzeniu;
 - makr nie da się zapisać inną drogą (`doc_*`, `bulk_*`, `pack_*`, zapis bez karty MG).
 

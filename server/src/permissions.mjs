@@ -29,7 +29,7 @@ export const TOOL_AREAS = {
   ...each(["table"], "table_status table_draw table_reset table_sound table_show_journal table_show_image table_pause table_ping"),
   ...each(["actions"], "actions_search actions_describe actions_plan actions_run"),
   ...each(["settings"], "modules_list settings_list settings_set modules_set"),
-  ...each(["macros"], "macro_list macro_get macro_create macro_update macro_delete"),
+  ...each(["macros"], "macro_list macro_get macro_create macro_update macro_delete macro_hotbar"),
   ...each(["compendiums"], "list_packs pack_info pack_create pack_add pack_update pack_delete_entries pack_delete pack_rename pack_lock"),
   ...each(["files"], "files_list files_download files_upload files_mkdir world_push"),
   world_pull: WORLD_AREAS, // a whole copy of the world

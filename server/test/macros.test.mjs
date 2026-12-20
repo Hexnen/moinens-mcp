@@ -27,8 +27,17 @@ beforeEach(async () => {
   }
   const store = new Map();
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const user = {
+    id: "gm1", isGM: true, hotbar: {},
+    hasPermission: () => true,
+    async assignHotbarMacro(macro, slot) {
+      if (macro) this.hotbar = { ...this.hotbar, [slot]: macro.id };
+      else delete this.hotbar[slot];
+      return this;
+    },
+  };
   globalThis.game = {
-    user: { isGM: true }, world: { id: "w" }, folders: new Map(),
+    user, world: { id: "w" }, folders: new Map(),
     users: [{ id: "p1", name: "Ola", isGM: false }],
     macros: { get: (id) => wrap(stored.find((d) => d._id === id)) },
     modules: { get: () => ({ version: "1" }) },
@@ -36,9 +45,11 @@ beforeEach(async () => {
     settings: { get: (_m, k) => settings[k], set: async (_m, k, v) => { settings[k] = v; } },
   };
   globalThis.getDocumentClass = () => Macro;
+  const files = { data: ["icons-mine/a.webp", "icons-mine/notes.txt"], public: ["icons/svg/d20.svg"] };
   globalThis.foundry = {
     utils: { escapeHTML: (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;") },
     applications: {
+      apps: { FilePicker: { implementation: { browse: async (source, dir) => ({ files: files[source].filter((f) => f.startsWith(`${dir}/`)) }) } } },
       instances: new Map(),
       api: { DialogV2: { wait: async (o) => { dialog.shown.push(o.content); dialog.during?.(); return dialog.answer; } } },
     },
@@ -171,4 +182,85 @@ test("hidden secrets, dry runs and the other write paths", async () => {
   }
   assert.equal(h.socket().writes.length, 0);
   assert.equal(macros.length, 1);
+});
+
+const slots = () => globalThis.game.user.hotbar;
+
+test("img: existing local and core icons only, shown in the dialog, restored by undo", async () => {
+  for (const img of ["https://evil.example/a.png", "//evil.example/a.png", "data:image/png;base64,AA", "icons-mine/missing.webp", "icons-mine/notes.txt", "../a.png"]) {
+    assert.match((await call("macro_create", { name: "X", command: "1", img })).error, /img/, img);
+  }
+  assert.equal(dialog.shown.length, 0);
+  const made = await call("macro_create", { name: "I", command: "i()", img: "/icons/svg/d20.svg" });
+  assert.ok(made.ok, JSON.stringify(made));
+  assert.equal(macros.at(-1).img, "icons/svg/d20.svg");
+  assert.match(dialog.shown.at(-1), /Ikona: icons\/svg\/d20\.svg/);
+  resync();
+  const done = await call("macro_update", { macro: "I", img: "icons-mine/a.webp" });
+  assert.ok(done.undoId, JSON.stringify(done));
+  assert.equal(macros.at(-1).img, "icons-mine/a.webp");
+  assert.match((await call("undo", { id: made.undoId })).error, /changed/);
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.equal(macros.at(-1).img, "icons/svg/d20.svg");
+});
+
+test("hotbar: first free slot, no silent overwrite, remove, undo, dry run", async () => {
+  Object.assign(macros[0], { command: "old()", type: "script" });
+  resync();
+  const made = await call("macro_create", { name: "N", command: "n()" });
+  resync();
+  const asked = dialog.shown.length;
+  const dry = await call("macro_hotbar", { macro: "N", dryRun: true });
+  assert.equal(dry.slot, 1, JSON.stringify(dry));
+  assert.deepEqual(slots(), {});
+  assert.equal(dialog.shown.length, asked);
+  slots()[1] = "m1";
+  assert.match((await call("macro_hotbar", { macro: "N", slot: 1 })).error, /slot 1 holds .*m1.*replace/);
+  assert.match((await call("macro_hotbar", { macro: "N", slot: 51 })).error, /./);
+  const added = await call("macro_hotbar", { macro: "N" });
+  assert.equal(added.slot, 2, JSON.stringify(added));
+  assert.equal(slots()[2], made.id);
+  assert.match((await call("macro_hotbar", { macro: "N" })).note, /already/);
+  const over = await call("macro_hotbar", { macro: "N", slot: 1, replace: true });
+  assert.equal(over.replaced.id, "m1", JSON.stringify(over));
+  assert.equal((await call("undo", { id: over.undoId })).ok, true);
+  assert.deepEqual(slots(), { 1: "m1", 2: made.id });
+  const gone = await call("macro_hotbar", { action: "remove", macro: "N" });
+  assert.deepEqual(slots(), { 1: "m1" }, JSON.stringify(gone));
+  slots()[2] = "m1";
+  assert.match((await call("undo", { id: gone.undoId })).error, /changed since/);
+  delete slots()[2];
+  globalThis.game.user.id = "gm2";
+  assert.match((await call("undo", { id: gone.undoId })).error, /another Gamemaster/);
+  globalThis.game.user.id = "gm1";
+  assert.equal((await call("undo", { id: gone.undoId })).ok, true);
+  assert.equal(slots()[2], made.id);
+  dialog.answer = "no";
+  assert.match((await call("macro_hotbar", { action: "remove", slot: 1 })).error, /not confirmed/);
+  dialog.answer = "yes";
+  dialog.during = () => { slots()[3] = "m1"; };
+  assert.match((await call("macro_hotbar", { macro: "N", slot: 3 })).error, /changed while/);
+  assert.equal(slots()[3], "m1");
+});
+
+test("create with hotbar: one dialog, undo frees the slot and gives the replaced one back", async () => {
+  slots()[4] = "m1";
+  assert.match((await call("macro_create", { name: "H", command: "h()", slot: 4 })).error, /slot 4 holds/);
+  assert.equal(macros.length, 1);
+  const made = await call("macro_create", { name: "H", command: "h()", slot: 4, replace: true });
+  assert.equal(made.slot, 4, JSON.stringify(made));
+  assert.equal(dialog.shown.length, 1);
+  assert.match(dialog.shown[0], /slot <strong>4<\/strong> \(zast/);
+  assert.equal(slots()[4], made.id);
+  slots()[7] = made.id;
+  Object.assign(macros[0], { command: "old()", type: "script" });
+  resync();
+  assert.equal((await call("undo", { id: made.undoId })).ok, true);
+  assert.deepEqual(slots(), { 4: "m1" });
+  assert.equal(macros.length, 1);
+});
+
+test("hotbar needs the macros area", async () => {
+  settings.areas = {};
+  assert.match((await call("macro_hotbar", { action: "remove", slot: 1 })).error, /switched off.*macros/);
 });
