@@ -62,7 +62,7 @@ export class FakeSocket extends EventEmitter {
     super.emit(event, ...args);
   }
   #get({ type, operation }) {
-    const key = { Actor: "actors", JournalEntry: "journal", Item: "items" }[type];
+    const key = { Actor: "actors", JournalEntry: "journal", Item: "items", Macro: "macros" }[type];
     if (operation.pack) {
       return operation.index ? this.state.packs[0].index : [{ _id: "c1", name: "Rope", type: "gear", system: { apiKey: PLAIN_SECRET } }];
     }

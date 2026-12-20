@@ -158,6 +158,23 @@ Każdy moduł może dodać własne akcje dla Claude (konwencja „actions v1”,
 `actions_search`, `actions_describe`, `actions_plan`, `actions_run`, cofanie przez `undo`.
 MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
 
+## Makra
+
+`macro_list`, `macro_get` (bez karty MG), `macro_create`, `macro_update`, `macro_delete` (tylko z otwartą
+kartą MG). Makro to kod, który działa z uprawnieniami klikającego, dlatego:
+
+- obszar „Makra” w panelu mostka jest **domyślnie wyłączony**; włącza go tylko MG;
+- każde utworzenie, zmianę i usunięcie (także makr czatu) MG zatwierdza w oknie z **całym kodem**
+  w przewijanym polu, z listą graczy, którzy mają dostęp do makra;
+- kod dłuższy niż 20 000 znaków lub 600 wierszy albo z niewidocznymi znakami jest odrzucany; takie
+  istniejące makro zmienia się i usuwa ręcznie;
+- nowego makra nie dostaje żaden gracz i nie trafia ono na pasek; **serwer żadnego makra nie uruchamia**;
+- `undo` przywraca poprzedni kod dopiero po takim samym potwierdzeniu;
+- makr nie da się zapisać inną drogą (`doc_*`, `bulk_*`, `pack_*`, zapis bez karty MG).
+
+Czytaj cały kod, zanim zatwierdzisz. Na przeczytanie jest najwyżej 45 sekund (`confirmSeconds`); po tym
+czasie okno się zamyka i nic się nie zmienia.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).
@@ -176,7 +193,8 @@ Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 osta
 
 ## Ograniczenia
 
-- W działającym świecie nie można tworzyć ani zmieniać makr, użytkowników ani flag uruchamiających kod.
+- W działającym świecie nie można zmieniać użytkowników ani flag uruchamiających kod. Makra tylko przez
+  `macro_*` (zob. „Makra”); ich uruchamiania i folderów nie ma.
 - Widać wartości zapisane, bez tych, które system wylicza w przeglądarce.
 - Kompendia przeszukiwane są po nazwach. Zapisywać można tylko kompendia świata.
 - Strony w Markdown można tylko zastąpić w całości.

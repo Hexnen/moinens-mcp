@@ -17,6 +17,7 @@
   "MOINENSMCP.Admin.Area.chat": "Chat",
   "MOINENSMCP.Admin.Area.combat": "Combat",
   "MOINENSMCP.Admin.Area.actions": "Actions of other modules",
+  "MOINENSMCP.Admin.Area.macros": "Macros (code; off by default)",
   "MOINENSMCP.Admin.Log": "Recent calls (kept in this browser)",
   "MOINENSMCP.Admin.Time": "Time",
   "MOINENSMCP.Admin.Account": "Account",

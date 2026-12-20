@@ -136,7 +136,7 @@ const newItem = object({
   from: str("Copy this item (compendium or world uuid); other fields override it"),
 });
 
-const noRedacted = (a) => {
+export const noRedacted = (a) => {
   const text = JSON.stringify(a);
   if (text.includes(REDACTED)) throw new ToolError(`the text "${REDACTED}" hides a secret you have not seen; writing it back would destroy the original`);
   if (/… \[\d+ chars total\]/.test(text)) throw new ToolError('the text ends in a "chars total" marker: it was shortened when you read it, writing it back would cut the original. Read the whole value first.');

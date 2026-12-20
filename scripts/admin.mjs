@@ -4,20 +4,22 @@
 import { isAllowed } from "./guard.mjs";
 
 const ID = "moinens-mcp";
-export const AREAS = ["actors", "journals", "documents", "compendiums", "settings", "scenes", "chat", "combat", "actions"];
+export const AREAS = ["actors", "journals", "documents", "compendiums", "settings", "scenes", "chat", "combat", "actions", "macros"];
+// off until the Gamemaster ticks them: what is written there is code
+const OPT_IN = ["macros"];
 export const LOG_LIMIT = 200;
 
 /* ---------- areas ---------- */
 
-/** Every area with its state; one never saved is on. */
+/** Every area with its state; one never saved is on, except the opt-in ones. */
 export function areaStates() {
   const stored = game.settings.get(ID, "areas") ?? {};
-  return Object.fromEntries(AREAS.map((a) => [a, stored[a] !== false]));
+  return Object.fromEntries(AREAS.map((a) => [a, OPT_IN.includes(a) ? stored[a] === true : stored[a] !== false]));
 }
 
 const TYPE_AREA = {
   Actor: "actors", Item: "actors", JournalEntry: "journals", JournalEntryPage: "journals",
-  Scene: "scenes", ChatMessage: "chat", Combat: "combat", Combatant: "combat", Compendium: "compendiums",
+  Scene: "scenes", ChatMessage: "chat", Combat: "combat", Combatant: "combat", Compendium: "compendiums", Macro: "macros",
 };
 
 /** The areas one document operation touches. An embedded document belongs to its parent's area. */
@@ -28,12 +30,12 @@ function areasOfOp(op, folders) {
   return op?.pack ? [area, "compendiums"] : [area];
 }
 
-const KIND_AREA = { scene: "scenes", chat: "chat", combat: "combat", pack: "compendiums", action: "actions" };
+const KIND_AREA = { scene: "scenes", chat: "chat", combat: "combat", pack: "compendiums", action: "actions", macro: "macros" };
 
 /** The areas a changing request touches, or null when there is no telling (a kind from the future). */
 export function areasOf(data) {
   const out = new Set();
-  const prefix = /^(scene|chat|combat|pack|action)s?(?=$|[._A-Z])/.exec(String(data?.kind))?.[1];
+  const prefix = /^(scene|chat|combat|pack|action|macro)s?(?=$|[._A-Z])/.exec(String(data?.kind))?.[1];
   if (prefix) out.add(KIND_AREA[prefix]);
   if (data?.kind === "configure") out.add("settings");
   if (Array.isArray(data?.ops)) {
@@ -50,7 +52,8 @@ export function assertAllowed(data) {
   if (!game.settings.get(ID, "allowEdits")) throw new Refusal("edits are switched off in this world (module setting)");
   const states = areaStates();
   const areas = areasOf(data);
-  const off = (areas ?? AREAS).filter((a) => !states[a]);
+  // an unknown kind cannot be code (macro requests are all named macro_*), so the opt-in areas do not block it
+  const off = (areas ?? AREAS.filter((a) => !OPT_IN.includes(a))).filter((a) => !states[a]);
   if (!off.length) return;
   throw new Refusal(areas
     ? `the Gamemaster has switched off changes in this area: ${off.join(", ")} (Moinens MCP Bridge window in the module settings)`
@@ -99,7 +102,8 @@ export function titleOf(data) {
       ...(data.modules?.disable ?? []).map((m) => `-${cut(m, 40)}`),
     ]);
   } else {
-    out = [data?.action, data?.type, data?.subtype, data?.module, data?.scene, data?.combat]
+    out = [data?.action, data?.type, data?.subtype, data?.module, data?.scene, data?.combat,
+      ...(String(data?.kind).startsWith("macro") ? [data.name ?? data.data?.name ?? globalThis.game?.macros?.get(data.id)?.name] : [])]
       .filter((v) => typeof v === "string" && v).map((v) => cut(v, 40)).join(" ");
   }
   return cut(`${out}${data?.dryRun ? " (dry run)" : ""}`, 120);

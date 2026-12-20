@@ -243,6 +243,8 @@ export class Writer {
   async #run({ tool, title, ops, dryRun = false, extra = {}, undoes, confirm = false, watch = false }) {
     await this.assertAllowed();
     if (!ops.length) throw new WriteError("nothing to change");
+    // macros are code: only the macro_* requests of the bridge write them, each shown to the Gamemaster
+    if (ops.some((op) => rootOf(op).type === "Macro" || op.type === "Macro")) throw new WriteError("macros are only written with macro_create, macro_update and macro_delete");
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
     const deletes = ops.some((op) => op.action === "delete");
     // Asked in Foundry: deletions, several documents at once, and (watch) what players would notice at once

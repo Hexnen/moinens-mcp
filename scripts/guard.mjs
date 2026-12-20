@@ -110,6 +110,41 @@ export function unsafe(op, root) {
 /** A scene whose region behaviors run code: creating or deleting it would execute them. */
 export const runsCode = (scene) => !!scene?.regions?.some((r) => r.behaviors?.some((b) => /^execute(Script|Macro)$/.test(b.type)));
 
+/* ---------- macros: code the Gamemaster has to be able to read in full before agreeing ---------- */
+
+export const MACRO_TYPES = ["script", "chat"];
+export const MAX_CODE = 20_000;
+export const MAX_CODE_LINES = 600;
+export const MAX_MACRO_NAME = 200;
+
+// characters that are not seen, or that reorder what is seen (bidi controls); the emoji selector stays
+const UNSEEN = /(?<![\p{Extended_Pictographic}#*0-9])\uFE0F|(?![\t\n\uFE0F])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/** One kind of line break, so that what is shown is what is stored and run. */
+export const normalizeCode = (code) => code.replace(/\r\n?/g, "\n");
+
+function unseen(text) {
+  const hit = UNSEEN.exec(text);
+  return hit ? `an invisible or text-reordering character (U+${hit[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}, write it as an escape)` : null;
+}
+
+/** Why this code cannot be shown faithfully and in full, or null. */
+export function codeProblem(code) {
+  if (typeof code !== "string") return "the code must be text";
+  if (code.length > MAX_CODE) return `the code is too long to show to the Gamemaster (${code.length} characters, at most ${MAX_CODE})`;
+  const lines = code.split("\n").length;
+  if (lines > MAX_CODE_LINES) return `the code is too long to show to the Gamemaster (${lines} lines, at most ${MAX_CODE_LINES})`;
+  const why = unseen(code);
+  return why && `the code holds ${why}`;
+}
+
+export function nameProblem(name) {
+  if (typeof name !== "string" || !name.trim()) return "a macro needs a name";
+  if (name.length > MAX_MACRO_NAME || /[\n\t]/.test(name)) return `a macro name is one line of at most ${MAX_MACRO_NAME} characters`;
+  const why = unseen(name);
+  return why && `the name holds ${why}`;
+}
+
 const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Turn {"a.b": 1} into {a: {b: 1}}, merging with nested keys. */
