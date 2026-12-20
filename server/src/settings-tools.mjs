@@ -1,11 +1,7 @@
 // Installed modules and their settings.
 import { ToolError } from "./tools.mjs";
+import { dryRun, names, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const names = (description) => ({ type: "array", items: { type: "string" }, description });
-const dryRun = { type: "boolean", description: "Preview without writing" };
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 export const SETTINGS_TOOLS = [
   tool("modules_list", "List modules", "Every installed module of this world's system, enabled or not, with version and required modules.",

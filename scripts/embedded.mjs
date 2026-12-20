@@ -1,15 +1,9 @@
 // Creating, changing and deleting embedded documents (effects, items) of an actor or item, with the exact
 // record needed to put it all back. Used for the effects and for the items of unlinked tokens.
-import { get, nest } from "./token-fields.mjs";
+import { nest } from "./token-fields.mjs";
 import { leaves } from "./effect-fields.mjs";
+import { fail, strip, get, equal, list } from "./util.mjs";
 
-const fail = (why) => { throw new Error(why); };
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : isPlain(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
-export const json = (v) => JSON.stringify(sorted(v ?? null));
-export const equal = (a, b) => json(a) === json(b);
-export const list = (collection) => [...(collection?.contents ?? collection?.values?.() ?? collection ?? [])];
-const strip = ({ _stats, ...data }) => data;
 
 /**
  * plan: [{action: "create", id, data} | {action: "update", id, set} | {action: "delete", id}].

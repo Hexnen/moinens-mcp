@@ -7,15 +7,13 @@ export const writes = {};
 
 import * as view from "./dialog-view.mjs";
 import { checkRich } from "./chat-rich.mjs";
+import { esc, ID, t, pl } from "./util.mjs";
 
-const ID = "moinens-mcp";
 const MAX_TEXT = 4000;
 const MAX_DICE = 100;
 /** Dice, numbers, operators, pools and functions. No [flavor], @data or anything that could be markup. */
 const FORMULA = /^[0-9a-z+\-*/(){},<>=!. ]+$/i;
 
-const pl = () => game.i18n.lang === "pl";
-const esc = (s) => foundry.utils.escapeHTML(String(s));
 
 /** Break everything an enricher (or the inline roll pass before saving) could react to: @UUID[..],
  *  [[/r ..]], @Embed, &Reference, links. The word joiner is invisible. */
@@ -114,7 +112,6 @@ export function richSummary(rich) {
 
 /** The lines of the dialog for rich content. */
 export function richRows(rich) {
-  const t = (en, polish) => (pl() ? polish : en);
   return [
     ...(rich.links ?? []).map((l) => view.field(t("Link", "Odnośnik"), `${l.label ?? l.uuid} → ${l.name ?? t("not found in this world (compendium or missing)", "brak w tym świecie (kompendium albo nie istnieje)")} (${l.uuid})`)),
     ...(rich.rolls ?? []).map((r) => view.field(t("Inline roll", "Rzut w treści"), r)),
@@ -133,7 +130,6 @@ function preview(plan) {
 }
 
 function rows(plan) {
-  const t = (en, polish) => (pl() ? polish : en);
   return [
     view.field(t("Recipients", "Odbiorcy"), plan.names ? plan.names.join(", ") : t("everyone (public)", "wszyscy (publicznie)")),
     view.field(t("Speaker", "Mówi"), plan.alias),

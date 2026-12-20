@@ -4,23 +4,19 @@
 import * as view from "./dialog-view.mjs";
 import { plainText } from "./chat-rich.mjs";
 import { html, richContent, richSummary, richRows } from "./chat.mjs";
+import { t, allowed } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
 export const MAX_DELETE = 50;
 /** Above this many characters of message data a deletion is not kept for undo. */
 const UNDO_CAP = 2_000_000;
 
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const messages = () => game.messages;
 const get = (id) => messages().get(id) ?? null;
 const list = () => [...(messages().contents ?? messages().values?.() ?? messages())];
 const cls = () => getDocumentClass("ChatMessage");
-const allowed = () => {
-  if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
-};
 
 const who = (m) => m.speaker?.alias || m.author?.name || m._source?.author || "?";
 const when = (m) => (m.timestamp ? new Date(m.timestamp).toLocaleString(game.i18n.lang) : "?");

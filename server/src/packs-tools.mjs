@@ -8,15 +8,12 @@ import { matchDocs } from "../../scripts/match.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
 import { COLLECTIONS } from "./foundry/world.mjs";
 import { REDACTED } from "./redact.mjs";
+import { dryRun, object, str, tool } from "./schema.mjs";
 
 const PACK_TYPES = ["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Playlist", "Cards", "Macro", "Adventure"];
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = { type: "boolean", description: "Preview without writing" };
 const packRef = str("Compendium id (world.name) or label");
 const entryRefs = (description) => ({ type: "array", items: { type: "string" }, minItems: 1, description });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 const writeTool = (name, title, description, input, run, more = {}) => tool(name, title, description, input, run, { write: true, destructive: true, ...more });
 
 function findPack(world, ref) {

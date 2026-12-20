@@ -1,9 +1,6 @@
+import { bool, object, str, tool } from "./schema.mjs";
 // Rolls from the character sheet. Everything happens in the Gamemaster's tab (scripts/sheet.mjs), which also
 // decides what the Gamemaster has to confirm. Names are resolved there: the sheet's numbers exist only there.
-const str = (description) => ({ type: "string", description });
-const bool = (description) => ({ type: "boolean", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 const dryRun = bool("Preview without doing anything");
 const who = {
   actor: str("Actor id or name (or give token)"),

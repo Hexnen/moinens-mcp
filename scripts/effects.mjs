@@ -9,20 +9,18 @@
 // - undo puts back exactly what was created, deleted or changed.
 import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
-import { findObject, findScene } from "./placeables.mjs";
-import { IMAGE, file, get } from "./token-fields.mjs";
+import { findObject, findScene } from "./placeable-data.mjs";
+import { IMAGE, file } from "./token-fields.mjs";
 import { matchDocs } from "./match.mjs";
-import { approve, visible, capped, SEVERAL, findActor } from "./tokens.mjs";
-import { applyPlan, record, undoable, revert, json, equal, list } from "./embedded.mjs";
+import { approve, visible, SEVERAL, findActor } from "./tokens.mjs";
+import { capped } from "./guard.mjs";
+import { applyPlan, record, undoable, revert } from "./embedded.mjs";
 import { effectInput, describeEffect, describeChange, describeDuration, leaves } from "./effect-fields.mjs";
+import { fail, say, pl, strip, get, json, equal, list } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const fail = (why) => { throw new Error(why); };
-const strip = ({ _stats, ...data }) => data;
-const pl = () => game.i18n.lang === "pl";
 
 /* ---------- the target: an actor, or the actor of a token; the effects of it or of one of its items ---------- */
 

@@ -7,38 +7,23 @@
 // - the Gamemaster confirms what players would see, several targets and the loss of effects with modifiers.
 import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
-import { MAX_BULK } from "./guard.mjs";
-import { findObject, findScene, onStage } from "./placeables.mjs";
-import { IMAGE, PROTOTYPE_KEYS, file, get, nest, tokenRead, tokenValues } from "./token-fields.mjs";
+import { MAX_BULK, capped } from "./guard.mjs";
+import { onStage } from "./placeables.mjs";
+import { findObject, findScene } from "./placeable-data.mjs";
+import { IMAGE, PROTOTYPE_KEYS, file, nest, tokenRead, tokenValues } from "./token-fields.mjs";
 import { matchDocs } from "./match.mjs";
+import { isPlain, fail, say, list, get, json, equalColor as equal, confirmUnchanged } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
-const fail = (why) => { throw new Error(why); };
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : isPlain(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
-const json = (v) => JSON.stringify(sorted(v ?? null));
-const equal = (a, b) => (typeof a === "string" && typeof b === "string" && a[0] === "#" ? a.toLowerCase() === b.toLowerCase() : json(a) === json(b));
-const list = (collection) => [...(collection?.contents ?? collection?.values?.() ?? collection ?? [])];
 const findActor = (ref) => game.actors.get(ref) ?? fail(`no actor "${ref}" in the world`);
-
-const capped = (items, what) => {
-  if (!Array.isArray(items) || !items.length) fail(`give ${what}`);
-  if (items.length > MAX_BULK) fail(`at most ${MAX_BULK} objects in one request`);
-  return items;
-};
 
 /** Ask if there is a reason to, and make sure what was shown is still true afterwards. */
 async function approve(ctx, title, why, rows, state, meta) {
   if (why.length) {
-    const before = json(state());
     const items = [...why.map((r) => view.note(r)), ...(typeof rows === "function" ? rows() : rows).map((r) => (typeof r === "string" ? view.line(r) : r.li))];
-    if (!await ctx.confirm(title, items, undefined, meta)) fail("the change was not confirmed by the Gamemaster");
-    ctx.inTime();
-    if (json(state()) !== before) fail("something changed while the dialog was open, nothing was changed");
+    await confirmUnchanged(ctx, title, items, meta, { snap: () => json(state()), stale: "something changed while the dialog was open, nothing was changed" });
   }
   ctx.inTime();
 }

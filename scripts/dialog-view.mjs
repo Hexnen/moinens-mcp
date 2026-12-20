@@ -1,8 +1,9 @@
 // How an approval dialog looks: one window for every request, and the pieces its list is built from.
 // Every piece is one <li> (or part of one) with all world text escaped; nothing is ever cut, long values only fold.
 
-export const say = (pl, en) => (globalThis.game?.i18n?.lang === "pl" ? pl : en);
-export const esc = (v) => foundry.utils.escapeHTML(String(v));
+import { say, esc, IMAGE_FILE as IMAGE } from "./util.mjs";
+
+export { say, esc };
 
 const json = (v) => JSON.stringify(v, null, 1) ?? "";
 const LONG = 240;
@@ -17,8 +18,6 @@ export function text(s) {
 }
 
 const none = (label) => `<em class="mm-none">${label}</em>`;
-
-const IMAGE = /\.(?:png|jpe?g|webp|gif|svg|avif)$/i;
 
 /** A stored value as a person reads it. */
 export function value(v) {

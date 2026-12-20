@@ -8,18 +8,16 @@ import { areaStates } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
 import { codeProblem, nameProblem, normalizeCode, runsCode, MACRO_TYPES } from "./guard.mjs";
 import { UNDO_CAP, assertDeletable, fingerprint } from "./packs.mjs";
+import { t, list, ID } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
 /** The content fields of an Adventure document. */
 export const FIELDS = ["actors", "combats", "items", "journal", "scenes", "tables", "macros", "cards", "playlists", "folders"];
 const MAX_LISTED = 12;
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const clone = (v) => foundry.utils.deepClone(v);
 const cls = (type) => getDocumentClass(type);
-const list = (collection) => [...(collection?.contents ?? collection ?? [])];
 
 function adventureOf(data) {
   const pack = game.packs.get(data.pack);

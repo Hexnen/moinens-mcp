@@ -1,9 +1,8 @@
 // What an Active Effect is told by a person (or by Claude), as plain data: checks and a readable description.
 // No Foundry globals: the MCP server and the tests use it too.
 import { externalAddresses } from "./guard.mjs";
+import { isPlain, fail } from "./util.mjs";
 
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-const fail = (why) => { throw new Error(why); };
 
 export const DURATION_UNITS = ["seconds", "minutes", "hours", "days", "months", "years", "rounds", "turns"];
 export const EFFECT_KEYS = ["name", "img", "description", "disabled", "transfer", "origin", "tint", "showIcon", "statuses", "duration", "changes"];

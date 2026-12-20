@@ -6,12 +6,11 @@
 import * as view from "./dialog-view.mjs";
 import { MACRO_TYPES, codeProblem, nameProblem, normalizeCode } from "./guard.mjs";
 import { file, IMAGE } from "./token-fields.mjs";
+import { say, escOpt as esc } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
 const fail = (why) => { if (why) throw new Error(why); };
 
 const find = (id) => game.macros.get(id) ?? null;

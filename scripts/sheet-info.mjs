@@ -1,9 +1,9 @@
 // What is on an Invincible character sheet besides the rolls (for sheet_rolls): powers with boosts and limits,
 // gear, talents, drawbacks, effects, conditions, critical injuries, health and resolve. Reads only.
 
-const list = (collection) => [...(collection?.contents ?? collection ?? [])];
 
 // Rules (a power's levels) live only in descriptions: cut late, later still where the system applies nothing
+import { list } from "./util.mjs";
 const LIMIT = { power: 1500, manual: 3000, injury: 1000, item: 400 };
 
 const ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", mdash: "—", ndash: "–", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", times: "×", hellip: "…" };

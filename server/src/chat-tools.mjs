@@ -4,11 +4,9 @@ import { ToolError, resolve } from "./tools.mjs";
 import { visibility, stripSecrets } from "./chat-visibility.mjs";
 import { htmlToText, fold, matcher, sliceText } from "./text.mjs";
 import { checkRich } from "../../scripts/chat-rich.mjs";
+import { bool, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
-const dryRun = { type: "boolean", description: "Preview without posting" };
+const dryRun = bool("Preview without posting");
 const to = { type: "array", items: { type: "string" }, description: 'Whisper to these users (name or id), "gm" (all Gamemasters) or "players". Omit for a public message.' };
 
 const ASSISTANT = 3;

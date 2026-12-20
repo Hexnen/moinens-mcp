@@ -1,15 +1,10 @@
 // Combat. See write/engine.mjs: ask() and act().
 import { ToolError } from "./tools.mjs";
+import { bool, dryRun, names, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const bool = (description) => ({ type: "boolean", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const names = (description) => ({ type: "array", items: { type: "string" }, description });
-const dryRun = bool("Preview without writing");
 const combat = str("Combat id (see combat_list). Default: the one the Gamemaster is viewing");
 const who = names("Combatant ids or names");
 const ASKS = "Anything players would see is first confirmed by the Gamemaster in Foundry.";
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 /** A change: the bridge handler of the same kind does it in the Gamemaster's tab. It asks the Gamemaster
  *  about anything players would see, so every change gets the longer wait (confirm: true). */

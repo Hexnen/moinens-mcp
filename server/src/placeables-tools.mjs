@@ -1,19 +1,14 @@
 // What is placed on a scene. The work (grid maths, checks, confirmation) is in scripts/placeables.mjs.
-import { ToolError, resolve } from "./tools.mjs";
+import { ToolError, resolve, docs } from "./tools.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
 import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
+import { dryRun, many, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = { type: "boolean", description: "Preview without writing" };
-const many = (description, items = { type: "object" }) => ({ type: "array", items, minItems: 1, maxItems: MAX_BULK, description });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 const TYPES = ["token", "tile", "light", "sound", "wall", "note", "drawing", "region"];
 const OTHER = TYPES.slice(1);
 const sceneArg = str("Scene id or name");
 
-const docs = (world, type) => [...world.docs.get(type).values()];
 const sceneOf = (world, ref) => resolve(docs(world, "Scene"), ref, "scene");
 
 const PLACE = "Position: square [column, row] ([1,1] is the top left square of the map) or x, y in pixels (top left corner of tokens, drawings and rectangle regions; centre of tiles, lights, sounds, notes).";

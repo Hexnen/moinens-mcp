@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { request } from "./foundry/login.mjs";
 import { paginate } from "./text.mjs";
 import { ToolError } from "./tools.mjs";
+import { object, str, tool } from "./schema.mjs";
 
 const AUTO_KEPT = 20;
 const MANUAL_MAX = 100;
@@ -316,11 +317,8 @@ const count = (list, key) => list.reduce((out, item) => ({ ...out, [key(item)]: 
 
 /* ---------- tools ---------- */
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const offset = { type: "integer", minimum: 0 };
 const limit = { type: "integer", minimum: 1, maximum: 100 };
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 export const DEVWATCH_TOOLS = [
   tool("devwatch_snapshot", "Snapshot the environment",

@@ -3,6 +3,7 @@
 // The rule is "refuse, never repair": what the Gamemaster reads in the dialog is exactly what is stored.
 // No scripts, no event handlers, no styles, nothing that makes a browser call another server.
 import { externalAddresses, unentity } from "./guard.mjs";
+import { IMAGE_FILE as IMAGE } from "./util.mjs";
 
 export const MAX_HTML = 8000;
 const MAX_TAGS = 200;
@@ -15,7 +16,6 @@ const TAGS = {
   blockquote: [], ul: [], ol: [], li: [], h1: [], h2: [], h3: [], h4: [], table: [], thead: [], tbody: [], tr: [],
   td: ["colspan", "rowspan"], th: ["colspan", "rowspan"], a: ["href", "title"], img: ["src", "alt", "width", "height", "title"],
 };
-const IMAGE = /\.(?:png|jpe?g|webp|gif|svg|avif)$/i;
 
 const TAG = /^<(\/?)([a-z][a-z0-9]*)((?:\s+[a-z][a-z0-9-]*(?:\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))?)*)\s*(\/?)>/i;
 const ATTRIBUTE = /\s+([a-z][a-z0-9-]*)(?:\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'))?/gi;

@@ -3,8 +3,8 @@
 // lives in this browser's localStorage, outside Foundry's settings.
 import { isAllowed } from "./guard.mjs";
 import { AREAS, EDIT_AREAS, OPT_IN, PRESETS, areaOfType, editStates, readStates as readsFrom, presetStates, presetOf } from "./areas.mjs";
+import { ID } from "./util.mjs";
 
-const ID = "moinens-mcp";
 export { AREAS };
 export const LOG_LIMIT = 200;
 

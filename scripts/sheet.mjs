@@ -9,11 +9,11 @@ import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { fold, matchDocs, uuidTail } from "./match.mjs";
 import { sheetInfo, vitals } from "./sheet-info.mjs";
+import { t, list, ID, confirmPlanned } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
 const SYSTEM = "invincible";
 const ROLLS = ["rollAttack", "rollAttackWithActor", "rollAttribute", "useGear"];
 const MODS = { rollAttack: ["modifyRollAttack", "modifyUsePower"], rollAttackWithActor: ["modifyRollAttack", "modifyUsePower"], rollAttribute: ["modifyUsePower"], usePower: ["modifyUsePower"] };
@@ -33,10 +33,7 @@ export const system = {
   },
 };
 
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (s) => foundry.utils.escapeHTML(String(s));
 const row = view.field;
-const list = (collection) => [...(collection?.contents ?? collection ?? [])];
 const tell = (docs) => docs.slice(0, 15).map((d) => `${d.name} [${d.id}]`).join("; ");
 
 function checkWorld() {
@@ -369,13 +366,6 @@ async function outcome(message) {
   return out;
 }
 
-async function approve(ctx, title, rows, replan, meta) {
-  const before = JSON.stringify(await replan());
-  if (!await ctx.confirm(title, rows, undefined, meta)) throw new Error("not confirmed by the Gamemaster, nothing was done");
-  ctx.inTime();
-  if (JSON.stringify(await replan()) !== before) throw new Error("something changed while the dialog was open, nothing was done");
-}
-
 const seenBy = (mode) => (mode === "public" ? t("everyone (public)", "wszyscy (publicznie)") : mode === "blind" ? t("Gamemasters, blind", "MG, w ciemno") : t("Gamemasters", "MG"));
 
 /* ---------- rolling ---------- */
@@ -410,7 +400,7 @@ writes.chatSheetRoll = async (data, ctx) => {
 
   let current = first;
   if (preview.needsConfirmation) {
-    await approve(ctx, t("Claude wants to roll from a character sheet", "Claude chce rzucić z karty postaci"), [
+    await confirmPlanned(ctx, t("Claude wants to roll from a character sheet", "Claude chce rzucić z karty postaci"), [
       row(t("Character", "Postać"), preview.actor),
       row(t("Roll", "Rzut"), preview.name),
       ...(preview.pool ? [row(t("Dice", "Kości"), `${preview.pool} (${Object.entries(preview.breakdown).map(([k, v]) => `${k} ${v}`).join(", ")})`)] : []),
@@ -520,7 +510,7 @@ writes.chatSheetFollow = async (data, ctx) => {
   if (data.dryRun) return preview;
   if (preview.needsConfirmation) {
     const names = { push: t("push the roll", "przepchnąć rzut"), accept: t("accept the roll", "zaakceptować rzut"), stunts: t("spend stunts", "wydać sztuczki") };
-    await approve(ctx, t(`Claude wants to ${names[action]}`, `Claude chce ${names[action]}`), [
+    await confirmPlanned(ctx, t(`Claude wants to ${names[action]}`, `Claude chce ${names[action]}`), [
       row(t("Character", "Postać"), preview.speaker ?? "-"),
       row(t("Roll", "Rzut"), `${preview.flavor ?? ""} (${t("successes", "sukcesy")}: ${preview.successes})`),
       ...(data.stunts ? [row(t("Stunts", "Sztuczki"), Object.entries(data.stunts).map(([k, v]) => `${k} ×${v}`).join(", "))] : []),
@@ -600,7 +590,7 @@ writes.actorSheetDamage = async (data, ctx) => {
   };
   if (data.dryRun) return plan().preview;
   const { preview } = plan();
-  await approve(ctx, t("Claude wants to apply damage", "Claude chce zadać obrażenia"), [
+  await confirmPlanned(ctx, t("Claude wants to apply damage", "Claude chce zadać obrażenia"), [
     row(t("Damage", "Obrażenia"), preview.damage),
     ...preview.targets.map((x) => row(x.name, `${t("health", "zdrowie")} ${x.health}, ${t("after armor", "po pancerzu")} ${x.damageAfterArmor}`)),
     ...(preview.condition ? [row(t("Condition added", "Dodawany stan"), globalThis.fromUuidSync?.(preview.condition)?.name ?? preview.condition)] : []),

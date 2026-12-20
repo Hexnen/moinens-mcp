@@ -13,6 +13,7 @@ export const LIMITS = {
 };
 
 import * as view from "./dialog-view.mjs";
+import { isPlain, say, escOpt as esc } from "./util.mjs";
 
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FORBIDDEN_KEYS = ["__proto__", "constructor", "prototype"];
@@ -20,9 +21,6 @@ const TYPES = ["object", "array", "string", "number", "integer", "boolean", "nul
 const KEYWORDS = ["type", "properties", "required", "additionalProperties", "items", "enum", "const",
   "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "title", "description", "default"];
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
-const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Plain text of bounded length, without control and direction-override characters. */
 function cut(value, max) {
@@ -45,7 +43,7 @@ function plain(value, max) {
 
 /** Throws on anything the validator below would not enforce: a constraint must not be silently ignored. */
 function checkSchema(schema, path = "input", depth = 0) {
-  if (!isObject(schema)) throw new Error(`${path}: a schema is an object`);
+  if (!isPlain(schema)) throw new Error(`${path}: a schema is an object`);
   if (depth > LIMITS.depth) throw new Error(`${path}: nested too deeply`);
   const unknown = Object.keys(schema).filter((k) => !KEYWORDS.includes(k));
   if (unknown.length) throw new Error(`${path}: unsupported schema keyword "${cut(unknown[0], 30)}"`);
@@ -59,7 +57,7 @@ function checkSchema(schema, path = "input", depth = 0) {
     if (schema[key] !== undefined && !Number.isFinite(schema[key])) throw new Error(`${path}: "${key}" is a number`);
   }
   if (schema.properties !== undefined) {
-    if (!isObject(schema.properties)) throw new Error(`${path}: "properties" is an object`);
+    if (!isPlain(schema.properties)) throw new Error(`${path}: "properties" is an object`);
     for (const [key, sub] of Object.entries(schema.properties)) checkSchema(sub, `${path}.${cut(key, 40)}`, depth + 1);
   }
   if (schema.items !== undefined) checkSchema(schema.items, `${path}[]`, depth + 1);
@@ -89,7 +87,7 @@ export function validate(schema, value, path = "args", errors = []) {
   else if (Array.isArray(value)) {
     range(value.length, schema.minItems, schema.maxItems, "items");
     if (schema.items) value.forEach((v, i) => validate(schema.items, v, `${path}[${i}]`, errors));
-  } else if (isObject(value)) {
+  } else if (isPlain(value)) {
     const properties = schema.properties ?? {};
     for (const key of schema.required ?? []) {
       if (!Object.hasOwn(value, key)) errors.push(`${path}.${key}: required`);
@@ -98,7 +96,7 @@ export function validate(schema, value, path = "args", errors = []) {
     const more = schema.additionalProperties ?? !schema.properties;
     for (const [key, v] of Object.entries(value)) {
       if (Object.hasOwn(properties, key)) validate(properties[key], v, `${path}.${key}`, errors);
-      else if (isObject(more)) validate(more, v, `${path}.${key}`, errors);
+      else if (isPlain(more)) validate(more, v, `${path}.${key}`, errors);
       else if (!more) errors.push(`${path}.${cut(key, 60)}: unknown parameter`);
     }
   }
@@ -106,7 +104,7 @@ export function validate(schema, value, path = "args", errors = []) {
 }
 
 function checkArgs(action, args = {}) {
-  if (!isObject(args)) throw new Error("args is an object");
+  if (!isPlain(args)) throw new Error("args is an object");
   let forbidden = false;
   const text = JSON.stringify(args, (key, v) => {
     if (FORBIDDEN_KEYS.includes(key)) forbidden = true;
@@ -134,7 +132,7 @@ function missing(id, minVersion) {
 
 function parseRequires(value) {
   return [value ?? []].flat().map((r) => {
-    if (!isObject(r)) throw new Error('"requires" is {id, minVersion}');
+    if (!isPlain(r)) throw new Error('"requires" is {id, minVersion}');
     for (const key of ["id", "minVersion"]) {
       if (r[key] !== undefined && typeof r[key] !== "string") throw new Error(`"requires.${key}" is text`);
     }
@@ -143,7 +141,7 @@ function parseRequires(value) {
 }
 
 function parseAction(owner, source, shared) {
-  if (!isObject(source)) throw new Error("an action is an object");
+  if (!isPlain(source)) throw new Error("an action is an object");
   const { id, run, plan, undo, effects, input = { type: "object", properties: {} } } = source;
   if (typeof id !== "string" || id.length > LIMITS.id || !ACTION_ID.test(id)) throw new Error("bad action id (letters, digits, . _ -)");
   if (typeof run !== "function") throw new Error(`${id}: "run" is missing`);

@@ -1,11 +1,8 @@
 // Running the table. See write/engine.mjs: ask() and act(). Everything happens in the Gamemaster's tab
 // (scripts/table.mjs), which also decides what the Gamemaster has to confirm.
 import { ToolError, resolve } from "./tools.mjs";
+import { bool, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const bool = (description) => ({ type: "boolean", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 const dryRun = bool("Preview without doing anything");
 const to = { type: "array", items: { type: "string" }, description: 'Users (name or id), "players" or "gm". Default: all players who are online' };
 

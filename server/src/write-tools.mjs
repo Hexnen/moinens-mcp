@@ -6,14 +6,12 @@ import { randomId, expand } from "./write/diff.mjs";
 import { fold, looksLikeHtml } from "./text.mjs";
 import { REDACTED } from "./redact.mjs";
 import { PAGE_OPTIONS, CATEGORY_INPUT, TEXT_EDIT_INPUT, categoryOf, pageOptions, needsSource, editText, newText } from "./journal-pages.mjs";
+import { bool, list, object, str } from "./schema.mjs";
 
 const LEVELS = { inherit: -1, none: 0, limited: 1, observer: 2, owner: 3 };
 const STEP = 100000;
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const list = (items, description) => ({ type: "array", items, description });
-const dryRun = { type: "boolean", description: "Preview the differences without writing" };
+const dryRun = bool("Preview the differences without writing");
 const folder = str('Folder name, path ("A/B") or id; "" for the root');
 const createFolder = { type: "boolean", description: "Create the folder if it does not exist" };
 const level = { enum: Object.keys(LEVELS) };

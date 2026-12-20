@@ -6,8 +6,8 @@
 import { fileExists, localPath } from "./files.mjs";
 import { matchDocs } from "./match.mjs";
 import * as view from "./dialog-view.mjs";
+import { isPlain, say, get, ID, allowed, equalColor as equal, viewers } from "./util.mjs";
 
-const ID = "moinens-mcp";
 
 const under = (prefix, keys) => keys.split(" ").map((k) => `${prefix}.${k}`);
 
@@ -41,14 +41,7 @@ const BAD_KEY = /^(-=|==)|^(__proto__|constructor|prototype)?$/;
 // the same names the server's filter treats as credentials
 const SECRET_KEY = /(^|[._-])(pass(word|wd|phrase)?|pwd)$|password|api[_-]?key|(client|api|app)[_-]?secret|secret[_-]?key|(access|auth|bearer|refresh|api|bot|session)[_-]?token|^authorization$|^cookie$|credential|private[_-]?key|webhook/i;
 
-const PL = () => game.i18n.lang === "pl";
-const L = (pl, en) => (PL() ? pl : en);
-
-const get = (source, path) => path.split(".").reduce((node, k) => node?.[k], source);
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const json = (v) => JSON.stringify(v ?? null);
-const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : isPlain(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
-const equal = (a, b) => (typeof a === "string" && typeof b === "string" && a[0] === "#" ? a.toLowerCase() === b.toLowerCase() : json(sorted(a)) === json(sorted(b)));
 
 const contentCount = (scene) => CONTENT.reduce((n, c) => n + (scene[c]?.size ?? 0), 0);
 const levels = (scene) => [...scene.levels.values()];
@@ -293,34 +286,29 @@ function updateData({ level, changes }) {
   return data;
 }
 
-const viewers = (scene) => [...game.users.values()].filter((u) => u.active && !u.isGM && u.viewedScene === scene.id);
 
 /** Why the Gamemaster has to agree (empty: nobody notices and nothing placed is at risk). */
 function reasons({ scene, changes, move, count }) {
   const out = [];
   const touched = changes.map((c) => c.path);
-  if (scene.active) out.push(L("To jest aktywna scena: gracze zobaczą zmianę od razu.", "This is the active scene: players see the change at once."));
-  else if (viewers(scene).length) out.push(L("Gracze właśnie oglądają tę scenę.", "Players are viewing this scene right now."));
+  if (scene.active) out.push(say("To jest aktywna scena: gracze zobaczą zmianę od razu.", "This is the active scene: players see the change at once."));
+  else if (viewers(scene).length) out.push(say("Gracze właśnie oglądają tę scenę.", "Players are viewing this scene right now."));
   const geometry = touched.some((p) => GEOMETRY.includes(p) || p.startsWith("level.textures.") || p.startsWith("level.elevation.") || p === "level.background.src");
   if (geometry && count) {
     out.push(move
-      ? L(`Umieszczone elementy (${count}) zostaną przesunięte razem z mapą.`, `The ${count} placed objects will be moved along with the map.`)
-      : L(`Umieszczone elementy (${count}: tokeny, ściany, światła itd.) NIE przesuną się i mogą przestać pasować do mapy.`,
+      ? say(`Umieszczone elementy (${count}) zostaną przesunięte razem z mapą.`, `The ${count} placed objects will be moved along with the map.`)
+      : say(`Umieszczone elementy (${count}: tokeny, ściany, światła itd.) NIE przesuną się i mogą przestać pasować do mapy.`,
         `The ${count} placed objects (tokens, walls, lights...) do NOT move and may no longer line up with the map.`));
   }
   const ownership = changes.find((c) => c.path === "ownership.default");
   const visible = scene._source.ownership?.default > 0 || ownership?.after > 0;
   if (visible && touched.some((p) => ["ownership.default", "navigation", "navName", "name"].includes(p))) {
-    out.push(L("Zmienia to, co gracze widzą na liście scen.", "Changes what players see in the list of scenes."));
+    out.push(say("Zmienia to, co gracze widzą na liście scen.", "Changes what players see in the list of scenes."));
   }
-  if (touched.some((p) => p.startsWith("flags."))) out.push(L("Zmienia dane zapisane przez moduł.", "Changes data stored by a module."));
+  if (touched.some((p) => p.startsWith("flags."))) out.push(say("Zmienia dane zapisane przez moduł.", "Changes data stored by a module."));
   return out;
 }
 
-const esc = (v) => foundry.utils.escapeHTML(String(v));
-const allowed = () => {
-  if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
-};
 const head = (scene) => ({ id: scene.id, name: scene.name, active: !!scene.active });
 const current = (plan, path) => (path.startsWith("level.")
   ? get(plan.scene.levels.get(plan.level.id)?._source, path.slice(6))
@@ -368,17 +356,17 @@ async function updateScene(data, ctx) {
 
   if (asked) {
     const label = (path) => (path.startsWith("level.")
-      ? `${L("Poziom", "Level")} › ${view.fieldLabel(path.slice(6), "Level")}` : view.fieldLabel(path, "Scene"));
+      ? `${say("Poziom", "Level")} › ${view.fieldLabel(path.slice(6), "Level")}` : view.fieldLabel(path, "Scene"));
     const rows = planned.filter((p) => p.plan.changes.length).map(({ plan, why }) => view.group({
       type: "Scene", name: plan.scene.name, img: plan.scene.thumb,
       rows: [
         ...why.map((r) => view.warning(r)),
-        ...plan.changes.map((c) => view.changeHtml(label(c.path), view.value(c.before), c.removed ? L("usunięte", "removed") : view.value(c.after))),
+        ...plan.changes.map((c) => view.changeHtml(label(c.path), view.value(c.before), c.removed ? say("usunięte", "removed") : view.value(c.after))),
       ],
       tech: [`Scene.${plan.scene.id}`, ...plan.changes.map((c) => c.path)],
     }));
     const names = planned.map((p) => p.plan.scene.name).join(", ");
-    const title = `${several ? L("Claude chce zmienić sceny", "Claude wants to change the scenes") : L("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${names}`;
+    const title = `${several ? say("Claude chce zmienić sceny", "Claude wants to change the scenes") : say("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${names}`;
     const players = planned.some((p) => p.plan.changes.length && (p.plan.scene.active || viewers(p.plan.scene).length));
     if (!await ctx.confirm(title, rows, undefined, { players, undo: true })) throw new Error("the change was not confirmed by the Gamemaster");
   }
@@ -463,12 +451,12 @@ async function activateScene(data, ctx) {
   if (nothing) return { result: { note: "nothing needed to change", ...summary, activeAfter: summary.activeBefore }, undo: null };
 
   const rows = [
-    view.field(L("Teraz aktywna", "Active now"), before?.name ?? "—"),
-    ...(off ? [] : [view.note(L("Wszyscy gracze zostaną na nią przeniesieni.", "All players are moved to it."))]),
+    view.field(say("Teraz aktywna", "Active now"), before?.name ?? "—"),
+    ...(off ? [] : [view.note(say("Wszyscy gracze zostaną na nią przeniesieni.", "All players are moved to it."))]),
   ];
   const playlist = !off && scene.playlist;
-  if (playlist) rows.push(view.field(L("Uruchomi się playlista", "Starts the playlist"), playlist.name));
-  const headline = `${off ? L("Claude chce wyłączyć scenę", "Claude wants to deactivate the scene") : L("Claude chce aktywować scenę", "Claude wants to activate the scene")}: ${scene.name}`;
+  if (playlist) rows.push(view.field(say("Uruchomi się playlista", "Starts the playlist"), playlist.name));
+  const headline = `${off ? say("Claude chce wyłączyć scenę", "Claude wants to deactivate the scene") : say("Claude chce aktywować scenę", "Claude wants to activate the scene")}: ${scene.name}`;
   if (!await ctx.confirm(headline, rows, undefined, { players: true, undo: true })) {
     throw new Error("the change was not confirmed by the Gamemaster");
   }

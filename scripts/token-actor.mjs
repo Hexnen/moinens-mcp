@@ -8,22 +8,19 @@
 // - the Gamemaster confirms what players would see and changes of several tokens at once.
 import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
-import { findObject, findScene } from "./placeables.mjs";
-import { IMAGE, file, get, nest } from "./token-fields.mjs";
+import { findObject, findScene } from "./placeable-data.mjs";
+import { IMAGE, file, nest } from "./token-fields.mjs";
 import { matchDocs } from "./match.mjs";
-import { expand } from "./guard.mjs";
+import { expand, capped } from "./guard.mjs";
 import { checkSystem, checkSubtype } from "./system-check.mjs";
-import { approve, visible, capped, SEVERAL } from "./tokens.mjs";
-import { applyPlan, record, undoable, revert, json, equal, list } from "./embedded.mjs";
+import { approve, visible, SEVERAL } from "./tokens.mjs";
+import { applyPlan, record, undoable, revert } from "./embedded.mjs";
 import { leaves } from "./effect-fields.mjs";
+import { isPlain, fail, say, strip, get, json, equal, list } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const fail = (why) => { throw new Error(why); };
-const strip = ({ _stats, ...data }) => data;
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
 const rights = (data) => {
   (data.dryRun || data.kind.endsWith("_get") ? assertReadArea : assertArea)("actors");

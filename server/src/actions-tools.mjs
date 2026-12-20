@@ -2,10 +2,8 @@
 // Gamemaster's browser; its texts and results are third-party data and are only passed on.
 import { ToolError } from "./tools.mjs";
 import { matcher, paginate } from "./text.mjs";
+import { object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 const action = str('Full action name from actions_search, "<module id>.<action id>"');
 const args = { type: "object", description: "Parameters matching the schema from actions_describe" };

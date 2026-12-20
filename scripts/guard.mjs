@@ -1,5 +1,6 @@
 // Pure checks of the bridge (no Foundry globals, so they run in node tests).
 
+import { isPlain, fail } from "./util.mjs";
 export const ASSISTANT = 3;
 
 /** May this user drive the bridge? `list` is the comma separated world setting (names or ids). */
@@ -36,6 +37,15 @@ export const CHILDREN = {
 export const FOLDER_TYPES = ["Actor", "JournalEntry", "Item", "RollTable", "Playlist", "Cards", "Scene", "Macro", "Compendium"];
 /** Most documents one request may change or delete. */
 export const MAX_BULK = 100;
+/** Behavior types that run a script or a macro. */
+export const CODE = /^execute(Script|Macro)$/;
+
+/** A non-empty list of at most MAX_BULK things asked for, or a refusal. */
+export const capped = (items, what, unit = "objects") => {
+  if (!Array.isArray(items) || !items.length) fail(`give ${what}`);
+  if (items.length > MAX_BULK) fail(`at most ${MAX_BULK} ${unit} in one request`);
+  return items;
+};
 
 export function checkOp(op) {
   const child = Object.hasOwn(CHILDREN, op?.type) ? CHILDREN[op.type] : null;
@@ -156,7 +166,7 @@ export function unsafe(op, root) {
 }
 
 /** A scene whose region behaviors run code: creating or deleting it would execute them. */
-export const runsCode = (scene) => !!scene?.regions?.some((r) => r.behaviors?.some((b) => /^execute(Script|Macro)$/.test(b.type)));
+export const runsCode = (scene) => !!scene?.regions?.some((r) => r.behaviors?.some((b) => CODE.test(b.type)));
 
 /* ---------- macros: code the Gamemaster has to be able to read in full before agreeing ---------- */
 
@@ -193,7 +203,6 @@ export function nameProblem(name) {
   return why && `the name holds ${why}`;
 }
 
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Turn {"a.b": 1} into {a: {b: 1}}, merging with nested keys. */
 export function expand(data) {

@@ -2,6 +2,7 @@
 import { visibleMessage } from "./chat-visibility.mjs";
 import { htmlToText, looksLikeHtml, fold, matcher, snippet, paginate, sliceText, prune } from "./text.mjs";
 import { matchDocs, uuidTail } from "../../scripts/match.mjs";
+import { str, object } from "./schema.mjs";
 
 export class ToolError extends Error {}
 
@@ -69,6 +70,11 @@ export function resolve(list, ref, what) {
   const options = hits.slice(0, 15).map((d) => `${d.name} [${d._id}]`).join("; ");
   throw new ToolError(`${hits.length} ${what}s match "${ref}", use an id: ${options}`);
 }
+
+/** All documents of a world type, as an array. */
+export const docs = (world, type) => [...world.docs.get(type).values()];
+export const actorId = (world, ref) => resolve(docs(world, "Actor"), ref, "actor")._id;
+export const sceneId = (world, ref) => resolve(docs(world, "Scene"), ref, "scene")._id;
 
 const LEVEL_NAMES = { "-1": "inherit", 0: "none", 1: "limited", 2: "observer", 3: "owner" };
 
@@ -241,11 +247,9 @@ const byName = (a, b) => String(a.name).localeCompare(String(b.name));
 
 /* ---------- schemas ---------- */
 
-const str = (description) => ({ type: "string", description });
 const limit = { type: "integer", minimum: 1, maximum: 100, description: "Results per page (default 25)" };
 const offset = { type: "integer", minimum: 0, description: "Skip this many results / characters" };
 const maxChars = { type: "integer", minimum: 200, maximum: 30000, description: "Text returned per call (default 12000)" };
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
 /* ---------- tools ---------- */
 

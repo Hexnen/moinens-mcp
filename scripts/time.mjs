@@ -3,11 +3,11 @@
 // shown as a date, never as a number of seconds alone. The kinds start with table_, so the "table" area rules.
 // Same contract as table.mjs: reads[kind](data, ctx), writes[kind](data, ctx) -> { result, undo }.
 import * as view from "./dialog-view.mjs";
+import { t } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const loc = (key) => (typeof key === "string" && game.i18n.has?.(key) ? game.i18n.localize(key) : String(key ?? ""));
 const MAX_AMOUNT = 1_000_000;
 const MAX_TIME = 1e13;

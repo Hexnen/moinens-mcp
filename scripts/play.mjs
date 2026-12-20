@@ -4,26 +4,18 @@
 import * as view from "./dialog-view.mjs";
 import { assertReadArea, readAllowed } from "./admin.mjs";
 import { matchDocs } from "./match.mjs";
+import { t, ID, confirmPlanned } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
 const MAX_CARDS = 60;
 const MAX_STACKS = 12;
 const ACTIONS = ["deal", "draw", "pass", "play", "shuffle", "recall", "reset"];
 const HOW = { top: 0, bottom: 1, random: 2 };
 
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const row = view.field;
 const { warning } = view;
-
-async function confirmed(ctx, title, rows, replan, meta) {
-  const before = JSON.stringify(replan());
-  if (!await ctx.confirm(title, rows, undefined, meta)) throw new Error("not confirmed by the Gamemaster, nothing was done");
-  ctx.inTime();
-  if (JSON.stringify(replan()) !== before) throw new Error("something changed while the dialog was open, nothing was done");
-}
 
 function one(docs, ref, what) {
   const hits = matchDocs(docs, ref);
@@ -38,12 +30,9 @@ const stacks = () => [...game.cards];
 const stackOf = (ref, what = "card stack") => one(stacks(), ref, what);
 const players = () => [...game.users].filter((u) => !u.isGM);
 const names = (users) => users.map((u) => u.name).join(", ");
-const kindName = (c) => ({ deck: t("deck", "talia"), hand: t("hand", "ręka"), pile: t("pile", "stos") }[c.type] ?? c.type);
-const label = (c) => `${c.name} (${kindName(c)})`;
 /** Who would notice a change of this stack: players who may at least see it. */
 const watchers = (list) => players().filter((u) => list.some((c) => c.testUserPermission(u, "LIMITED")));
 
-const cardNames = (c) => [...c.cards].map((x) => x.name);
 const summary = (c) => ({ id: c.id, name: c.name, type: c.type, cards: c.cards.size, ...(c.type === "deck" ? { drawn: [...c.cards].filter((x) => x.drawn).length } : {}) });
 
 reads.table_cards_status = (data) => {
@@ -155,7 +144,7 @@ writes.table_cards = async (data, ctx) => {
   };
   if (data.dryRun) return { ...summaryOut, needsConfirmation };
   if (needsConfirmation) {
-    await confirmed(ctx, t("Claude wants to move cards", "Claude chce przesunąć karty"), [
+    await confirmPlanned(ctx, t("Claude wants to move cards", "Claude chce przesunąć karty"), [
       ...plan.lines.map((l) => row(t("Action", "Czynność"), l)),
       ...(plan.chosen ? [row(t("Cards", "Karty"), plan.chosen.map((c) => c.name).join(", "))] : []),
       row(t("Chat notice", "Wpis na czacie"), plan.chat ? t("yes, everyone sees who got how many cards", "tak, wszyscy zobaczą kto ile kart dostał") : t("no", "nie")),
@@ -197,7 +186,7 @@ writes.table_cards_undo = async (data, ctx) => {
     if (data.dryRun) return { wouldRestoreOrderOf: stack.name, cards: ids.length };
     if (ids.length !== Object.keys(data.sorts).length && !data.force) throw new Error("not undone, the cards of the stack changed since. Pass force: true to restore the order anyway.");
     const seen = watchers([stack]);
-    await confirmed(ctx, t("Claude wants to restore the card order", "Claude chce przywrócić kolejność kart"),
+    await confirmPlanned(ctx, t("Claude wants to restore the card order", "Claude chce przywrócić kolejność kart"),
       [row(t("Stack", "Stos"), stack.name), row(t("Cards", "Karty"), String(ids.length))], () => [stack.id, stack.cards.size], { players: seen.length > 0, undo: false });
     await stack.updateEmbeddedDocuments("Card", ids.map((id) => ({ _id: id, sort: data.sorts[id] })));
     return { result: { restored: stack.name, cards: ids.length }, undo: null };
@@ -209,7 +198,7 @@ writes.table_cards_undo = async (data, ctx) => {
   const involved = moves.flatMap((m) => [m.dest, m.source]);
   if (data.dryRun) return { wouldReturn: moves.map((m) => ({ from: m.dest.name, to: m.source.name, cards: present(m).length })), gamemasterAsked: true };
   const seen = watchers(involved);
-  await confirmed(ctx, t("Claude wants to take cards back", "Claude chce cofnąć ruch kart"),
+  await confirmPlanned(ctx, t("Claude wants to take cards back", "Claude chce cofnąć ruch kart"),
     moves.map((m) => row(`${m.dest.name} → ${m.source.name}`, t(`${present(m).length} card(s)`, `${present(m).length} kart`))),
     () => moves.map((m) => [m.dest.id, present(m)]), { players: seen.length > 0, undo: false });
   let returned = 0;
@@ -269,7 +258,7 @@ writes.table_scene_pull = async (data, ctx) => {
   const needsConfirmation = now.move.some((u) => !u.isGM);
   if (data.dryRun) return { ...summary, needsConfirmation };
   if (needsConfirmation) {
-    await confirmed(ctx, t("Claude wants to move players to another scene", "Claude chce przenieść graczy na inną scenę"), [
+    await confirmPlanned(ctx, t("Claude wants to move players to another scene", "Claude chce przenieść graczy na inną scenę"), [
       row(t("Scene", "Scena"), scene.name),
       row(t("Moves", "Przeniesie"), now.move.map((u) => `${u.name} (${sceneName(u.viewedScene)})`).join(", ")),
       row(t("Effect", "Skutek"), t("Their screen switches to this scene now. The active scene stays as it is.", "Ich ekran przełączy się teraz na tę scenę. Scena aktywna się nie zmieni.")),
@@ -292,7 +281,7 @@ writes.table_scene_back = async (data, ctx) => {
   });
   if (data.dryRun) return { wouldMove: targets.map((x) => `${x.user.name} → ${x.scene.name}`), gamemasterAsked: true };
   if (!targets.length) throw new Error("not undone, nobody is on that scene any more (or the old scenes are gone)");
-  await confirmed(ctx, t("Claude wants to send players back", "Claude chce odesłać graczy z powrotem"),
+  await confirmPlanned(ctx, t("Claude wants to send players back", "Claude chce odesłać graczy z powrotem"),
     targets.map((x) => row(x.user.name, x.scene.name)), () => targets.map((x) => [x.user.id, x.scene.id]), { players: true, undo: false });
   for (const x of targets) x.scene.pullUsers([x.user.id], {});
   return { result: { moved: targets.map((x) => x.user.name) }, undo: null };
@@ -323,7 +312,7 @@ writes.table_targets = async (data, ctx) => {
   const summary = { user: user.name, scene: sceneOf.name, action, tokens: tokens.map((x) => x.name), note: "targets exist only in the player's browser; undo is not possible, use action clear" };
   const hidden = tokens.filter((x) => x.hidden);
   if (data.dryRun) return { ...summary, needsConfirmation: true, ...(hidden.length ? { hidden: hidden.map((x) => x.name) } : {}) };
-  await confirmed(ctx, t("Claude wants to target tokens for a player", "Claude chce namierzyć żetony graczowi"), [
+  await confirmPlanned(ctx, t("Claude wants to target tokens for a player", "Claude chce namierzyć żetony graczowi"), [
     row(t("Player", "Gracz"), user.name),
     row(t("Scene they view", "Scena, którą ogląda"), sceneOf.name),
     row(t("Action", "Czynność"), { set: t("set targets", "ustawić cele"), add: t("add targets", "dodać cele"), clear: t("clear targets", "wyczyścić cele") }[action]),

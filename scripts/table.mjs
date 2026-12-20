@@ -5,15 +5,13 @@ import { assertArea, assertReadArea, readAllowed } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
 import { decoded, fileExists, localPath } from "./files.mjs";
 import { matchDocs } from "./match.mjs";
+import { t, esc, ID } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
 const MAX_LISTED = 40;
 
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (s) => foundry.utils.escapeHTML(String(s));
 const row = view.field;
 const { warning } = view;
 const plain = (html) => String(html ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();

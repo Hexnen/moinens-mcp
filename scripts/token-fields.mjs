@@ -2,27 +2,16 @@
 // Used in the Gamemaster's browser; the MCP server only takes the help text, so nothing here may touch
 // Foundry when the file is loaded.
 import { fileExists, localPath } from "./files.mjs";
+import { isPlain, fail, get, flag, text, color, angle, choose, named, number } from "./util.mjs";
 
 export const DISPOSITIONS = { secret: -2, hostile: -1, neutral: 0, friendly: 1 };
 const DISPLAY = { none: 0, control: 10, ownerHover: 20, hover: 30, owner: 40, always: 50 };
 const TURN_MARKER = { disabled: 0, default: 1, custom: 2 };
 const RING_EFFECTS = { RING_PULSE: 2, RING_GRADIENT: 4, BKG_WAVE: 8, INVISIBILITY: 16, COLOR_OVER_SUBJECT: 32 };
 
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-const fail = (why) => { throw new Error(why); };
-export const get = (source, path) => path.split(".").reduce((node, k) => node?.[k], source);
-
-export const number = (v, what, min = -Infinity, max = Infinity) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v
-  : fail(`${what} must be a number${min > -Infinity ? ` from ${min}` : ""}${max < Infinity ? ` to ${max}` : ""}`));
 const whole = (min, max) => (v, what) => (Number.isInteger(number(v, what, min, max)) ? v : fail(`${what} must be a whole number`));
 const range = (min, max) => (v, what) => number(v, what, min, max);
-const flag = (v, what) => (typeof v === "boolean" ? v : fail(`${what} must be true or false`));
-const text = (v, what) => (typeof v === "string" ? v : fail(`${what} must be text`));
-const color = (v, what) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : fail(`${what} must be a color like "#aabbcc"`));
 const optionalColor = (v, what) => (v === null || v === "" ? null : color(v, what));
-const angle = (v, what) => ((number(v, what) % 360) + 360) % 360;
-const choose = (table, value, what) => (Object.hasOwn(table, value) ? table[value] : fail(`${what} is one of: ${Object.keys(table).join(", ")}`));
-const named = (table, value) => Object.entries(table).find(([, v]) => v === value)?.[0] ?? value;
 const oneOf = (names, value, what) => (names.includes(value) ? value : fail(`${what} is one of: ${names.join(", ") || "-"}`));
 
 /** Only files of this Foundry server: an outside address would make every player's browser call it. */

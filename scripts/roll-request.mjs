@@ -4,12 +4,11 @@
 import * as view from "./dialog-view.mjs";
 import { checkFormula, html } from "./chat.mjs";
 import { matchDocs } from "./match.mjs";
+import { t, ID } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
-const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const row = view.field;
 
 function checkLabel(value, what, max) {

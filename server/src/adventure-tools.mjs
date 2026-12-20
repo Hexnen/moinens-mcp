@@ -4,11 +4,9 @@ import { ToolError, resolve } from "./tools.mjs";
 import { folderTarget } from "./write-tools.mjs";
 import { randomId } from "./write/diff.mjs";
 import { matchDocs } from "../../scripts/match.mjs";
+import { bool, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
-const dryRun = { type: "boolean", description: "Preview without importing anything" };
+const dryRun = bool("Preview without importing anything");
 const FIELDS = ["actors", "combats", "items", "journal", "scenes", "tables", "macros", "cards", "playlists", "folders"];
 
 function findPack(world, ref, type) {

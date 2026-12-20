@@ -28,8 +28,8 @@ import { withMarkdown } from "./journal-markdown.mjs";
 import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
 import { kind, checkSystem, checkSubtype } from "./system-check.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
+import { ID } from "./util.mjs";
 
-const ID = "moinens-mcp";
 export const QUERY = `${ID}.call`;
 const MAX_CONFIRM_MS = 45_000;
 

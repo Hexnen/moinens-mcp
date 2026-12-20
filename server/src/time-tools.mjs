@@ -1,10 +1,8 @@
 // World time and the calendar. Everything happens in the Gamemaster's tab (scripts/time.mjs): the calendar is part
 // of the running game (the system or a module sets it), and the Gamemaster confirms every change.
 import { ToolError } from "./tools.mjs";
+import { num, object, tool } from "./schema.mjs";
 
-const num = (description) => ({ type: "integer", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 export const TIME_TOOLS = [
   tool("time_get", "World time and calendar",

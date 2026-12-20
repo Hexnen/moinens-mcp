@@ -4,8 +4,8 @@ import { createBridge, QUERY } from "./bridge.mjs";
 import { guardCalls, refresh, registerAdmin } from "./admin.mjs";
 import { installRollButtons } from "./roll-request.mjs";
 import { registerTargetsQuery } from "./play.mjs";
+import { ID } from "./util.mjs";
 
-const ID = "moinens-mcp";
 
 Hooks.once("init", () => {
   const { BooleanField, StringField } = foundry.data.fields;

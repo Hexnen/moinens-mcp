@@ -7,10 +7,12 @@
 // - the Gamemaster confirms deletions, the fog reset (no undo), a change of a token's actor and whatever
 //   players would see at once.
 import { assertArea, assertReadArea } from "./admin.mjs";
-import { TYPES, approve, findObject, findScene, onStage, placeOf, stored, triggered } from "./placeables.mjs";
+import { approve, onStage } from "./placeables.mjs";
+import { TYPES, findObject, findScene, placeOf, stored, triggered } from "./placeable-data.mjs";
 import { LEVEL_FIELDS, checkValue } from "./scenes.mjs";
 import { file } from "./token-fields.mjs";
 import { matchDocs } from "./match.mjs";
+import { isPlain, fail, say, list, sourceOf } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -19,15 +21,10 @@ export const writes = {};
 export const MAX_LEVEL_OBJECTS = 2000;
 const SORT_STEP = 100_000;
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const fail = (why) => { throw new Error(why); };
-const list = (collection) => [...(collection?.contents ?? collection?.values?.() ?? collection ?? [])];
-const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 /** Comparable text: keys sorted, without the bookkeeping Foundry changes on its own. */
 const clean = (v) => (Array.isArray(v) ? v.map(clean) : v instanceof Set ? [...v].sort() : isPlain(v)
   ? Object.fromEntries(Object.keys(v).filter((k) => k !== "_stats").sort().map((k) => [k, clean(v[k])])) : v);
 const json = (v) => JSON.stringify(clean(v ?? null));
-const sourceOf = (doc) => doc._source ?? doc.toObject();
 const nameOf = (doc) => doc.name || doc.text || "";
 const levelsOf = (source) => list(source.levels);
 const head = (scene) => ({ scene: scene.name, sceneId: scene.id });

@@ -1,18 +1,12 @@
 // Active Effects of actors, items and tokens, and the own data of tokens (unlinked ones have an actor of their own).
 // The work (checks, confirmation, undo) is in scripts/effects.mjs and scripts/token-actor.mjs.
-import { ToolError, resolve } from "./tools.mjs";
+import { ToolError, resolve, actorId, sceneId } from "./tools.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
 import { EFFECT_HELP } from "../../scripts/effect-fields.mjs";
+import { bool, object, str, strings, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = { type: "boolean", description: "Preview without writing (says what the effect does and whether the Gamemaster will be asked)" };
-const many = (description) => ({ type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_BULK, description });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
+const dryRun = bool("Preview without writing (says what the effect does and whether the Gamemaster will be asked)");
 
-const docs = (world, type) => [...world.docs.get(type).values()];
-const actorId = (world, ref) => resolve(docs(world, "Actor"), ref, "actor")._id;
-const sceneId = (world, ref) => resolve(docs(world, "Scene"), ref, "scene")._id;
 
 const TARGET = {
   actor: str("World actor, id or name"),
@@ -61,11 +55,11 @@ export const EFFECT_TOOLS = [
     (world, a) => effects(world, a, "update", a.effects),
     { write: true, destructive: true }),
   tool("effect_toggle", "Switch active effects on or off", `Disable or enable Active Effects (without enabled they flip). ${ASKS}`,
-    object({ ...TARGET, effects: many("Effect ids or names"), enabled: { type: "boolean", description: "true: on, false: off; omitted: flip each" }, dryRun }, ["effects"]),
+    object({ ...TARGET, effects: strings("Effect ids or names"), enabled: { type: "boolean", description: "true: on, false: off; omitted: flip each" }, dryRun }, ["effects"]),
     (world, a) => effects(world, a, "toggle", a.effects),
     { write: true, destructive: true }),
   tool("effect_delete", "Delete active effects", `Delete Active Effects. Always confirmed by the Gamemaster; undo restores them. Needs a Gamemaster tab.`,
-    object({ ...TARGET, effects: many("Effect ids or names"), dryRun }, ["effects"]),
+    object({ ...TARGET, effects: strings("Effect ids or names"), dryRun }, ["effects"]),
     (world, a) => effects(world, a, "delete", a.effects),
     { write: true, destructive: true }),
 
@@ -73,7 +67,7 @@ export const EFFECT_TOOLS = [
     object({ scene: str("Scene id or name"), token: str("Token id or name"), paths: { type: "array", items: { type: "string" }, maxItems: 30, description: "Only these paths of the actor, e.g. system.attributes.hp" } }, ["scene", "token"]),
     (world, a) => world.writer.ask({ kind: "scene_unlinked_get", scene: sceneId(world, a.scene), token: a.token, ...(a.paths?.length ? { paths: a.paths } : {}) })),
   tool("token_actor_update", "Change a token's own actor data", "Set values of the actor behind placed tokens: {\"system.attributes.hp.value\": 3, name: \"Guard 2\", img: ...}. For an unlinked token only that token changes (other tokens of the same actor and the world actor stay as they are); for a linked token the world actor changes (the answer says so). Values are checked against the system's data model. The Gamemaster confirms what players would see and several tokens at once. Undo with undo. Needs a Gamemaster tab.",
-    object({ scene: str("Scene id or name"), tokens: many("Token ids or names"), set: { type: "object", description: "path -> value (name, img, system.*)" }, dryRun }, ["scene", "tokens", "set"]),
+    object({ scene: str("Scene id or name"), tokens: strings("Token ids or names"), set: { type: "object", description: "path -> value (name, img, system.*)" }, dryRun }, ["scene", "tokens", "set"]),
     (world, a) => world.writer.act({
       tool: "token_actor_update", title: `data of ${a.tokens.length} token(s)`, confirm: true,
       data: { kind: "scene_unlinked_update", scene: sceneId(world, a.scene), tokens: a.tokens, set: a.set, dryRun: !!a.dryRun },

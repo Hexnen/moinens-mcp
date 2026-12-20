@@ -1,8 +1,8 @@
 // Module settings and module switching, in the Gamemaster's browser (only it knows the definitions).
 
 import * as view from "./dialog-view.mjs";
+import { ID } from "./util.mjs";
 
-const ID = "moinens-mcp";
 
 /** Settings nobody may change from outside: the bridge's own switches and Foundry's permission table. */
 export function assertChangeable(module, key) {

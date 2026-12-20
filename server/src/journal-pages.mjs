@@ -2,10 +2,8 @@
 // page types and Markdown. Pure planning; write-tools.mjs turns the result into document operations.
 import { ToolError, resolve } from "./tools.mjs";
 import { expand } from "./write/diff.mjs";
+import { bool, object, str } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const bool = (description) => ({ type: "boolean", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
 export const CORE_TYPES = ["text", "image", "pdf", "video"];
 const MEDIA = ["image", "pdf", "video"];

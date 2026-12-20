@@ -1,13 +1,9 @@
 // Scene levels, fog of war and the actor of a placed token. The work is in scripts/levels.mjs.
-import { resolve } from "./tools.mjs";
+import { resolve, docs } from "./tools.mjs";
 import { flatten } from "./scenes-tools.mjs";
+import { dryRun, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = { type: "boolean", description: "Preview without writing" };
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 const scene = str("Scene id or name");
-const docs = (world, type) => [...world.docs.get(type).values()];
 
 function act(world, name, a, title, data) {
   const target = resolve(docs(world, "Scene"), a.scene, "scene");

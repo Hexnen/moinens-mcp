@@ -1,11 +1,8 @@
 // Cards in play, roll requests, moving players between scenes and targeting. Everything happens in the
 // Gamemaster's tab (scripts/play.mjs, scripts/roll-request.mjs), which also decides what the Gamemaster confirms.
 import { ToolError } from "./tools.mjs";
+import { bool, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const bool = (description) => ({ type: "boolean", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 const dryRun = bool("Preview without doing anything");
 const WRITE = { write: true, destructive: true };
 const users = { type: "array", items: { type: "string" }, description: 'Users (name or id), "players" or "gm". Default: all players who are online' };

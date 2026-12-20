@@ -6,16 +6,14 @@ import { writeTool, folderTarget, ownership } from "./write-tools.mjs";
 import { randomId, expand } from "./write/diff.mjs";
 import { fold } from "./text.mjs";
 import { CHILDREN, FOLDER_TYPES, MAX_BULK, checkOp, playersSee, unsafe, runsCode } from "../../scripts/guard.mjs";
+import { bool, list, object, str } from "./schema.mjs";
 
 const LEVELS = ["inherit", "none", "limited", "observer", "owner"];
 const STEP = 100000;
 const WATCH = { watch: true }; // ask the Gamemaster when players would notice
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const list = (items, description) => ({ type: "array", items, description });
 const data = (description) => ({ type: "object", description });
-const dryRun = { type: "boolean", description: "Preview the differences without writing" };
+const dryRun = bool("Preview the differences without writing");
 const folder = str('Folder name, path ("A/B") or id; "" for the root');
 const createFolder = { type: "boolean", description: "Create the folder if it does not exist" };
 const level = { enum: LEVELS };

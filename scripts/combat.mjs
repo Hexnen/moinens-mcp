@@ -14,6 +14,7 @@ import * as view from "./dialog-view.mjs";
 import { assertArea, readAllowed } from "./admin.mjs";
 import { checkFormula } from "./chat.mjs";
 import { matchDocs as matches, uuidTail } from "./match.mjs";
+import { say, escOpt as esc, list } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -21,9 +22,6 @@ export const writes = {};
 const TACTICS = "invincible-plus-ultra";
 const ACTION_STATUSES = ["fastAction", "slowAction", ...Array.from({ length: 10 }, (_, i) => `action${i + 1}`)];
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
-const list = (collection) => [...(collection?.contents ?? collection ?? [])];
 
 const cardsModule = () => game.modules.get("yze-combat")?.active === true;
 const tacticsRaw = (combat) => {

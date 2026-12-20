@@ -7,14 +7,10 @@ import { assertWritable, localPath, reallyPublic, remotePath } from "./transfer/
 import { browse, find, walk, download, upload, exists, makeDirs, pool } from "./transfer/remote.mjs";
 import { pullWorld } from "./transfer/pull.mjs";
 import { pushWorld } from "./transfer/push.mjs";
+import { bool, dryRun, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const bool = (description) => ({ type: "boolean", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = bool("Preview without writing");
 const PAGE = 500;
 
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 async function filesDownload(world, a) {
   const conn = world.connection();

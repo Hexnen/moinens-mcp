@@ -9,11 +9,11 @@ import { assertSceneDeletable } from "./deletion.mjs";
 import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
+import { say, escOpt as esc, list, allowed } from "./util.mjs";
 
 export const reads = {};
 export const writes = {};
 
-const ID = "moinens-mcp";
 /** Above this many characters of document data an operation is not kept for undo. */
 export const UNDO_CAP = 4_000_000;
 const PACK_TYPES = ["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Playlist", "Cards", "Macro", "Adventure"];
@@ -24,9 +24,6 @@ const AREA_OF = { Actor: "actors", Item: "actors", JournalEntry: "journals", Sce
 /** Keys that can carry code: module flags, scene region behaviours, macros inside adventures. */
 const CODE_KEYS = /^(flags|command|behaviors|regions|macros)$/;
 
-const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
-const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
-const list = (collection) => [...(collection?.contents ?? collection ?? [])];
 const clone = (v) => (v === undefined ? v : foundry.utils.deepClone(v));
 const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const classOf = (type) => getDocumentClass(type);
@@ -41,9 +38,6 @@ export function fingerprint(doc) {
 }
 const prints = (docs) => Object.fromEntries(docs.map((d) => [d.id, fingerprint(d)]));
 
-const allowed = () => {
-  if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
-};
 
 function findPack(id) {
   const pack = game.packs.get(id);

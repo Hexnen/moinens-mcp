@@ -5,11 +5,10 @@ import { noRedacted, folderTarget } from "./write-tools.mjs";
 import { randomId } from "./write/diff.mjs";
 import { fold, sliceText } from "./text.mjs";
 import { MACRO_TYPES, codeProblem, nameProblem, normalizeCode } from "../../scripts/guard.mjs";
+import { bool, object, str } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const offset = { type: "integer", minimum: 0 };
-const dryRun = { type: "boolean", description: "Check without writing" };
+const dryRun = bool("Check without writing");
 const type = { enum: MACRO_TYPES, description: '"script" (JavaScript) or "chat" (chat command)' };
 const slot = { type: "integer", minimum: 1, maximum: 50 };
 const replace = { type: "boolean", description: "Overwrite what the given slot holds" };

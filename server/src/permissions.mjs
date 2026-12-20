@@ -13,6 +13,7 @@ const each = (areas, names) => Object.fromEntries(names.split(" ").map((n) => [n
 const ofType = (type) => (type ? [areaOfType(type)] : []);
 // a folder is hidden or shown by what it holds (see restrict), so it needs nothing of its own
 const docType = (a) => (a.type === "Folder" ? [] : ofType(a.type));
+const tokenOrActor = (world, a) => (a.token || a.scene ? ["actors", "scenes"] : ["actors"]);
 const packAreas = (world, id) => ["compendiums", ...ofType(world.packs.get(id)?.type)];
 
 /** Every tool: the areas it reads (a list, or worked out from the arguments). */
@@ -23,8 +24,7 @@ export const TOOL_AREAS = {
   ...each(["scenes"], "scene_list scene_get scene_set scene_activate scene_contents token_place scene_add scene_change scene_door scene_remove scene_level_add scene_level_delete scene_level_reorder scene_fog_reset region_behaviors region_behavior_add region_behavior_change region_behavior_enable region_behavior_delete region_shapes"),
   ...each(["actors"], "actor_status prototype_token_get prototype_token_change"),
   ...each(["scenes", "actors"], "token_status token_actor"),
-  effect_list: (world, a) => (a.token || a.scene ? ["actors", "scenes"] : ["actors"]),
-  ...each((world, a) => (a.token || a.scene ? ["actors", "scenes"] : ["actors"]), "effect_create effect_update effect_toggle effect_delete"),
+  ...each(tokenOrActor, "effect_list effect_create effect_update effect_toggle effect_delete"),
   ...each(["scenes", "actors"], "token_actor_get token_actor_update token_items"),
   status_list: (world, a) => (a.scene ? ["actors", "scenes"] : ["actors"]),
   ...each(["chat"], "chat_read chat_send chat_roll chat_edit chat_delete chat_clear chat_export"),

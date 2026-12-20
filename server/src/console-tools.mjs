@@ -2,8 +2,8 @@
 // redacted it; here it is redacted again, and callTool passes it through the server's own filter.
 import { redactText } from "../../scripts/console.mjs";
 import { ToolError } from "./tools.mjs";
+import { str } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
 const LEVELS = ["error", "warn", "info", "log", "debug"];
 
 export const CONSOLE_TOOLS = [

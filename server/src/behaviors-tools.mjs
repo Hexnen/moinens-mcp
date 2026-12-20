@@ -1,15 +1,9 @@
 // Behaviors and shapes of scene regions. The work (checks, confirmation) is in scripts/behaviors.mjs.
-import { resolve } from "./tools.mjs";
-import { MAX_BULK } from "../../scripts/guard.mjs";
+import { resolve, docs } from "./tools.mjs";
+import { dryRun, many, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = { type: "boolean", description: "Preview without writing" };
-const many = (description, items = { type: "object" }) => ({ type: "array", items, minItems: 1, maxItems: MAX_BULK, description });
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 const scene = str("Scene id or name");
 const region = str("Region id or name (see scene_contents type region)");
-const docs = (world, type) => [...world.docs.get(type).values()];
 
 function act(world, name, a, title, data) {
   const target = resolve(docs(world, "Scene"), a.scene, "scene");

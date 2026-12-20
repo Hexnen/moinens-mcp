@@ -1,17 +1,13 @@
 // Scene settings. Reading uses the cache (no Gamemaster tab needed); changes go through writer.act().
-import { ToolError, resolve, folderPath } from "./tools.mjs";
+import { ToolError, resolve, folderPath, docs } from "./tools.mjs";
 import { fold, paginate, prune } from "./text.mjs";
+import { dryRun, object, str, tool } from "./schema.mjs";
 
-const str = (description) => ({ type: "string", description });
-const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const dryRun = { type: "boolean", description: "Preview without writing" };
-const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });
 
 /** Placed things: counted here, edited in Foundry. */
 const CONTENT = ["tokens", "walls", "lights", "sounds", "tiles", "notes", "drawings", "regions"];
 
 const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-const docs = (world, type) => [...world.docs.get(type).values()];
 const scene = (world, ref) => resolve(docs(world, "Scene"), ref, "scene");
 const nameOf = (world, type, id) => (id ? { id, name: world.docs.get(type).get(id)?.name } : null);
 const folderOf = (world, doc) => (doc.folder ? folderPath(world.docs.get("Folder"), doc.folder) : null);
