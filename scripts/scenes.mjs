@@ -66,6 +66,8 @@ export function checkValue(field, value, path) {
     if (typeof field.min === "number" && value < field.min) bad(`must be at least ${field.min}`);
     if (typeof field.max === "number" && value > field.max) bad(`must be at most ${field.max}`);
     if (field.positive && value <= 0) bad("must be greater than 0");
+    // a canvas of billions of pixels would freeze every browser that loads the scene
+    if (/^(width|height|shiftX|shiftY|grid\.size)$/.test(path) && Math.abs(value) > 100_000) bad("must be at most 100000");
     if (field.integer && !Number.isInteger(value)) bad("must be a whole number");
   } else if (field instanceof fields.BooleanField) {
     if (typeof value !== "boolean") bad("must be true or false");

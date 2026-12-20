@@ -6,7 +6,7 @@ import { basename, dirname, extname } from "node:path";
 import { ToolError } from "./tools.mjs";
 import { read } from "./chat-tools.mjs";
 import { visibility } from "./chat-visibility.mjs";
-import { localPath } from "./transfer/paths.mjs";
+import { checkLocalName, localPath } from "./transfer/paths.mjs";
 import { checkRich } from "../../scripts/chat-rich.mjs";
 import { bool, object, str, tool } from "./schema.mjs";
 
@@ -44,7 +44,7 @@ function exportChat(world, a) {
   let name = a.to ?? `chat-log-${stamp}.txt`;
   if (!extname(name)) name += ".txt";
   if (!/\.(txt|log|md)$/i.test(name)) throw new ToolError("to: a .txt, .log or .md file");
-  const file = localPath(world.config.filesDir, name);
+  const file = localPath(world.config.filesDir, checkLocalName(name));
   const exists = existsSync(file);
   const summary = { file, messages: page.messages.length, totalMatching: page.total, ...(page.nextOffset ? { cutAt: `${limit} newest messages (raise limit, at most ${MAX_EXPORT}, or narrow with since/until)` } : {}), ...(exists ? { existing: a.overwrite ? "will be overwritten" : "kept: the export is refused" } : {}) };
   if (exists && !a.overwrite) throw new ToolError(`${basename(file)} already exists in the files folder: choose another name (to) or pass overwrite: true`);

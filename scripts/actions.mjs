@@ -13,7 +13,8 @@ export const LIMITS = {
 };
 
 import * as view from "./dialog-view.mjs";
-import { isPlain, say, escOpt as esc } from "./util.mjs";
+import { isPlain, say } from "./util.mjs";
+import { escOpt as esc } from "./dialog-view.mjs";
 
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FORBIDDEN_KEYS = ["__proto__", "constructor", "prototype"];

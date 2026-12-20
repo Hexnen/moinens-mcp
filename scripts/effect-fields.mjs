@@ -1,6 +1,6 @@
 // What an Active Effect is told by a person (or by Claude), as plain data: checks and a readable description.
 // No Foundry globals: the MCP server and the tests use it too.
-import { externalAddresses } from "./guard.mjs";
+import { activeMarkup, externalAddresses } from "./guard.mjs";
 import { isPlain, fail } from "./util.mjs";
 
 
@@ -13,7 +13,7 @@ export const EFFECT_HELP = `name, img (file of this server), description (HTML),
 const LEGACY_MODES = ["custom", "multiply", "add", "downgrade", "upgrade", "override"];
 const BAD_PATH = /(^|\.)(__proto__|constructor|prototype)(\.|$)|^(-=|==)|\.(-=|==)/;
 // modules such as Dynamic Active Effects or Midi QOL run macros and scripts from effect keys (macro.execute, onUseMacroName...)
-const CODE_KEY = /macro|onuse|(^|[._-])(scripts?|execute\w*|eval)([._-]|$)/i;
+const CODE_KEY = /macro|onuse|(^|[._-])on(update|create|delete|apply|remove|turn|round)|(^|[._-])(scripts?|execute\w*|eval)([._-]|$)/i;
 
 /** One change of an effect: checked, and written the way v14 stores it. */
 export function changeInput(c, at = "changes[]") {
@@ -62,6 +62,9 @@ export function effectInput(input, { creating = false } = {}) {
   if (input.description !== undefined) {
     if (typeof input.description !== "string") fail("description must be text");
     if (externalAddresses(input.description).length) fail("description: addresses of other servers are not accepted (players' browsers would call them)");
+    if (input.description.length > 20_000) fail("description is at most 20000 characters");
+    const active = activeMarkup(input.description);
+    if (active) fail(`description holds ${active}: scripts and event handlers are not written into effects`);
     out.description = input.description;
   }
   if (input.origin !== undefined) {
@@ -78,6 +81,7 @@ export function effectInput(input, { creating = false } = {}) {
   }
   if (input.statuses !== undefined) {
     if (!Array.isArray(input.statuses) || input.statuses.some((s) => typeof s !== "string" || !s.trim())) fail("statuses is a list of status ids");
+    if (input.statuses.length > 50 || input.statuses.some((s) => s.length > 100)) fail("statuses: at most 50 ids of at most 100 characters");
     out.statuses = [...new Set(input.statuses)];
   }
   if (input.duration !== undefined) {

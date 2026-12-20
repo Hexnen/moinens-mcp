@@ -360,3 +360,18 @@ test("audio: starting another track in an ordered playlist says which one it sto
   assert.match(state.dialogs[0].rows, /song-a/);
   assert.deepEqual(sounds.map((s) => s.playing), [false, true]);
 });
+
+test("audio: a sound without a file is refused, a missing local file is warned about", async () => {
+  const { call, state, sounds } = await make();
+  sounds[0].path = "";
+  assert.match((await call("table_sound", { action: "play", playlist: "Tavern", sound: "song-a", dryRun: true })).error, /no audio file/);
+  assert.match((await call("table_sound", { action: "play", playlist: "Tavern", sound: "song-a" })).error, /no audio file/);
+  assert.ok(!sounds[0].playing);
+  assert.equal(state.dialogs.length, 0);
+  sounds[0].path = "worlds/w/gone.mp3";
+  const dry = await call("table_sound", { action: "play", playlist: "Tavern", sound: "song-a", dryRun: true });
+  assert.match(dry.warnings[0], /no file "worlds\/w\/gone.mp3"/);
+  const done = await call("table_sound", { action: "play", playlist: "Tavern", sound: "song-a" });
+  assert.match(done.warnings[0], /stay silent/);
+  assert.ok(sounds[0].playing);
+});

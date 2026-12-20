@@ -38,6 +38,15 @@ const inside = (root, target) => {
   return !rel || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
+const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+/** A relative name that Windows would not read as something else: no streams ("a.txt:x"), device names, trailing dots or spaces. */
+export function checkLocalName(input) {
+  const parts = String(input ?? "").split(/[\\/]/).filter(Boolean);
+  const bad = parts.find((p) => /[:*?"<>|\u0000-\u001f]/.test(p) || /[. ]$/.test(p) && p !== ".." && p !== "." || DEVICE.test(p));
+  if (bad) throw new ToolError(`"${String(input).slice(0, 100)}": the name "${bad.slice(0, 60)}" is not a plain file name (no ":" streams, device names, trailing dots or spaces)`);
+  return input;
+}
+
 /** Resolve a name inside a local folder. Links that lead out of it are refused. */
 export function localPath(root, input = "") {
   const base = resolve(root);

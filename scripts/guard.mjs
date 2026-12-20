@@ -66,6 +66,8 @@ export function checkOp(op) {
     }
   };
   only(op.data, keys, op.type);
+  const active = activeMarkup(op.data);
+  if (active) throw new Error(`${op.type}: the data holds ${active}: scripts and event handlers are not written into documents (plain HTML such as <p>, <a href="path">, <img src="path"> is fine)`);
   // embedded documents given inside the parent's data obey the same rules
   for (const [type, rule] of Object.entries(CHILDREN)) {
     if (rule.parent !== op.type || op.data?.[rule.field] === undefined) continue;
@@ -139,6 +141,45 @@ export function externalAddresses(value, key = "", out = new Set()) {
     for (const [k, v] of Object.entries(value)) externalAddresses(v, Array.isArray(value) ? key : k, out);
   }
   return [...out];
+}
+
+/** Markup that runs code in the browser of whoever shows the document (journal pages, biographies, descriptions):
+ *  scripts, event handlers, script addresses, documents inside documents. Foundry does not clean HTML written
+ *  through its API, so the bridge refuses it. Returns what was found, or null. Looks at every text in the value. */
+const ACTIVE = [
+  [/<\s*\/?\s*(script|object|embed|base|meta|link|form|applet|portal|template)\b/i, "a <$1> tag"],
+  [/<[a-z][^>]*[\s"'\/]on[a-z]{2,}\s*=/i, "an event handler attribute"],
+  [/\b(?:srcdoc|formaction)\s*=/i, "a srcdoc or formaction attribute"],
+  [/(?:^|[\s"'=(:])(?:javascript|vbscript|livescript)\s*:/i, "a javascript: address"],
+  [/(?:href|src|action|data|poster|xlink:href|background|content)\s*=\s*["']?\s*data\s*:\s*(?:text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i, "a data: document address"],
+];
+/** Entities as a browser reads them inside an address, except those that would make markup (they stay text). */
+const decodeEntities = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all, hex, dec, name) => {
+  let ch = name ? ENTITIES[name.toLowerCase()] : undefined;
+  if (!name) { const code = parseInt(hex ?? dec, hex ? 16 : 10); ch = code <= 0x10ffff ? String.fromCodePoint(code) : undefined; }
+  return ch === undefined || /[<>&"']/.test(ch) ? all : ch;
+});
+export function activeMarkup(value, depth = 0, budget = { n: 0 }) {
+  if (typeof value === "string") {
+    if (!value.includes("<") && !/script\s*:|data\s*:/i.test(value)) return null;
+    // read as a browser reads it: entities decoded, tabs and line breaks inside a word dropped
+    const text = decodeEntities(value).replace(/[\t\r\n\0\u00ad\u200b-\u200f\u2060\ufeff]/g, "");
+    // a text without markup is only an address when it is nothing but one
+    if (!text.includes("<") && /\]\(\s*<?\s*(?:javascript|vbscript|livescript)\s*:|^\s*\[[^\]]*\]:\s*(?:javascript|vbscript|livescript)\s*:/im.test(text)) return "a Markdown link to a script address";
+    if (!text.includes("<")) return /^\s*(?:(?:javascript|vbscript|livescript)\s*:|data\s*:\s*(?:text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml))/i.test(text) ? "a script or document address" : null;
+    for (const [pattern, what] of ACTIVE) {
+      const m = pattern.exec(text);
+      if (m) return what.replace("$1", (m[1] ?? "").toLowerCase());
+    }
+    return null;
+  }
+  if (!value || typeof value !== "object") return null;
+  if (depth > 40 || ++budget.n > 100_000) return "data nested too deeply or too large to check";
+  for (const v of Array.isArray(value) ? value : Object.values(value)) {
+    const found = activeMarkup(v, depth + 1, budget);
+    if (found) return found;
+  }
+  return null;
 }
 
 /** Why an update or deletion cannot be done safely, or null. `root` is the stored top-level document. */

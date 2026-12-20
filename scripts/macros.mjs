@@ -6,7 +6,8 @@
 import * as view from "./dialog-view.mjs";
 import { MACRO_TYPES, codeProblem, nameProblem, normalizeCode } from "./guard.mjs";
 import { file, IMAGE } from "./token-fields.mjs";
-import { say, escOpt as esc } from "./util.mjs";
+import { say } from "./util.mjs";
+const esc = view.escOpt;
 
 export const reads = {};
 export const writes = {};

@@ -1,10 +1,19 @@
 // The behavior types a region may get from here (teleport, traps, darkness, text, movement cost...): for each the
 // settings it takes, how they are checked and what they say in words. executeScript and executeMacro are not among
 // them on purpose. Used by behaviors.mjs, which asks the Gamemaster and writes.
-import { CODE, capped as cappedIn } from "./guard.mjs";
+import { CODE, activeMarkup, capped as cappedIn } from "./guard.mjs";
 import { matchDocs } from "./match.mjs";
 import { findObject, findScene } from "./placeable-data.mjs";
-import { isPlain, fail, say, list, flag, text, choose, number } from "./util.mjs";
+import { isPlain, fail, say, list, flag, text as plainText, choose, number } from "./util.mjs";
+
+/** Text shown to players by a behavior: no script, no event handler, a sensible length. */
+function text(v, what) {
+  plainText(v, what);
+  if (v.length > 1000) fail(`${what} is at most 1000 characters`);
+  const active = activeMarkup(v);
+  if (active) fail(`${what} holds ${active}`);
+  return v;
+}
 
 export const capped = (items, what) => cappedIn(items, what, "items");
 const norm = (v) => (Array.isArray(v) ? v.map(norm).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) : v instanceof Set ? norm([...v])

@@ -1,9 +1,20 @@
 // How an approval dialog looks: one window for every request, and the pieces its list is built from.
 // Every piece is one <li> (or part of one) with all world text escaped; nothing is ever cut, long values only fold.
 
-import { say, esc, IMAGE_FILE as IMAGE } from "./util.mjs";
+import { say, esc as escape, IMAGE_FILE as IMAGE } from "./util.mjs";
 
-export { say, esc };
+// What a person reads in a dialog must be what is stored: characters that are not seen, or that reorder
+// what is seen (bidi controls, zero-width characters), are shown as their code point instead.
+const HIDDEN = /(?<![\p{Extended_Pictographic}#*0-9])\uFE0F|(?<![\p{Extended_Pictographic}\uFE0F])\u200D|(?!\u200D|\uFE0F)(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|\u200D(?![\p{Extended_Pictographic}])/gu;
+export const reveal = (v) => String(v).replace(HIDDEN, (c) => `\u2039U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}\u203A`);
+/** One line of at most `max` characters (names, titles): line breaks are shown, the rest is cut with its length said. */
+export const oneLine = (v, max = 200) => {
+  const s = reveal(v).replace(/\r?\n/g, "\u21B5");
+  return s.length > max ? `${s.slice(0, max)}\u2026 (${s.length})` : s;
+};
+export const esc = (v) => escape(reveal(v));
+export const escOpt = (v) => esc(v ?? "");
+export { say };
 
 const json = (v) => JSON.stringify(v, null, 1) ?? "";
 const LONG = 240;
@@ -90,7 +101,7 @@ export function group({ kind = "edit", type, name, img, head = "", rows = [], te
   const marker = seen ? `<span class="mm-seen${quiet ? " mm-quiet" : ""}"><i class="fa-solid fa-eye" inert></i> ${say("gracze to widzą", "players see this")}</span>` : "";
   const ids = tech.length
     ? `<details class="mm-tech"><summary title="${say("Szczegóły techniczne", "Technical details")}">${say("techn.", "tech")}</summary><ul>${tech.map((t) => `<li><code>${esc(t)}</code></li>`).join("")}</ul></details>` : "";
-  return `<li class="mm-doc mm-doc-${kind}"><div class="mm-head">${picture(type, img)}<span class="mm-name"><strong>${esc(name)}</strong> <small>${esc(typeName(type))}</small></span>${marker}<span class="mm-badge">${badge}</span>${ids}</div>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}</li>`;
+  return `<li class="mm-doc mm-doc-${kind}"><div class="mm-head">${picture(type, img)}<span class="mm-name"><strong>${esc(oneLine(name))}</strong> <small>${esc(typeName(type))}</small></span>${marker}<span class="mm-badge">${badge}</span>${ids}</div>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}</li>`;
 }
 
 /* ---------- names of fields ---------- */
@@ -141,14 +152,14 @@ export function view({ headline, rows, danger, players, undo, by, ms }) {
   ];
   const foot = [
     ...(by ? [`${say("Prosi", "Asked by")}: ${esc(by)}`] : []),
-    ...(ms ? [say(`po ${Math.round(ms / 1000)} s: odmowa`, `no after ${Math.round(ms / 1000)} s`)] : []),
+    ...(ms ? [`<span class="mm-left">${say(`po ${Math.round(ms / 1000)} s: odmowa`, `no after ${Math.round(ms / 1000)} s`)}</span>`] : []),
   ].join(" · ");
-  return `<div class="mm-view${danger ? " mm-danger" : ""}"><header><h3>${esc(headline)}</h3>${chips.length ? `<div class="mm-chips">${chips.join("")}</div>` : ""}</header><div class="mm-body" tabindex="0"><ul class="mm-rows">${rows.join("")}</ul></div>${foot ? `<p class="mm-foot">${foot}</p>` : ""}</div>`;
+  return `<div class="mm-view${danger ? " mm-danger" : ""}"><header><h3>${esc(oneLine(headline, 400))}</h3>${chips.length ? `<div class="mm-chips">${chips.join("")}</div>` : ""}</header><div class="mm-body" tabindex="0"><ul class="mm-rows">${rows.join("")}</ul></div>${foot ? `<p class="mm-foot">${foot}</p>` : ""}</div>`;
 }
 
 /** Show it and wait. Closing, "no" and the time running out all mean no. `yes`: "delete" for a pure deletion. */
 export async function ask({ title, yes, noLabel, yesLabel, ms, ...content }) {
-  let dialog, timer;
+  let dialog, timer, ticker;
   const deleting = yes === "delete";
   const answer = await foundry.applications.api.DialogV2.wait({
     window: { title: title ?? say("Claude prosi o zgodę", "Claude asks for approval"), resizable: true },
@@ -165,9 +176,19 @@ export async function ask({ title, yes, noLabel, yesLabel, ms, ...content }) {
       // who asks and the time limit stand beside the buttons
       const foot = app?.element?.querySelector(".mm-foot");
       if (foot) app.element.querySelector(".form-footer")?.prepend(foot);
-      timer ??= setTimeout(() => dialog.close(), ms);
+      if (timer === undefined) {
+        timer = setTimeout(() => dialog.close(), ms);
+        // the time left counts down where the limit is written, so nobody finds the window gone without warning
+        const end = Date.now() + ms;
+        ticker = setInterval(() => {
+          const left = app?.element?.querySelector(".mm-left");
+          const s = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+          if (left) left.textContent = say(`odmowa za ${s} s`, `no in ${s} s`);
+        }, 1000);
+      }
     },
   });
   clearTimeout(timer);
+  clearInterval(ticker);
   return answer === "yes";
 }

@@ -2,10 +2,10 @@
 // was asked into document data (patch, position). Used by placeables.mjs (which asks and writes) and by the
 // modules that work on the same objects (tokens, levels, behaviors).
 import { readAllowed } from "./admin.mjs";
-import { CODE } from "./guard.mjs";
+import { CODE, activeMarkup } from "./guard.mjs";
 import { matchDocs } from "./match.mjs";
 import { TOKEN_KEYS, file, nest, tokenValues } from "./token-fields.mjs";
-import { isPlain, fail, say, list, sourceOf, get, flag, text, color, angle, choose, number, json, equalColor as equal } from "./util.mjs";
+import { isPlain, fail, say, list, sourceOf, get, flag, text as plainText, color, angle, choose, number, json, equalColor as equal } from "./util.mjs";
 
 export const TYPES = {
   token: { doc: "Token", coll: "tokens" },
@@ -19,6 +19,17 @@ export const TYPES = {
 };
 
 // light settings that are plain numbers of the light's config: [key, min, max, whole number]
+/** A name or label shown on the map: one text of a sensible length, no script. */
+const text = (v, what) => {
+  plainText(v, what);
+  if (v.length > 2000) fail(`${what} is at most 2000 characters`);
+  const active = activeMarkup(v);
+  if (active) fail(`${what} holds ${active}`);
+  return v;
+};
+const MAX_PIXELS = 100_000;
+const MAX_DISTANCE = 5000;
+
 export const LIGHT_NUMBERS = [["priority", 0, 1000, true], ["attenuation", 0, 1], ["luminosity", 0, 1], ["saturation", -1, 1], ["contrast", -1, 1], ["shadows", 0, 1]];
 export const OCCLUSION = { fade: 1, surface: 2, radial: 4, vision: 8 };
 const COMMON = ["square", "x", "y", "by", "elevation", "level", "hidden", "locked"];
@@ -182,10 +193,10 @@ function pixelSize(scene, input) {
   if (input.size !== undefined) {
     if (input.width !== undefined || input.height !== undefined) fail("give size or width/height");
     if (!Array.isArray(input.size) || input.size.length !== 2) fail("size is [columns, rows]");
-    return { width: Math.round(number(input.size[0], "size", 0.1) * size), height: Math.round(number(input.size[1], "size", 0.1) * size) };
+    return { width: Math.round(number(input.size[0], "size", 0.1, 1000) * size), height: Math.round(number(input.size[1], "size", 0.1, 1000) * size) };
   }
   const out = {};
-  for (const k of ["width", "height"]) if (input[k] !== undefined) out[k] = Math.round(number(input[k], k, 1));
+  for (const k of ["width", "height"]) if (input[k] !== undefined) out[k] = Math.round(number(input[k], k, 1, MAX_PIXELS));
   return out;
 }
 
@@ -218,7 +229,7 @@ export function regionShape(scene, input, current) {
   if (at) Object.assign(shape, at);
   if (shape.x === undefined) fail("say where the region goes (square or x/y)");
   if (input.rotation !== undefined) shape.rotation = angle(input.rotation, "rotation");
-  const units = (v, what) => number(v, what, 0.1) * distancePixels(scene);
+  const units = (v, what) => number(v, what, 0.1, MAX_DISTANCE) * distancePixels(scene);
   if (type === "rectangle") {
     Object.assign(shape, pixelSize(scene, input));
     shape.width ??= scene.dimensions.size;
@@ -309,7 +320,7 @@ export async function patch(scene, type, input, doc, base = null) {
     });
     put("rotation", "rotation", angle);
     for (const k of ["walls", "vision"]) put(k, k, flag);
-    for (const k of ["bright", "dim"]) put(k, `config.${k}`, (v) => number(v, k, 0));
+    for (const k of ["bright", "dim"]) put(k, `config.${k}`, (v) => number(v, k, 0, MAX_DISTANCE));
     put("color", "config.color", (v) => (v === null || v === "" ? null : color(v, "color")));
     put("alpha", "config.alpha", (v) => number(v, "alpha", 0, 1));
     put("angle", "config.angle", (v) => number(v, "angle", 0, 360));
@@ -322,7 +333,7 @@ export async function patch(scene, type, input, doc, base = null) {
     });
   } else if (type === "sound") {
     if (input.path !== undefined) out.path = await file(input.path, "path");
-    put("radius", "radius", (v) => number(v, "radius", 0));
+    put("radius", "radius", (v) => number(v, "radius", 0, MAX_DISTANCE));
     put("volume", "volume", (v) => number(v, "volume", 0, 1));
     for (const k of ["repeat", "walls", "easing"]) put(k, k, flag);
   } else if (type === "note") {

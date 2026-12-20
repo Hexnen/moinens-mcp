@@ -5,6 +5,7 @@ import { assertArea, assertReadArea, readAllowed } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
 import { decoded, fileExists, localPath } from "./files.mjs";
 import { matchDocs } from "./match.mjs";
+import { heavyFormula } from "./chat.mjs";
 import { t, esc, ID } from "./util.mjs";
 
 export const reads = {};
@@ -87,6 +88,8 @@ async function assertRollable(table, seen = new Set()) {
   seen.add(table);
   // without a formula Foundry would rewrite the whole table before rolling
   if (!table.formula) throw new Error(`table "${table.name}" has no formula: set one first (doc_update)`);
+  // the formula is data of the world: a huge or exploding one would freeze this browser
+  if (heavyFormula(table.formula)) throw new Error(`table "${table.name}": its formula "${String(table.formula).slice(0, 100)}" has too many dice (or dice that roll again and again) to be rolled safely from here`);
   for (const r of table.results) {
     if (r.type !== "document" || foundry.utils.parseUuid(r.documentUuid)?.type !== "RollTable") continue;
     const inner = await fromUuid(r.documentUuid);
@@ -307,16 +310,29 @@ function audioPlan(data) {
   return { playlists: [playlist], sounds: pairs([to]), stops: pairs(playing.filter((s) => s.id !== to.id)), ask: true, run: () => playlist.playNext(undefined, { direction: step }) };
 }
 
+/** Sounds about to start: one without an audio file plays nothing (refused), one whose local file is gone is only warned about. */
+async function audioFiles(plan, action) {
+  if (!["play", "next", "previous"].includes(action)) return [];
+  const warnings = [];
+  for (const [, s] of plan.sounds) {
+    if (s.path === null || s.path === "") throw new Error(`sound "${s.name}" has no audio file: nothing would play`);
+    const local = typeof s.path === "string" ? localPath(s.path) : null;
+    if (local && !await fileExists(local)) warnings.push(`sound "${s.name}": no file "${s.path}" in Foundry's data, it will stay silent`);
+  }
+  return warnings;
+}
+
 writes.table_sound = async (data, ctx) => {
   const plan = audioPlan(data);
   const listed = plan.sounds.map(([p, s]) => ({ playlist: p.name, sound: s.name, volume: percent(plan.volume ?? s.volume) }));
-  if (data.dryRun) return { action: data.action, sounds: listed, needsConfirmation: plan.ask };
+  const warnings = await audioFiles(plan, data.action);
+  if (data.dryRun) return { action: data.action, sounds: listed, ...(warnings.length ? { warnings } : {}), needsConfirmation: plan.ask };
   if (data.action === "stop" && !plan.sounds.length) return { result: { note: "nothing was playing" }, undo: null };
   if (plan.ask) {
     const titles = { play: ["play", "włączyć"], next: ["switch to the next track of", "przełączyć na następny utwór"], previous: ["switch back a track of", "cofnąć utwór"], volume: ["turn up", "pogłośnić"] };
     const [en, pl] = titles[data.action];
     await confirmed(ctx, t(`Claude wants to ${en} audio`, `Claude chce ${pl} (dźwięk)`),
-      [...plan.sounds.map(([p, s]) => soundRow(p, s, plan.volume)), ...(plan.stops ?? []).map(([p, s]) => stopRow(p, s)), heardWarning()],
+      [...plan.sounds.map(([p, s]) => soundRow(p, s, plan.volume)), ...(plan.stops ?? []).map(([p, s]) => stopRow(p, s)), ...warnings.map((w) => warning(w)), heardWarning()],
       () => { const p = audioPlan(data); return [p.sounds.map(([, s]) => [s.id, s.name, s.volume, s.playing]), (p.stops ?? []).map(([, s]) => s.id)]; });
   }
   ctx.inTime();
@@ -330,7 +346,7 @@ writes.table_sound = async (data, ctx) => {
   const changed = changedSounds(before, snapshot(plan.playlists));
   if (error && !changed.length) throw error;
   return {
-    result: { action: data.action, sounds: listed, ...(error ? { ok: false, error: error.message, warning: "only part may have been applied" } : {}) },
+    result: { action: data.action, sounds: listed, ...(warnings.length ? { warnings } : {}), ...(error ? { ok: false, error: error.message, warning: "only part may have been applied" } : {}) },
     undo: changed.length ? { kind: "table_audio", sounds: changed, confirm: true } : null,
   };
 };

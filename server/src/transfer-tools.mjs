@@ -3,7 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import { ToolError } from "./tools.mjs";
 import { matcher } from "./text.mjs";
-import { assertWritable, localPath, reallyPublic, remotePath } from "./transfer/paths.mjs";
+import { assertWritable, checkLocalName, localPath, reallyPublic, remotePath } from "./transfer/paths.mjs";
 import { browse, find, walk, download, upload, exists, makeDirs, pool } from "./transfer/remote.mjs";
 import { pullWorld } from "./transfer/pull.mjs";
 import { pushWorld } from "./transfer/push.mjs";
@@ -14,7 +14,7 @@ const PAGE = 500;
 
 async function filesDownload(world, a) {
   const conn = world.connection();
-  const out = localPath(world.config.filesDir, a.to ?? "");
+  const out = localPath(world.config.filesDir, checkLocalName(a.to ?? ""));
   const jobs = [];
   for (const wanted of a.paths) {
     const path = remotePath(wanted);
@@ -34,7 +34,7 @@ async function filesDownload(world, a) {
   if (a.dryRun) return { dryRun: true, nothingWritten: true, files: jobs.length, to: out, first: jobs.slice(0, 30).map((j) => j.path) };
   let saved = 0, skipped = 0, bytes = 0;
   const failed = await pool(jobs, async ({ path, as }) => {
-    const to = localPath(out, as);
+    const to = localPath(out, checkLocalName(as));
     if (existsSync(to) && !a.overwrite) return void skipped++;
     const size = await download(conn, path, to);
     if (size === null) throw new Error("not found");

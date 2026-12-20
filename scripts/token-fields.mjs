@@ -2,6 +2,7 @@
 // Used in the Gamemaster's browser; the MCP server only takes the help text, so nothing here may touch
 // Foundry when the file is loaded.
 import { fileExists, localPath } from "./files.mjs";
+import { activeMarkup } from "./guard.mjs";
 import { isPlain, fail, get, flag, text, color, angle, choose, named, number } from "./util.mjs";
 
 export const DISPOSITIONS = { secret: -2, hostile: -1, neutral: 0, friendly: 1 };
@@ -11,6 +12,15 @@ const RING_EFFECTS = { RING_PULSE: 2, RING_GRADIENT: 4, BKG_WAVE: 8, INVISIBILIT
 
 const whole = (min, max) => (v, what) => (Number.isInteger(number(v, what, min, max)) ? v : fail(`${what} must be a whole number`));
 const range = (min, max) => (v, what) => number(v, what, min, max);
+/** A name: one text of a sensible length that holds no script (other modules print names as HTML). */
+const label = (v, what) => {
+  text(v, what);
+  if (v.length > 500) fail(`${what} is at most 500 characters`);
+  const active = activeMarkup(v);
+  if (active) fail(`${what} holds ${active}`);
+  return v;
+};
+const MAX_DISTANCE = 5000;
 const optionalColor = (v, what) => (v === null || v === "" ? null : color(v, what));
 const oneOf = (names, value, what) => (names.includes(value) ? value : fail(`${what} is one of: ${names.join(", ") || "-"}`));
 
@@ -52,7 +62,7 @@ const field = (path, check, more = {}) => ({ path, check, ...more });
 
 /** flat key -> {path, check(value, key, current), read(stored)} */
 export const TOKEN_FIELDS = {
-  name: field("name", text),
+  name: field("name", label),
   displayName: field("displayName", null, enumerated(DISPLAY)),
   displayBars: field("displayBars", null, enumerated(DISPLAY)),
   bar1: field("bar1.attribute", (v, k) => (v === null || v === "" ? null : text(v, k))),
@@ -77,13 +87,13 @@ export const TOKEN_FIELDS = {
   anchorY: field("texture.anchorY", range(-5, 5)),
   alphaThreshold: field("texture.alphaThreshold", range(0, 1)),
 
-  lightBright: field("light.bright", range(0)),
-  lightDim: field("light.dim", range(0)),
+  lightBright: field("light.bright", range(0, MAX_DISTANCE)),
+  lightDim: field("light.dim", range(0, MAX_DISTANCE)),
   lightColor: field("light.color", optionalColor),
   lightAlpha: field("light.alpha", range(0, 1)),
   lightAngle: field("light.angle", range(0, 360)),
   lightNegative: field("light.negative", flag),
-  lightPriority: field("light.priority", whole(0)),
+  lightPriority: field("light.priority", whole(0, 1000)),
   lightColoration: field("light.coloration", whole()),
   lightAttenuation: field("light.attenuation", range(0, 1)),
   lightLuminosity: field("light.luminosity", range(0, 1)),
@@ -105,7 +115,7 @@ export const TOKEN_FIELDS = {
   }),
 
   sightEnabled: field("sight.enabled", flag),
-  sightRange: field("sight.range", (v, k) => (v === null ? null : number(v, k, 0))),
+  sightRange: field("sight.range", (v, k) => (v === null ? null : number(v, k, 0, MAX_DISTANCE))),
   sightAngle: field("sight.angle", range(0, 360)),
   visionMode: field("sight.visionMode", (v, k) => oneOf(Object.keys(CONFIG.Canvas?.visionModes ?? {}), v, k)),
   sightColor: field("sight.color", optionalColor),
@@ -115,7 +125,7 @@ export const TOKEN_FIELDS = {
   sightContrast: field("sight.contrast", range(-1, 1)),
   // one path per mode, see tokenValues
   detectionModes: field("detectionModes", null),
-  occlusionRadius: field("occludable.radius", range(0)),
+  occlusionRadius: field("occludable.radius", range(0, MAX_DISTANCE)),
 
   ringEnabled: field("ring.enabled", flag),
   ringColor: field("ring.colors.ring", optionalColor),
@@ -183,7 +193,7 @@ export async function tokenValues(input, current, { creating = false, prototype 
         if (reach === undefined) fail(`detection mode ${id} needs range (null = unlimited)`);
         out[`detectionModes.${id}`] = {
           enabled: flag(mode.enabled ?? old?.enabled ?? true, "enabled"),
-          range: reach === null ? null : number(reach, "range", 0),
+          range: reach === null ? null : number(reach, "range", 0, MAX_DISTANCE),
         };
       }
       continue;

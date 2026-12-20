@@ -11,6 +11,9 @@ import { esc, ID, t, pl } from "./util.mjs";
 
 const MAX_TEXT = 4000;
 const MAX_DICE = 100;
+/** All dice of one formula together, and with a re-rolling or exploding modifier (each such die may roll up to a thousand times). */
+const MAX_DICE_TOTAL = 300;
+const MAX_DICE_REROLLING = 20;
 /** Dice, numbers, operators, pools and functions. No [flavor], @data or anything that could be markup. */
 const FORMULA = /^[0-9a-z+\-*/(){},<>=!. ]+$/i;
 
@@ -28,12 +31,19 @@ function checkText(value, what, max = MAX_TEXT) {
   return value.trim();
 }
 
+/** Too many dice, or too many that roll again and again: the formula would freeze the browser. Pure. */
+export function heavyFormula(text) {
+  const dice = [...String(text).matchAll(/(\d+(?:\.\d+)?)\s*d(?![hl])/gi)].map((m) => Number(m[1]));
+  const total = dice.reduce((sum, n) => sum + n, 0);
+  const rerolling = /[\d)]\s*(?:xo?|rr?|ra)(?![a-z])/i.test(text);
+  return /\)\s*d(?![hl])/i.test(text) || dice.some((n) => n > MAX_DICE) || total > MAX_DICE_TOTAL || (rerolling && total > MAX_DICE_REROLLING);
+}
+
 export function checkFormula(formula) {
   const text = checkText(formula, "formula", 100);
   const Roll = foundry.dice.Roll;
   // a computed count, as in (999)d6 or max(999,1)d6, cannot be checked before rolling: refused
-  const tooMany = /\)\s*d(?![hl])/i.test(text) || [...text.matchAll(/(\d+(?:\.\d+)?)\s*d/gi)].some((m) => Number(m[1]) > MAX_DICE);
-  if (!FORMULA.test(text) || tooMany || !Roll.validate(text)) {
+  if (!FORMULA.test(text) || heavyFormula(text) || !Roll.validate(text)) {
     throw new Error(`not a usable dice formula: "${text}" (plain dice such as 2d6+3 or 4d6cs=6, at most ${MAX_DICE} dice per term, the number of dice written out)`);
   }
   return text;

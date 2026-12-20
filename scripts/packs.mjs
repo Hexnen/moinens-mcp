@@ -9,7 +9,8 @@ import { assertSceneDeletable } from "./deletion.mjs";
 import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
-import { say, escOpt as esc, list, allowed } from "./util.mjs";
+import { say, list, allowed } from "./util.mjs";
+const esc = view.escOpt;
 
 export const reads = {};
 export const writes = {};
