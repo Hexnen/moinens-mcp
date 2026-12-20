@@ -47,6 +47,8 @@ test("enrichers: only links to documents (never macros) and dice", () => {
   refused("@Macro[abc]", /not allowed/);
   refused("@UUID[Macro.abc]{run}", /macro/);
   refused("@UUID[Compendium.pack.Macro.abc]", /macro/);
+  refused("@UUID[Compendium.world.macros.abc]", /document type/);
+  refused("@Compendium[world.macros.abc]", /document type/);
   refused("@UUID[Actor.x y]", /not a reference/);
   refused("@Damage[1d6[fire]]", /./);
   refused("@Damage[1d6]", /not allowed/);

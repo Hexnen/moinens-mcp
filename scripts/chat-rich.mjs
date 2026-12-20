@@ -23,6 +23,7 @@ const ATTRIBUTE = /\s+([a-z][a-z0-9-]*)(?:\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'))?/g
 /** Names of the document types a link may point at; a macro would be run by the click. */
 const LINK_KINDS = new Set(["UUID", "Compendium", "Actor", "Item", "JournalEntry", "Scene", "RollTable", "Playlist", "Cards"]);
 const UUID = /^[A-Za-z0-9_.-]+$/;
+const COMPENDIUM_TYPES = new Set(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Playlist", "Cards", "Adventure"]);
 const ROLL_COMMAND = /^\/(?:r|roll)\s+/i;
 
 const clip = (s) => String(s).slice(0, 60).replace(/\s+/g, " ");
@@ -75,6 +76,11 @@ function checkEnrichers(text, { formula }, found) {
     const ref = reference.trim();
     if (!ref || !UUID.test(ref)) throw new Error(`@${kind}[${clip(reference)}]: not a reference such as Actor.abc123`);
     if (/(^|\.)Macro(\.|$)/.test(ref)) throw new Error(`@${kind}[${clip(ref)}]: a link to a macro would run it when clicked, so it is not posted`);
+    // a legacy compendium reference has no document type (Compendium.world.macros.<id>): it could be a macro
+    const full = kind === "Compendium" ? `Compendium.${ref}` : ref;
+    if (/^Compendium\./.test(full) && !full.split(".").slice(2).some((p) => COMPENDIUM_TYPES.has(p))) {
+      throw new Error(`@${kind}[${clip(ref)}]: name the document type (Compendium.<scope>.<pack>.<Type>.<id>) so that it can be checked`);
+    }
     found.links.push({ kind, reference: ref, ...(label ? { label } : {}), uuid: kind === "UUID" || kind === "Compendium" ? (kind === "Compendium" ? `Compendium.${ref}` : ref) : `${kind}.${ref}` });
   }
   // an @Word[ that did not match the full form above (missing "]")

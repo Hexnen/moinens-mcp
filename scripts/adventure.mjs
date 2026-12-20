@@ -188,7 +188,7 @@ writes.pack_adventure_undo = async (data, ctx) => {
   const created = data.created ?? {};
   const snapshots = data.snapshots ?? {};
   const types = Object.keys(created);
-  const docs = (type) => created[type].flatMap((id) => game.collections.get(type)?.get(id) ?? []);
+  const docs = (type) => (created[type] ?? []).flatMap((id) => game.collections.get(type)?.get(id) ?? []);
   const states = areaStates();
   const off = [...new Set([...types, ...Object.keys(snapshots)].map((type) => (type === "Folder" ? "documents" : areaOfType(type))))].filter((a) => !states[a]);
   if (off.length && !data.dryRun) throw new Error(`the Gamemaster has switched off changes in this area: ${off.join(", ")}`);

@@ -154,6 +154,18 @@ test("existing documents are never overwritten unless asked; overwriting says so
   assert.equal(world.Actor.has("aa2"), false);
 });
 
+test("undo of an import that only overwrote (nothing created) restores the old documents", async () => {
+  world.Actor.set("aa1", { _id: "aa1", name: "Old thug" });
+  world.Actor.set("aa2", { _id: "aa2", name: "Old boss" });
+  const done = await call("adventure_import", { pack: "mod.adv", adventure: "adv1", fields: ["actors"], overwrite: true });
+  assert.deepEqual(done.overwritten, { Actor: 2 });
+  assert.equal(world.Actor.get("aa1").name, "Thug");
+  const undone = await call("undo", { id: done.undoId });
+  assert.equal(undone.ok, true, JSON.stringify(undone));
+  assert.equal(world.Actor.get("aa1").name, "Old thug");
+  assert.equal(world.Actor.get("aa2").name, "Old boss");
+});
+
 test("macros are imported only with the macros area on, and the whole code is shown", async () => {
   settings.areas = { macros: true };
   const dry = await call("adventure_import", { pack: "mod.adv", adventure: "adv1", fields: ["macros"], dryRun: true });
