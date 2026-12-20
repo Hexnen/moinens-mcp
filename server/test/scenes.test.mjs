@@ -287,3 +287,23 @@ run("a level's name and elevation and the thumbnail are settable and undone", as
   assert.match((await set({ "level.visibility.levels": ["nope"] })).error, /level/);
   assert.match((await set({ colour: 1 })).error, /known: name, navigation/);
 });
+
+run("several scenes change with one dialog that lists each, and undo together", async () => {
+  const { call, state, docks, cellar } = await make();
+  const args = { scenes: ["Docks", "Cellar"], changes: { "environment.darknessLevel": 0.5 } };
+  const preview = await call("scene_set", { ...args, dryRun: true });
+  assert.equal(preview.gamemasterAsked, true, preview.error);
+  const done = await call("scene_set", args);
+  assert.equal(done.ok, true, done.error);
+  assert.equal(state.dialogs.length, 1);
+  const rows = state.dialogs[0].rows.join("");
+  assert.equal(rows.match(/environment\.darknessLevel/g).length, 2);
+  assert.match(rows, /Docks[\s\S]*Cellar/);
+  assert.deepEqual([docks.environment.darknessLevel, cellar.environment.darknessLevel], [0.5, 0.5]);
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.deepEqual([docks.environment.darknessLevel, cellar.environment.darknessLevel], [0, 0]);
+  state.answer = false;
+  assert.match((await call("scene_set", args)).error, /not confirmed/);
+  assert.equal(docks.environment.darknessLevel, 0);
+  assert.match((await call("scene_set", { scene: "Docks", ...args })).error, /either scene or scenes/);
+});

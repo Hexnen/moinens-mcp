@@ -83,6 +83,22 @@ Aktorów i dzienniki, które gracze widzą (lub zaczęliby widzieć po zmianie u
 w Foundry, więc wymagają otwartej karty MG. Tak samo każdy nowy obcy adres obrazu, dźwięku lub ramki
 (`http://`, `https://`, `//`): przeglądarka łączy się z nim przy samym wyświetleniu.
 
+## Wygody dla agenta
+
+- Jedno wywołanie i jedno okno MG (okno wymienia każdy krok): `doc_create` sceny z `background`, `grid`,
+  `width`/`height` (domyślnie z obrazu) i `activate`; `combat_create` z `initiative` i `start`;
+  `scene_set` z `scenes`; `settings_set` z `changes` (ustawienia „client” zmieniają się tylko w przeglądarce
+  MG, który wykonuje żądanie); `table_show_journal` z `grant: "observer"`; `actor_create`/`actor_import`
+  z `default`, `users`, `token`; `actor_update` z `tokenImg` (i `updatePlaced`); `token_status` i
+  `actor_status` dla tokenów i aktorów naraz; `pack_add` z `createFolder`; `journal_ownership` z `page`.
+- Zamiast id lub nazwy można podać uuid (`Actor.abc`); typowe inne nazwy parametrów są przyjmowane.
+- Odczyty pokazują uprawnienia po nazwach graczy, obrazy, efekty i `usedIn` (sceny, tokeny, walki);
+  `search` znajduje też dźwięki, wyniki tabel i karty.
+- `dryRun` pokazuje nowe dane, zawartość usuwanych dokumentów i to, czy MG będzie pytany.
+- `scene_change` przestawia tokeny skokiem; `animate: true` pokazuje przejście (bez patrzenia na ściany
+  i koszt ruchu).
+- Aktualizując serwer, zaktualizuj też moduł w Foundry: starszy moduł pomija nowe pola bez błędu.
+
 ## Pliki i kopia świata
 
 `files_list`, `files_download`, `files_upload`, `files_mkdir`, `world_pull`, `world_push`.
@@ -91,6 +107,9 @@ Pliki lokalne serwer czyta i zapisuje tylko w jednym folderze (`filesDir`, domy�
 `~/.moinens-mcp/files`). Wysyłka plików i tworzenie folderów na hoście wymagają włączonych zmian
 (punkt 4). Do `modules/`, `systems/` i baz światów serwer nie zapisuje. Foundry nie pozwala
 usuwać ani przenosić plików.
+
+`files_list` z `source: "public"` przegląda (tylko do odczytu) ikony samego Foundry, `search` szuka po
+nazwie, a `local: true` pokazuje `filesDir`. `files_upload` zwraca ścieżki wysłanych plików.
 
 Dodatkowe pola połączenia:
 
@@ -142,6 +161,13 @@ odpowiada serwerowi.
 - **Walka:** `combat_list`, `combat_get`, `combat_create`, `combat_add`, `combat_remove`,
   `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
   cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
+- **Rzuty z karty postaci** (tylko system `invincible`): `sheet_rolls` (co postać lub token może rzucić,
+  z pulą i obrażeniami liczonymi przez system), `sheet_roll` (karta czatu systemu, kości premiowe, tryb
+  public/gm/blind), `sheet_followup` (przepchnięcie, akceptacja, sztuczki), `sheet_damage` (przycisk
+  systemu „zadaj obrażenia”: pancerz, stany, rany; zawsze potwierdzane przez MG, bez cofania).
+  Rzuty należą do obszaru „czat” (koszt stresu i zużycie przedmiotu także do „aktorów”), obrażenia do
+  „aktorów” i „czatu”. Makra podpięte pod automatyzacje nie są uruchamiane. Blok i unik to zwykłe rzuty:
+  system niczego nie porównuje.
 
 `scene_set` zmienia też nazwę, miniaturę (`thumb`) i poziomy sceny: nazwę, kolejność, wysokości
 (`level.elevation.bottom/top`), widoczne z niego poziomy (`level.visibility.levels`) oraz tło, pierwszy
@@ -252,6 +278,14 @@ Każdy moduł może dodać własne akcje dla Claude (konwencja „actions v1”,
 `actions_search`, `actions_describe`, `actions_plan`, `actions_run`, cofanie przez `undo`.
 MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
 
+## Foldery
+
+- dokumenty świata i foldery (także makr i paska kompendiów): `doc_create` (`type: "Folder"`), `doc_update`
+  (nazwa), `doc_move`, `doc_delete` (tylko pusty); wiele dokumentów naraz: `bulk_update` z `changes.folder`;
+- kompendia na pasku: `pack_move`, `pack_create` z `folder`; wewnątrz kompendium: `pack_folder`
+  (tworzenie, nazwa, przenoszenie, usuwanie pustego), `pack_move_entries`, `pack_add` z `createFolder`;
+- foldery makr wymagają włączonego obszaru „Makra”.
+
 ## Makra
 
 `macro_list`, `macro_get` (bez karty MG), `macro_create`, `macro_update`, `macro_delete`, `macro_hotbar`
@@ -265,6 +299,10 @@ MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
 - nowego makra nie dostaje żaden gracz; **serwer żadnego makra nie uruchamia**;
 - `img` (ikona w `macro_create`/`macro_update`) to tylko istniejący plik obrazu tego Foundry lub ikona
   z zestawu Foundry, bez adresów zewnętrznych;
+- `folder` w `macro_create`/`macro_update` (nazwa, ścieżka „A/B” lub id; `""` to katalog główny) wkłada
+  makro do folderu makr i tworzy brakujące (z nadrzędnymi); `macro_update` z `macros` i `folder` przenosi
+  wiele makr jednym potwierdzeniem (bez kodu, sama lista); `macro_list`/`macro_get` pokazują ścieżkę;
+  `undo` cofa przeniesienie i usuwa utworzone wtedy foldery, jeśli są puste;
 - gotowy przycisk to jedno wywołanie i jedno potwierdzenie: `macro_create` albo (dla istniejącego
   makra) `macro_update` z `img` i `hotbar: true`; `undo` cofa wtedy i makro, i slot;
 - `macro_list` pokazuje ikonę (`img`) i sloty paska kont MG, które trzymają makro (`hotbar`);
@@ -326,7 +364,7 @@ automatycznych). Ustawienia „dla tej przeglądarki” pochodzą z karty MG, kt
 ## Ograniczenia
 
 - W działającym świecie nie można zmieniać użytkowników ani flag uruchamiających kod. Makra tylko przez
-  `macro_*` (zob. „Makra”); ich uruchamiania i folderów nie ma.
+  `macro_*` (zob. „Makra”); ich uruchamiania nie ma.
 - Widać wartości zapisane, bez tych, które system wylicza w przeglądarce.
 - Kompendia przeszukiwane są po nazwach. Zapisywać można tylko kompendia świata.
 - Strony w Markdown można tylko zastąpić w całości.

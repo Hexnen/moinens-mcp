@@ -1,5 +1,7 @@
 // HTML/markdown to readable text, search matching, and keeping results small.
 
+import { fold } from "../../scripts/match.mjs";
+
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“" };
 
 export function htmlToText(html) {
@@ -29,8 +31,7 @@ export function htmlToText(html) {
 
 export const looksLikeHtml = (s) => typeof s === "string" && /<\/?(p|h[1-6]|div|ul|ol|li|br|hr|strong|em|a|img|blockquote|pre|code|figure|iframe|video|audio|table|section|span)\b[^>]*>/i.test(s);
 
-/** Case- and diacritics-insensitive (ł does not decompose, so it is mapped by hand). */
-export const fold = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l").replace(/Ł/g, "L").toLowerCase();
+export { fold };
 
 /** All words of the query must occur. An empty query matches everything. */
 export function matcher(query) {

@@ -51,13 +51,13 @@ export const TABLE_TOOLS = [
         { action: a.action, playlist: playlist?._id, sound: sound?._id, volume: a.volume, dryRun: a.dryRun });
     }, WRITE),
   tool("table_show_journal", "Show a journal to players",
-    "Open a world journal entry, or one page of it, on the screens of users. The Gamemaster confirms. Users whose permissions hide it are left out unless force: true, which shows it to them anyway (the Gamemaster is warned); use force only if the user asked to reveal it. Cannot be undone.",
-    object({ journal: str("Journal id or name"), page: str("Page id or name"), to, force: bool("Show also to users without permission"), dryRun }, ["journal"]),
+    "Open a world journal entry, or one page of it, on the screens of users. The Gamemaster confirms. Users whose permissions hide it are left out unless grant: \"observer\" (lasting permission to read it, then show, in the same dialog; pages hidden on their own stay hidden unless named with page) or force: true (show once without permission, the Gamemaster is warned); use either only if the user asked to reveal it. Showing cannot be undone; undo takes the granted permission back.",
+    object({ journal: str("Journal id or name"), page: str("Page id or name"), to, force: bool("Show also to users without permission"), grant: { enum: ["observer"], description: "Also give the recipients permission to read it" }, dryRun }, ["journal"]),
     (world, a) => {
       const journal = find(world, "JournalEntry", a.journal, "journal");
       const page = a.page ? resolve(journal.pages ?? [], a.page, "page") : null;
       return act(world, "table_show_journal", `show journal "${journal.name}"${page ? ` / ${page.name}` : ""}`,
-        { journal: journal._id, page: page?._id, to: a.to, force: a.force, dryRun: a.dryRun });
+        { journal: journal._id, page: page?._id, to: a.to, force: a.force, grant: a.grant, dryRun: a.dryRun });
     }, WRITE),
   tool("table_show_image", "Show a picture to players",
     "Pop up a picture or video on the screens of users: a file already in Foundry (path as stored, e.g. worlds/x/map.webp; no URLs), or the picture of an actor, item, roll table or image page by uuid (also from a compendium). The Gamemaster confirms and sees the picture. Without title no name is shown. Cannot be undone.",

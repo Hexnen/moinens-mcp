@@ -11,6 +11,7 @@
 //   see at once (active or viewed scene).
 import { assertArea, readAllowed } from "./admin.mjs";
 import { MAX_BULK } from "./guard.mjs";
+import { matchDocs, uuidTail } from "./match.mjs";
 import { DISPOSITIONS, TOKEN_KEYS, file, nest, tokenRead, tokenValues } from "./token-fields.mjs";
 
 export const reads = {};
@@ -77,8 +78,9 @@ export function stored(doc) {
 /* ---------- finding ---------- */
 
 export function findScene(ref) {
-  const scene = game.scenes.get(ref) ?? list(game.scenes).find((s) => s.name === ref);
-  return scene ?? fail(`no scene "${ref}"`);
+  const hits = game.scenes.get(ref) ? [game.scenes.get(ref)] : matchDocs(list(game.scenes), ref);
+  if (hits.length > 1) fail(`several scenes match "${ref}", use an id: ${hits.slice(0, 15).map((s) => `${s.name} [${s.id}]`).join("; ")}`);
+  return hits[0] ?? fail(`no scene "${ref}"`);
 }
 
 function typeOf(type) {
@@ -99,12 +101,8 @@ function labelOf(type, doc) {
 
 export function findObject(scene, type, ref) {
   const all = list(scene[TYPES[type].coll]);
-  const byId = all.find((d) => d.id === ref);
-  if (byId) return byId;
-  const key = String(ref ?? "").toLowerCase();
-  if (!key.trim()) fail(`give the ${type} by id or name`);
-  let hits = all.filter((d) => labelOf(type, d).toLowerCase() === key);
-  if (!hits.length) hits = all.filter((d) => labelOf(type, d).toLowerCase().includes(key));
+  if (!String(ref ?? "").trim()) fail(`give the ${type} by id or name`);
+  const hits = matchDocs(all, ref, (d) => [labelOf(type, d)]);
   if (hits.length === 1) return hits[0];
   if (!hits.length) fail(`no ${type} "${ref}" on scene "${scene.name}"`);
   return fail(`${hits.length} ${type}s match "${ref}", use an id: ${hits.slice(0, 15).map((d) => `${labelOf(type, d)} [${d.id}]`).join("; ")}`);
@@ -463,7 +461,7 @@ const behaviorsOf = (region) => list(region.behaviors).filter((b) => !b.disabled
   && (typeof b.hasEvent !== "function" || TOKEN_EVENTS.some((e) => b.hasEvent(e))));
 
 /** Regions with behaviors a token sets off by being at, coming to or leaving one of these places. */
-export function triggered(scene, token, from, to) {
+export function triggered(scene, token, from, to, action = "displace") {
   const out = new Map();
   for (const region of list(scene.regions)) {
     // a toggle can switch on code that is disabled now, so it counts in any state
@@ -473,7 +471,7 @@ export function triggered(scene, token, from, to) {
     const attached = token.id && region.attachment?.token && (region.attachment.token.id ?? region.attachment.token) === token.id;
     const hit = attached
       || [from, to].some((place) => place && token.testInsideRegion(region, place))
-      || (from && to && !equal(from, to) && token.segmentizeRegionMovementPath(region, [{ ...from, action: "displace" }, { ...to, action: "displace" }]).length > 0);
+      || (from && to && !equal(from, to) && token.segmentizeRegionMovementPath(region, [{ ...from, action }, { ...to, action }]).length > 0);
     if (!hit) continue;
     if (toggles) fail(`token "${token.name}" would set off the region "${region.name}", which switches behaviors on and off (it can turn on a script or macro): do this by hand in Foundry`);
     out.set(region.id, { id: region.id, name: region.name, types: behaviors.map((b) => b.type) });
@@ -606,7 +604,7 @@ async function createObjects(data, ctx) {
     return [`+ ${describeNew(type, made)}`, ...fullRows("+", made)];
   });
   const why = reasons({ scene, visible, triggers: triggersNow() });
-  if (data.dryRun) return { ...head(scene, type), add: planned.map((p) => (p.name ? { name: p.name, ...p.data } : p.data)), ...(why.length ? { gamemasterConfirms: why } : {}) };
+  if (data.dryRun) return { ...head(scene, type), add: planned.map((p) => (p.name ? { name: p.name, ...p.data } : p.data)), ...(why.length ? { gamemasterConfirms: why } : {}), gamemasterAsked: why.length > 0 };
   await approve(ctx, scene, why, rows, () => [sceneState(scene, type, []), triggersNow()]);
 
   const made = [];
@@ -633,6 +631,15 @@ async function createObjects(data, ctx) {
 
 /* ---------- changing ---------- */
 
+/** How a token gets to its new place: a jump ("displace"), or when asked to animate its own way of moving
+ *  (walking if that one teleports). A change of level or of size alone has no path to walk. */
+function moveAction(doc, flat, animate) {
+  if (!animate || "level" in flat || !("x" in flat || "y" in flat)) return "displace";
+  const actions = globalThis.CONFIG?.Token?.movement?.actions;
+  const walks = (name) => !!name && (actions ? !!actions[name] && !actions[name].teleport : name !== "displace" && name !== "blink");
+  return [doc.movementAction, "walk", ...Object.keys(actions ?? {})].find(walks) ?? "displace";
+}
+
 /** Write planned changes; returns what really changed, per object. */
 async function writeChanges(scene, type, planned) {
   const { doc: docName, coll } = TYPES[type];
@@ -641,9 +648,9 @@ async function writeChanges(scene, type, planned) {
   for (const p of planned) {
     const flat = Object.fromEntries(p.changes.map((c) => [c.path, c.after]));
     if (type === "token" && MOVEMENT.some((k) => k in flat)) {
-      // placed by the Gamemaster: no walls, no movement cost, no walking animation
+      // placed by the Gamemaster: no walls, no movement cost
       moves[p.doc.id] = {
-        destination: { ...nest(flat), action: "displace" }, method: "api", autoRotate: false, showRuler: false,
+        destination: { ...nest(flat), action: p.action }, method: "api", autoRotate: false, showRuler: false,
         constrainOptions: { ignoreWalls: true, ignoreCost: true },
       };
     } else updates.push({ _id: p.doc.id, ...nest(flat) });
@@ -677,21 +684,31 @@ function changeResult(scene, type, done, error) {
 }
 
 /** Plan, ask and write. `wanted` is [{doc, data}] with data as path -> value. */
-async function change(ctx, scene, type, wanted, { dryRun, undo = true }) {
+async function change(ctx, scene, type, wanted, { dryRun, undo = true, animate = false }) {
   const planned = [];
   const moving = [];
-  const triggersNow = () => [...new Map(moving.flatMap(([doc, flat]) => {
+  const triggersNow = () => [...new Map(moving.flatMap(([doc, flat, action]) => {
     const source = sourceOf(doc);
-    return triggered(scene, doc, placeOf(source), placeOf(source, flat));
+    const way = (how) => triggered(scene, doc, placeOf(source), placeOf(source, flat), how);
+    if (action === "displace") return way(action);
+    try {
+      return way(action);
+    } catch (e) {
+      way("displace"); // refused for a jump too: say only that
+      throw new Error(`${e.message} (it is on the walking path: without animate the token jumps and does not cross it)`);
+    }
   }).map((r) => [r.id, r])).values()];
   for (const { doc, data } of wanted) {
     if (type === "region") regionGuard(doc);
     const changes = changesOf(doc, data);
     if (!changes.length) continue;
+    let action;
     if (type === "token" && changes.some((c) => MOVEMENT.includes(c.path))) {
-      moving.push([doc, Object.fromEntries(changes.map((c) => [c.path, c.after]))]);
+      const flat = Object.fromEntries(changes.map((c) => [c.path, c.after]));
+      action = moveAction(doc, flat, animate);
+      moving.push([doc, flat, action]);
     }
-    planned.push({ doc, changes });
+    planned.push({ doc, changes, action });
   }
   const after = (p) => ({ ...sourceOf(p.doc), ...nest(Object.fromEntries(p.changes.map((c) => [c.path, c.after]))) });
   const why = reasons({
@@ -703,6 +720,7 @@ async function change(ctx, scene, type, wanted, { dryRun, undo = true }) {
     ...head(scene, type),
     changes: planned.map((p) => ({ id: p.doc.id, name: labelOf(type, p.doc), values: p.changes })),
     ...(why.length ? { gamemasterConfirms: why } : {}),
+    gamemasterAsked: why.length > 0,
   };
   if (dryRun) return preview;
   if (!planned.length) return { result: { ...head(scene, type), note: "nothing needed to change" }, undo: null };
@@ -736,7 +754,7 @@ async function updateObjects(data, ctx) {
       fail(`change ${i + 1}: ${e.message}`);
     }
   }
-  return change(ctx, scene, type, wanted, { dryRun: data.dryRun });
+  return change(ctx, scene, type, wanted, { dryRun: data.dryRun, animate: data.animate === true });
 }
 
 /** Open, close or lock doors. */
@@ -745,7 +763,7 @@ async function doors(data, ctx) {
   const ds = choose(DOOR_STATES, data.state, "state");
   const all = list(scene.walls).filter((w) => w.door);
   const picked = data.all ? all : capped(data.walls, "walls (ids) or all: true").map((id) => {
-    const wall = scene.walls.get(id) ?? fail(`no wall "${id}" on scene "${scene.name}"`);
+    const wall = scene.walls.get(uuidTail(id)) ?? fail(`no wall "${id}" on scene "${scene.name}"`);
     return wall.door ? wall : fail(`wall ${id} is not a door`);
   });
   if (!picked.length) fail("this scene has no doors");
@@ -772,7 +790,7 @@ async function remove(ctx, scene, type, docs, { dryRun, undo = true }) {
   if (combatants.length && !dryRun) assertArea("combat");
   const why = reasons({ scene, deletes: true, visible: docs.some((d) => seen(scene, type, sourceOf(d))), triggers, combatants });
   const names = docs.map((d) => ({ id: d.id, name: labelOf(type, d) }));
-  if (dryRun) return { ...head(scene, type), remove: names, gamemasterConfirms: why };
+  if (dryRun) return { ...head(scene, type), remove: names, gamemasterConfirms: why, gamemasterAsked: true };
   if (!docs.length) return { result: { ...head(scene, type), note: "nothing to remove" }, undo: null };
 
   await approve(ctx, scene, why, docs.map((d) => `- ${labelOf(type, d) || type} [${d.id}] ${type === "wall" ? short(sourceOf(d).c) : `${sourceOf(d).x ?? ""}, ${sourceOf(d).y ?? ""}`}`),

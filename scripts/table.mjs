@@ -3,6 +3,7 @@
 import { assertArea, assertReadArea, readAllowed } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
 import { decoded, fileExists, localPath } from "./files.mjs";
+import { matchDocs } from "./match.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -43,7 +44,8 @@ function recipients(refs) {
       const key = String(ref).toLowerCase();
       const hits = key === "players" ? wanted
         : key === "gm" || key === "mg" ? others.filter((u) => u.isGM)
-          : others.filter((u) => u.id === ref || u.name.toLowerCase() === key);
+          : matchDocs(others, ref);
+      if (key !== "players" && key !== "gm" && key !== "mg" && hits.length > 1) throw new Error(`several users match "${ref}": ${hits.map((u) => u.name).join(", ")}`);
       if (!hits.length && key !== "players") throw new Error(`no user "${ref}" (users: ${others.map((u) => u.name).join(", ")})`);
       for (const u of hits) found.add(u);
     }
@@ -380,6 +382,11 @@ writes.table_audio = async (data, ctx) => {
 writes.table_show_journal = async (data, ctx) => {
   assertReadArea("journals");
   const force = !!data.force;
+  const grant = !!data.grant;
+  if (grant && data.grant !== "observer") throw new Error('grant is "observer"');
+  if (grant && force) throw new Error("give grant or force, not both");
+  // a lasting permission is a change of the journal
+  if (grant) (data.dryRun ? assertReadArea : assertArea)("journals");
   const plan = () => {
     const journal = get(game.journal, data.journal, "journal");
     const page = data.page ? get(journal.pages, data.page, "page") : null;
@@ -387,38 +394,71 @@ writes.table_show_journal = async (data, ctx) => {
     const allowed = (u) => journal.testUserPermission(u, "OBSERVER") && (!page || page.testUserPermission(u, "OBSERVER"));
     const hidden = online.filter((u) => !allowed(u));
     // Foundry itself would open an entry even for somebody without permission: leave them out here
-    const shown = force ? online : online.filter(allowed);
-    const pages = [...(page ? [page] : journal.pages)].filter((p) => shown.some((u) => force || p.testUserPermission(u, "OBSERVER")));
-    return { journal, page, shown, hidden, offline, pages };
+    const shown = force || grant ? online : online.filter(allowed);
+    const grants = !grant ? [] : hidden.flatMap((u) => {
+      // a page: the page itself, and the journal only as far as needed to open it
+      const wanted = page ? [[journal, "LIMITED", 1], [page, "OBSERVER", 2]] : [[journal, "OBSERVER", 2]];
+      return wanted.filter(([doc, level]) => !doc.testUserPermission(u, level)).map(([doc, , level]) => ({ doc, user: u, level }));
+    });
+    // after a grant of the journal, pages without permissions of their own follow it
+    const inherits = (p, u) => grant && !page && (p._source?.ownership?.default ?? p.ownership?.default ?? -1) === -1 && (p.ownership?.[u.id] ?? -1) === -1;
+    const granted = (p, u) => grant && p === page && hidden.includes(u);
+    const pages = [...(page ? [page] : journal.pages)].filter((p) => shown.some((u) => force || p.testUserPermission(u, "OBSERVER") || inherits(p, u) || granted(p, u)));
+    return { journal, page, shown, hidden, offline, pages, grants };
   };
   const now = plan();
-  const { journal, page, shown, hidden, offline } = now;
+  const { journal, page, shown, hidden, offline, grants } = now;
   if (!shown.length) {
     throw new Error(hidden.length
       ? `${names(hidden)}: no permission to see this. Pass force: true to show it anyway (only if the user wants that)`
       : `nobody to show it to${offline.length ? ` (offline: ${offline.join(", ")})` : ""}`);
   }
-  const needsConfirmation = shown.some((u) => !u.isGM);
+  const needsConfirmation = grants.length > 0 || shown.some((u) => !u.isGM);
+  const LEVELS = { 1: "limited", 2: "observer" };
+  const granting = grants.map((g) => `${g.user.name}: ${g.doc === journal ? journal.name : g.doc.name} → ${LEVELS[g.level]}`);
   const summary = {
     journal: journal.name, ...(page ? { page: page.name } : {}), to: shown.map((u) => u.name),
-    ...(hidden.length ? { [force ? "shownWithoutPermission" : "leftOutNoPermission"]: hidden.map((u) => u.name) } : {}),
+    ...(hidden.length && !grant ? { [force ? "shownWithoutPermission" : "leftOutNoPermission"]: hidden.map((u) => u.name) } : {}),
+    ...(grants.length ? { granted: granting } : {}),
     ...(offline.length ? { offline } : {}),
   };
-  if (data.dryRun) return { ...summary, pages: now.pages.map((p) => p.name), needsConfirmation };
+  if (data.dryRun) return { ...summary, pages: now.pages.map((p) => p.name), needsConfirmation, gamemasterAsked: needsConfirmation };
   if (needsConfirmation) {
     await confirmed(ctx, t("Claude wants to show a journal to players", "Claude chce pokazać graczom dziennik"), [
       row(t("Journal", "Dziennik"), journal.name),
       row(page ? t("Page", "Strona") : t("Pages", "Strony"), cut(now.pages.map((p) => p.name).join(", "), 1000) || "—"),
       row(t("Recipients", "Odbiorcy"), names(shown)),
+      ...(grants.length ? [warning(t(`Permission to read is granted and stays: ${granting.join("; ")}`, `Zostaną nadane trwałe uprawnienia: ${granting.join("; ")}`))] : []),
       ...(hidden.length && force ? [warning(t(`HIDDEN from these users by its permissions, they will see it anyway: ${names(hidden)}`,
         `UKRYTE przed nimi przez uprawnienia, a mimo to zobaczą: ${names(hidden)}`))] : []),
-      ...(hidden.length && !force ? [row(t("Left out (no permission)", "Pominięci (brak uprawnień)"), names(hidden))] : []),
-    ], () => { const p = plan(); return [p.journal.name, p.page?.name, p.pages.map((x) => [x.id, x.name]), p.shown.map((u) => u.id), p.hidden.map((u) => u.id)]; });
+      ...(hidden.length && !force && !grant ? [row(t("Left out (no permission)", "Pominięci (brak uprawnień)"), names(hidden))] : []),
+    ], () => { const p = plan(); return [p.journal.name, p.page?.name, p.pages.map((x) => [x.id, x.name]), p.shown.map((u) => u.id), p.hidden.map((u) => u.id), p.grants.map((g) => [g.doc.id, g.user.id, g.level])]; });
   }
   ctx.inTime();
   // never with an empty list: the server would take it as "everybody"
+  const restore = [];
+  for (const doc of new Set(grants.map((g) => g.doc))) {
+    const before = foundry.utils.deepClone(doc._source.ownership);
+    await doc.update(Object.fromEntries(grants.filter((g) => g.doc === doc).map((g) => [`ownership.${g.user.id}`, g.level])));
+    restore.push({ page: doc === journal ? null : doc.id, ownership: before, after: foundry.utils.deepClone(doc._source.ownership) });
+  }
   await foundry.documents.collections.Journal.show(page ?? journal, { force, users: shown.map((u) => u.id) });
-  return { result: summary, undo: null };
+  return { result: summary, undo: restore.length ? { kind: "table_revoke_journal", journal: journal.id, restore, confirm: true } : null };
+};
+
+/** The undo of a granted permission: the journal's and pages' ownership as it was before. */
+writes.table_revoke_journal = async (data, ctx) => {
+  (data.dryRun ? assertReadArea : assertArea)("journals");
+  const journal = get(game.journal, data.journal, "journal");
+  const found = data.restore.map((r) => ({ ...r, doc: r.page ? journal.pages.get(r.page) : journal })).filter((r) => r.doc);
+  const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
+  if (!data.force && found.some((r) => !same(r.doc._source.ownership, r.after))) throw new Error("not undone, the permissions were changed since. Pass force: true to overwrite.");
+  if (data.dryRun) return { journal: journal.name, restores: found.map((r) => r.doc.name), gamemasterAsked: true };
+  await confirmed(ctx, t("Claude wants to take a permission back", "Claude chce cofnąć uprawnienia"),
+    [row(t("Journal", "Dziennik"), journal.name), row(t("Restored", "Przywracane"), found.map((r) => r.doc.name).join(", "))],
+    () => found.map((r) => r.doc._source.ownership));
+  for (const r of found) await r.doc.update({ ownership: r.ownership }, { recursive: false, diff: false });
+  return { result: { journal: journal.name, restored: found.map((r) => r.doc.name) }, undo: null };
 };
 
 const extensionOk = (path) => {
@@ -528,9 +568,8 @@ writes.table_ping = async (data, ctx) => {
     let token = null;
     let point = { x: data.x, y: data.y };
     if (data.token !== undefined) {
-      const key = String(data.token).toLowerCase();
-      const hits = [...scene.tokens].filter((d) => d.id === data.token || d.name.toLowerCase() === key);
-      if (hits.length !== 1) throw new Error(hits.length ? `${hits.length} tokens are named "${data.token}", use an id: ${hits.map((d) => d.id).join(", ")}` : `no token "${data.token}" on the active scene`);
+      const hits = matchDocs([...scene.tokens], data.token);
+      if (hits.length !== 1) throw new Error(hits.length ? `${hits.length} tokens match "${data.token}", use an id: ${hits.map((d) => d.id).join(", ")}` : `no token "${data.token}" on the active scene`);
       token = hits[0];
       const { x, y } = token.getCenterPoint();
       point = { x, y };

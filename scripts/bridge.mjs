@@ -13,6 +13,8 @@ import * as table from "./table.mjs";
 import * as tokens from "./tokens.mjs";
 import * as levels from "./levels.mjs";
 import * as consoleLog from "./console.mjs";
+import * as sheet from "./sheet.mjs";
+import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
 const ID = "moinens-mcp";
@@ -45,7 +47,7 @@ function checkSubtype(type, subtype) {
   }
 }
 
-const COLLECTION = { Actor: "actors", Item: "items", JournalEntry: "journal", Folder: "folders", RollTable: "tables", Playlist: "playlists", Cards: "cards", Scene: "scenes" };
+const COLLECTION = { Actor: "actors", Item: "items", JournalEntry: "journal", Folder: "folders", RollTable: "tables", Playlist: "playlists", Cards: "cards", Scene: "scenes", Macro: "macros", Compendium: "packs" };
 const collectionOf = (type) => game[COLLECTION[type]];
 
 function find(op, pending) {
@@ -72,6 +74,17 @@ async function resolveFrom(op) {
   const overrides = expand(op.data ?? {});
   if (overrides.system) checkSystem(op.type, source.type, overrides.system);
   return { ...op, from: undefined, restore: true, data: foundry.utils.mergeObject(data, { ...overrides, _id: op.id }) };
+}
+
+/** actor_create/actor_import with token settings: checked like prototype_token_change, stored with the actor. */
+async function withToken(op) {
+  for (const key of Object.keys(op.token)) {
+    if (!PROTOTYPE_KEYS.includes(key)) throw new Error(`"${key}" cannot be set on a prototype token (known: ${PROTOTYPE_KEYS.join(", ")})`);
+  }
+  const base = op.data.prototypeToken ?? {};
+  const values = await tokenValues(op.token, base, { prototype: true });
+  const prototypeToken = foundry.utils.mergeObject(foundry.utils.deepClone(base), nest(values), { inplace: false });
+  return { ...op, token: undefined, data: { ...op.data, prototypeToken } };
 }
 
 /** A full copy of a world document. Nothing in it starts by itself: no active or listed scene, no playing audio. */
@@ -117,7 +130,8 @@ async function prepare(ops) {
   if (new Set(ops.map((o) => (o.parent ? o.parent.id : o.id))).size > MAX_BULK * 2) throw new Error(`too many documents in one request (at most ${MAX_BULK})`);
   for (const raw of ops) {
     checkOp(raw);
-    const op = await resolveFrom(raw);
+    let op = await resolveFrom(raw);
+    if (op.token) op = await withToken(op);
     // the server chose the id: it is how it finds the document again (and Item data given for undo already has it)
     if (op.action === "create") op.data = { ...op.data, _id: op.id };
     const doc = find(op, pending);
@@ -162,6 +176,8 @@ async function apply(op) {
       ? (await parentOf(op, none).createEmbeddedDocuments(op.type, [op.data], { keepId: true }))[0]
       : await docClass(op.type).create(op.data, { keepId: true });
     if (!made) throw new Error(`Foundry or the system refused to create ${op.type} "${op.data.name}"`);
+    // activation as the scene menu does it: one active scene, its playlist started
+    if (op.activate) await made.activate();
     return;
   }
   const doc = find(op, none);
@@ -172,7 +188,7 @@ async function apply(op) {
 
 /** Which requests the Gamemaster has to agree to, whatever the server says. */
 function needsConfirmation(ops) {
-  if (ops.some((o) => o.action === "delete") || isBulk(ops)) return true;
+  if (ops.some((o) => o.action === "delete" || o.activate) || isBulk(ops)) return true;
   const players = [...game.users].filter((u) => !u.isGM).map((u) => u.id);
   const none = new Map();
   return ops.some((op) => {
@@ -247,6 +263,9 @@ function changeRows(ops) {
       });
       more = `<ul>${lines.join("")}</ul>`;
     }
+    if (op.activate) {
+      more = `<p><strong>${pl ? "Scena zostanie aktywowana: wszyscy gracze zostaną na nią przeniesieni. Teraz aktywna" : "The scene is activated: all players are moved to it. Active now"}: ${esc(game.scenes.active?.name ?? "—")}</strong></p>${more}`;
+    }
     return `<li>${head}${warnings(op, doc)}${more}</li>`;
   });
 }
@@ -306,7 +325,7 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
-const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, tokens, levels, consoleLog];
+const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, tokens, levels, consoleLog, sheet];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
 async function confirmDialog(title, rows, ms) {

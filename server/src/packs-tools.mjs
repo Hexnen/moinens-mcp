@@ -1,9 +1,10 @@
 // Compendium management. Reading entries is in tools.mjs (list_packs, search, get); changes go through
 // writer.act() to scripts/packs.mjs in the Gamemaster's browser.
-import { ToolError, resolve, folderPath } from "./tools.mjs";
+import { ToolError, resolve, folderPath, packSidebar } from "./tools.mjs";
 import { folderTarget } from "./write-tools.mjs";
 import { expand } from "./write/diff.mjs";
 import { fold } from "./text.mjs";
+import { matchDocs } from "../../scripts/match.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
 import { COLLECTIONS } from "./foundry/world.mjs";
 import { REDACTED } from "./redact.mjs";
@@ -21,7 +22,7 @@ const writeTool = (name, title, description, input, run, more = {}) => tool(name
 function findPack(world, ref) {
   const byId = world.packs.get(ref);
   if (byId) return byId;
-  const hits = [...world.packs.values()].filter((p) => fold(p.label) === fold(ref));
+  const hits = matchDocs([...world.packs.values()], ref, (p) => [p.label]);
   if (hits.length === 1) return hits[0];
   if (hits.length) throw new ToolError(`several compendiums are called "${ref}", use the id: ${hits.map((p) => p.id).join(", ")}`);
   throw new ToolError(`no compendium "${ref}" (see list_packs)`);
@@ -47,6 +48,25 @@ const packFolder = (pack, wanted) => {
   return hits[0]._id;
 };
 
+/** A folder inside the pack: its id, or the path of one to make. */
+const packTarget = (pack, wanted, make) => {
+  try {
+    return { folder: packFolder(pack, wanted) };
+  } catch (e) {
+    if (!make || !e.message.startsWith("no folder")) throw e;
+    return { newFolder: wanted };
+  }
+};
+
+/** A folder of the compendium sidebar: its id (null = none) and the folders to make. */
+const sidebarTarget = (world, wanted, make) => {
+  const target = folderTarget(world, "Compendium", wanted, make);
+  return { folder: target.id, newFolders: target.ops.map((op) => ({ ...op.data, _id: op.id })) };
+};
+
+const sidebarFolder = str('Folder of the compendium sidebar: name, path ("A/B") or id; "" for none');
+const createFolder = { type: "boolean", description: "Create the folder if it does not exist" };
+
 /** Run a change and make sure the next read sees the compendiums as they are now. */
 async function act(world, { tool: name, title, data, packs = [] }) {
   try {
@@ -67,10 +87,13 @@ export const PACK_TOOLS = [
     object({ pack: packRef }),
     async (world, a) => {
       const config = (await world.setting("core.compendiumConfiguration")) ?? {};
+      const where = await packSidebar(world);
+      const sidebar = world.docs.get("Folder");
       const info = (p) => {
         const c = config[p.id] ?? {};
         return {
           id: p.id, label: p.label, type: p.type, source: p.packageType, entries: p.index.size,
+          ...(sidebar.has(where.get(p.id)) ? { folder: folderPath(sidebar, where.get(p.id)) } : {}),
           writable: p.packageType === "world", locked: c.locked ?? p.packageType !== "world",
           ...(c.ownership ?? p.ownership ? { ownership: c.ownership ?? p.ownership } : {}),
         };
@@ -85,14 +108,14 @@ export const PACK_TOOLS = [
     }),
 
   writeTool("pack_create", "Create a compendium", "Create an empty compendium in the world. Hidden from players unless visibleToPlayers (the Gamemaster then confirms).",
-    object({ label: str("Name shown in Foundry"), type: { enum: PACK_TYPES }, visibleToPlayers: { type: "boolean" }, dryRun }, ["label", "type"]),
+    object({ label: str("Name shown in Foundry"), type: { enum: PACK_TYPES }, visibleToPlayers: { type: "boolean" }, folder: sidebarFolder, createFolder, dryRun }, ["label", "type"]),
     (world, a) => act(world, {
       tool: "pack_create", title: `create compendium "${a.label}"`,
-      data: { kind: "pack_create", label: a.label, type: a.type, visibleToPlayers: !!a.visibleToPlayers, dryRun: !!a.dryRun },
+      data: { kind: "pack_create", label: a.label, type: a.type, visibleToPlayers: !!a.visibleToPlayers, ...(a.folder ? sidebarTarget(world, a.folder, a.createFolder) : {}), dryRun: !!a.dryRun },
     }), { destructive: false }),
 
   writeTool("pack_add", "Add to a compendium", "Copy documents into a world compendium: world documents (id, name) or any document by uuid (also from other compendiums). Not for macro compendiums.",
-    object({ pack: packRef, documents: entryRefs("uuid, or id/name of a world document of the compendium's type"), folder: str("Existing folder inside the compendium"), dryRun }, ["pack", "documents"]),
+    object({ pack: packRef, documents: entryRefs("uuid, or id/name of a world document of the compendium's type"), folder: str('Folder inside the compendium: name, path ("A/B") or id'), createFolder: { type: "boolean", description: "Create the folder if it does not exist" }, dryRun }, ["pack", "documents"]),
     (world, a) => {
       const pack = writable(world, a.pack);
       const own = [...(world.docs.get(pack.type)?.values() ?? [])];
@@ -101,9 +124,10 @@ export const PACK_TOOLS = [
         if (!world.docs.has(pack.type)) throw new ToolError(`give ${pack.type} documents as compendium uuids`);
         return `${pack.type}.${resolve(own, ref, pack.type)._id}`;
       });
+      const target = packTarget(pack, a.folder, a.createFolder);
       return act(world, {
         tool: "pack_add", title: `add ${sources.length} to compendium "${pack.label}"`, packs: [pack],
-        data: { kind: "pack_add", pack: pack.id, sources, folder: packFolder(pack, a.folder), dryRun: !!a.dryRun },
+        data: { kind: "pack_add", pack: pack.id, sources, ...target, dryRun: !!a.dryRun },
       });
     }, { destructive: false }),
 
@@ -162,6 +186,51 @@ export const PACK_TOOLS = [
     (world, a) => {
       const pack = writable(world, a.pack, { content: false });
       return act(world, { tool: "pack_rename", title: `rename compendium "${pack.label}" to "${a.label}"`, packs: [pack], data: { kind: "pack_rename", pack: pack.id, label: a.label, dryRun: !!a.dryRun } });
+    }),
+
+  writeTool("pack_move", "File compendiums", "Put one or several compendiums into a folder of the compendium sidebar (\"\" takes them out). The Gamemaster confirms. Folders themselves: doc_create (type Folder, subtype Compendium), doc_update, doc_move, doc_delete.",
+    object({ packs: entryRefs("Compendium ids or labels"), folder: sidebarFolder, createFolder, dryRun }, ["packs", "folder"]),
+    (world, a) => {
+      const packs = [...new Set(a.packs.map((ref) => findPack(world, ref)))];
+      return act(world, {
+        tool: "pack_move", title: `file ${packs.length} compendiums`,
+        data: { kind: "pack_move", packs: packs.map((p) => p.id), ...sidebarTarget(world, a.folder, a.createFolder), dryRun: !!a.dryRun },
+      });
+    }, { destructive: false }),
+
+  writeTool("pack_move_entries", "Move compendium entries", `Put up to ${MAX_BULK} entries of a world compendium into a folder inside it ("" = top level). The Gamemaster confirms. Not for macro compendiums.`,
+    object({ pack: packRef, entries: entryRefs("Entry ids or names"), folder: str('Folder inside the compendium: name, path ("A/B") or id; "" for the top level'), createFolder, dryRun }, ["pack", "entries", "folder"]),
+    (world, a) => {
+      const pack = writable(world, a.pack);
+      const entries = [...new Set(a.entries.map((ref) => entryId(pack, ref)))];
+      if (entries.length > MAX_BULK) throw new ToolError(`at most ${MAX_BULK} entries in one request`);
+      return act(world, {
+        tool: "pack_move_entries", title: `move ${entries.length} in compendium "${pack.label}"`, packs: [pack],
+        data: { kind: "pack_move_entries", pack: pack.id, entries, ...packTarget(pack, a.folder, a.createFolder), dryRun: !!a.dryRun },
+      });
+    }, { destructive: false }),
+
+  writeTool("pack_folder", "Compendium folders", "Create, rename, move or delete (only when empty) a folder inside a world compendium. The Gamemaster confirms. pack_info lists the folders. Not for macro compendiums.",
+    object({
+      pack: packRef, action: { enum: ["create", "rename", "move", "delete"] },
+      folder: str('The folder: name, path ("A/B") or id; for create the path to make'),
+      name: str("rename: the new name"), parent: str('move: the folder to put it in, "" for the top level'), dryRun,
+    }, ["pack", "action", "folder"]),
+    (world, a) => {
+      const pack = writable(world, a.pack);
+      const data = { kind: "pack_folder", pack: pack.id, action: a.action, dryRun: !!a.dryRun };
+      if (!a.folder?.trim()) throw new ToolError("give folder");
+      if (a.action === "create") data.newFolder = a.folder;
+      else data.folder = packFolder(pack, a.folder);
+      if (a.action === "rename") {
+        if (!a.name?.trim()) throw new ToolError("give name");
+        data.name = a.name.trim();
+      }
+      if (a.action === "move") {
+        if (a.parent === undefined) throw new ToolError("give parent");
+        data.parent = packFolder(pack, a.parent) ?? null;
+      }
+      return act(world, { tool: "pack_folder", title: `${a.action} folder in compendium "${pack.label}"`, packs: [pack], data });
     }),
 
   writeTool("pack_lock", "Lock or unlock a compendium", "Set the lock of a world compendium. Unlocking is confirmed by the Gamemaster. The other pack_ tools unlock and lock again by themselves.",

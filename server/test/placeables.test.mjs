@@ -165,6 +165,25 @@ test("moving a token goes past walls, and undo puts it back", async () => {
   assert.deepEqual([h.scene.tokens.get(id).x, h.scene.tokens.get(id).y, h.scene.tokens.get(id).rotation], [200, 100, 0]);
 });
 
+test("animate: true walks, checked against regions on the way; the default and undo jump", async () => {
+  const h = direct();
+  const [{ id }] = (await h.add("token", { actor: "a1", square: [1, 1] })).result.added;
+  const last = () => h.calls.findLast((c) => c[0] === "move")[1][id].destination.action;
+  h.scene.regions.set("trap", region("trap", ["executeScript"], () => false));
+  // only a walked segment crosses it, neither end is inside
+  h.scene.tokens.get(id).segmentizeRegionMovementPath = (_region, [, to]) => (to.action === "displace" ? [] : [{}]);
+  const update = (square, more) => h.run("scene_place_update", { type: "token", updates: [{ ref: id, square }], ...more });
+  await assert.rejects(update([5, 1], { animate: true }), /runs a script.*without animate/);
+  assert.equal(h.calls.filter((c) => c[0] === "move").length, 0);
+  await update([5, 1]);
+  assert.equal(last(), "displace");
+  h.scene.regions.clear();
+  const walked = await update([2, 1], { animate: true });
+  assert.equal(last(), "walk");
+  await h.undo(walked);
+  assert.equal(last(), "displace");
+});
+
 test("undo refuses to overwrite a later change", async () => {
   const h = direct();
   const made = await h.add("token", { actor: "a1", square: [1, 1] });

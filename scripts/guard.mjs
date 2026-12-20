@@ -19,7 +19,7 @@ const ROOT_KEYS = {
   Playlist: ["_id", "name", "description", "channel", "mode", "fade", "sorting", "seed", "folder", "sort", "ownership", "sounds"],
   Cards: ["_id", "name", "type", "img", "description", "width", "height", "rotation", "displayCount", "folder", "sort", "ownership", "cards"],
   // only a blank scene; its settings are changed by scene.update, here it can only be filed
-  Scene: ["_id", "name", "folder", "width", "height", "sort", "navigation", "active"],
+  Scene: ["_id", "name", "folder", "width", "height", "sort", "navigation", "active", "grid", "levels", "initialLevel"],
 };
 const ROOT_UPDATE_KEYS = { Scene: ["_id", "folder", "sort"] };
 
@@ -32,7 +32,7 @@ export const CHILDREN = {
   Card: { parent: "Cards", field: "cards", keys: ["_id", "name", "type", "description", "suit", "value", "back", "faces", "face", "width", "height", "rotation", "sort"] },
 };
 
-export const FOLDER_TYPES = ["Actor", "JournalEntry", "Item", "RollTable", "Playlist", "Cards", "Scene"];
+export const FOLDER_TYPES = ["Actor", "JournalEntry", "Item", "RollTable", "Playlist", "Cards", "Scene", "Macro", "Compendium"];
 /** Most documents one request may change or delete. */
 export const MAX_BULK = 100;
 
@@ -43,12 +43,15 @@ export function checkOp(op) {
   if (!["create", "update", "delete"].includes(op.action)) throw new Error(`unknown action "${op.action}"`);
   if (op.parent ? op.parent.type !== child?.parent : !root) throw new Error(`${op.type} has the wrong parent`);
   if (!op.id) throw new Error("operation without an id");
+  if (op.token !== undefined && !(op.type === "Actor" && op.action === "create")) throw new Error("token settings only go with a new actor");
   // a restore puts back values read from the real document, whatever keys it has
   if (op.action === "delete" || op.restore) return;
   const keys = op.parent ? child.keys : (op.action === "update" && ROOT_UPDATE_KEYS[op.type]) || root;
   const only = (data, allowed, what) => {
     for (const key of Object.keys(data ?? {})) {
-      if (!allowed.includes(key)) throw new Error(`${what}: "${key}" cannot be written`);
+      if (allowed.includes(key)) continue;
+      const hint = what === "Scene" && op.action === "update" ? "; only folder and sort here, scene settings are changed with scene_set (scenes: [...] for several)" : `; accepted: ${allowed.filter((k) => k !== "_id").join(", ")}`;
+      throw new Error(`${what}: "${key}" cannot be written${hint}`);
     }
   };
   only(op.data, keys, op.type);
@@ -60,10 +63,24 @@ export function checkOp(op) {
   }
   if (op.action === "create" && !op.parent && !op.from && !op.data?.name) throw new Error(`${op.type}: a new document needs a name`);
   if (op.type === "Folder" && op.action === "create" && !FOLDER_TYPES.includes(op.data?.type)) {
-    throw new Error("only folders of actors, journals, items, roll tables, playlists, cards and scenes");
+    throw new Error(`only folders of ${FOLDER_TYPES.join(", ")}`);
   }
-  if (op.type === "Scene" && op.data?.active) throw new Error("a scene is not activated here");
+  if (op.type === "Scene") checkScene(op);
+  if (op.activate !== undefined && !(op.type === "Scene" && op.action === "create")) throw new Error("only a new scene is activated here");
   if (op.action === "update" && op.data?.type !== undefined && op.type !== "TableResult") throw new Error("the document type cannot be changed");
+}
+
+/** A new scene may have one level with a background picture of this server. It is never written as active:
+ *  activation is asked for with the operation's own `activate` flag, which is always confirmed. */
+function checkScene(op) {
+  if (op.data?.active) throw new Error("a scene is not activated here");
+  const levels = op.data?.levels;
+  if (levels === undefined) return;
+  const only = (data, keys) => Object.keys(data ?? {}).every((k) => keys.includes(k));
+  if (!Array.isArray(levels) || levels.length > 1 || levels.some((l) => !only(l, ["_id", "name", "background"]) || !only(l.background, ["src", "color"]))) {
+    throw new Error("Scene: a new scene takes one level with a background (src, color)");
+  }
+  if (externalAddresses(levels).length) throw new Error("Scene: the background is a file of this server, not an address");
 }
 
 /** Would players notice this document (as stored) right away? `players` are the ids of non-GM users. */

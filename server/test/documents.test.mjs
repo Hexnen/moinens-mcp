@@ -304,3 +304,67 @@ test("pure rules", () => {
   assert.ok(!isBulk([{ type: "Folder", action: "create", id: "f" }, { type: "Item", action: "update", id: "i" }]));
   assert.equal(unsafe({ type: "Cards", action: "delete", id: "c" }, { _id: "c", cards: [{ _id: "k", origin: "c" }] }), null);
 });
+
+test("a new scene with a picture and activation is one dialog that says so", async () => {
+  const { gm, state, call, socket } = await world();
+  socket().gmTab = true;
+  globalThis.foundry.applications.apps = { FilePicker: { implementation: { browse: async () => ({ files: ["maps/cave.webp"] }) } } };
+  globalThis.foundry.canvas = { loadTexture: async () => ({ width: 1600, height: 900 }) };
+  const classes = globalThis.getDocumentClass;
+  const activated = [];
+  globalThis.getDocumentClass = (type) => {
+    const cls = classes(type);
+    if (type !== "Scene") return cls;
+    const scene = function () {};
+    scene.create = async (data) => Object.assign(await cls.create(data), { activate: async () => { activated.push(data._id); } });
+    return scene;
+  };
+  const args = { type: "Scene", name: "Cave", background: "maps/cave.webp", grid: { size: 50 }, activate: true };
+  const preview = await call("doc_create", { ...args, dryRun: true });
+  assert.equal(preview.gamemasterAsked, true, preview.error);
+  assert.deepEqual([preview.changes[0].data.width, preview.changes[0].data.height], [1600, 900]);
+  assert.equal(preview.previousActiveScene.name, "Now");
+  assert.equal(gm.dialogs.length, 0);
+  const done = await call("doc_create", args);
+  assert.equal(done.ok, true, done.error);
+  assert.equal(gm.dialogs.length, 1);
+  assert.match(gm.dialogs[0].content, /aktywowana/);
+  const made = state.scenes.at(-1);
+  assert.deepEqual([made.active, made.grid.size, made.levels[0].background.src], [false, 50, "maps/cave.webp"]);
+  assert.deepEqual(activated, [made._id]);
+});
+
+test("an actor gets permissions and token settings at creation", async () => {
+  const { state, call, socket } = await world();
+  socket().gmTab = true;
+  globalThis.foundry.applications.apps = { FilePicker: { implementation: { browse: async () => ({ files: ["t.webp"] }) } } };
+  const made = await call("actor_create", { name: "Orc", type: "npc", users: { GM: "owner" }, default: "limited", token: { src: "t.webp", disposition: "hostile" } });
+  assert.equal(made.ok, true, made.error);
+  const actor = state.actors.at(-1);
+  assert.deepEqual(actor.ownership, { default: 1, gm: 3 });
+  assert.deepEqual([actor.prototypeToken.texture.src, actor.prototypeToken.disposition], ["t.webp", -1]);
+  assert.match((await call("actor_create", { name: "O2", type: "npc", token: { flags: {} } })).error, /cannot be set on a prototype token/);
+});
+
+test("macro and compendium folders: create, rename, delete; macro folders need the macros area", async () => {
+  const w = await world();
+  w.state.settings.push({ key: "moinens-mcp.areas", value: JSON.stringify({}) });
+  assert.match((await w.call("doc_create", { type: "Folder", name: "Quakes", subtype: "Macro" })).error, /macros/);
+  assert.equal(w.state.folders.filter((f) => f.type === "Macro").length, 0);
+  w.state.settings.at(-1).value = JSON.stringify({ macros: true });
+  // deletions are confirmed in the Gamemaster's tab
+  w.socket().gmTab = true;
+  Object.assign(globalThis.game, { macros: [], packs: [] });
+  const stored = globalThis.game.settings.get;
+  globalThis.game.settings.get = (m, key) => (key === "areas" ? { macros: true } : stored(m, key));
+  for (const subtype of ["Macro", "Compendium"]) {
+    const made = await w.call("doc_create", { type: "Folder", name: `${subtype} box`, subtype });
+    assert.ok(made.ok, JSON.stringify(made));
+    const renamed = await w.call("doc_update", { type: "Folder", doc: `${subtype} box`, changes: { name: `${subtype} crate` } });
+    assert.ok(renamed.ok, JSON.stringify(renamed));
+    const gone = await w.call("doc_delete", { type: "Folder", doc: `${subtype} crate` });
+    assert.ok(gone.ok, JSON.stringify(gone));
+    const back = await w.call("undo", { id: gone.undoId });
+    assert.ok(back.ok, JSON.stringify(back));
+  }
+});

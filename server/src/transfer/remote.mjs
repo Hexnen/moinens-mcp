@@ -14,8 +14,8 @@ const encoded = (path) => path.split("/").map(encodeURIComponent).join("/");
 const decoded = (path) => { try { return decodeURIComponent(path); } catch { return path; } };
 
 /** `conn` is {socket, sessionId, url}. */
-export async function browse(conn, path) {
-  const r = await request(conn.socket, "manageFiles", { action: "browseFiles", storage: "data", target: encoded(path) }, {});
+export async function browse(conn, path, storage = "data") {
+  const r = await request(conn.socket, "manageFiles", { action: "browseFiles", storage, target: encoded(path) }, {});
   if (r?.error) throw new FoundryError("protocol", `cannot list "${path}": ${r.error}`);
   const clean = (list = []) => list.map(decoded).filter((p) => !isPrivate(p));
   return { dirs: clean(r.dirs), files: clean(r.files) };
@@ -31,6 +31,22 @@ export async function walk(conn, path, limit = 50_000) {
     if (files.length > limit) throw new FoundryError("protocol", `more than ${limit} files under "${path}"; pick a smaller folder`);
   }
   return files;
+}
+
+/** Files under a folder whose path `match`es, breadth first; stops at enough hits or too many folders. */
+export async function find(conn, path, match, { storage = "data", hits = 500, folders = 1000 } = {}) {
+  const files = [];
+  let level = [path];
+  let listed = 0;
+  while (level.length && files.length < hits && listed < folders) {
+    const some = level.splice(0, Math.min(8, folders - listed));
+    listed += some.length;
+    for (const found of await Promise.all(some.map((dir) => browse(conn, dir, storage)))) {
+      level.push(...found.dirs);
+      files.push(...found.files.filter((f) => match(f)));
+    }
+  }
+  return { files: files.slice(0, hits), ...(level.length || files.length > hits ? { truncated: "not everything was searched: narrow path or search" } : {}) };
 }
 
 /** Stream one file to disk. Returns its size, or null when the host has no such file. */

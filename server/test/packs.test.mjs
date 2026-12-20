@@ -44,11 +44,12 @@ async function make({ lang = "en" } = {}) {
     get documentName() { return this.metadata.type; }
     get locked() { return this.config.locked ?? this.metadata.packageType !== "world"; }
     get ownership() { return this.config.ownership ?? this.metadata.ownership ?? { PLAYER: "OBSERVER", ASSISTANT: "OWNER" }; }
-    get folders() { return { contents: [...this.folderDocs.values()].map((f) => ({ id: f._id, toObject: () => structuredClone(f) })) }; }
+    get folders() { return { contents: [...this.folderDocs.values()].map((f) => ({ id: f._id, name: f.name, folder: f.folder, toObject: () => structuredClone(f) })) }; }
+    get folder() { return this.config.folder ?? null; }
     async configure(c) {
       for (const [k, v] of Object.entries(c)) if (v === undefined) delete this.config[k]; else this.config[k] = v;
     }
-    get index() { return [...this.docs.values()].map((d) => ({ _id: d._id, name: d.name, type: d.type })); }
+    get index() { return [...this.docs.values()].map((d) => ({ _id: d._id, name: d.name, type: d.type, ...(d.folder ? { folder: d.folder } : {}) })); }
     async getIndex() { return this.index; }
     async getDocuments(query = {}) {
       return [...this.docs.values()].filter((d) => !query._id__in || query._id__in.includes(d._id))
@@ -106,9 +107,21 @@ async function make({ lang = "en" } = {}) {
       static async createDocuments(data, { pack } = {}) {
         for (const d of data) if (pack) unlockedPack(pack).folderDocs.set(d._id, structuredClone(d));
           else game.folders.set(d._id, { id: d._id, ...d });
+        if (pack) changed(game.packs.get(pack), "Folder");
         return data.map((d) => ({ id: d._id }));
       }
-      static async deleteDocuments(ids) { ids.forEach((i) => game.folders.delete(i)); return ids; }
+      static async updateDocuments(updates, { pack }) {
+        const p = unlockedPack(pack);
+        for (const u of updates) Object.assign(p.folderDocs.get(u._id), u);
+        changed(p, "Folder");
+        return updates;
+      }
+      static async deleteDocuments(ids, { pack } = {}) {
+        const store = pack ? unlockedPack(pack).folderDocs : game.folders;
+        ids.forEach((i) => store.delete(i));
+        if (pack) changed(game.packs.get(pack), "Folder");
+        return ids;
+      }
     },
   };
   cls.Scene = plainClass(state.scenes);
@@ -485,4 +498,79 @@ run("a failed restore leaves the entries as they were; the marker of a shortened
   assert.deepEqual(t.names("world.mine"), ["Silk rope", "Torch"]);
   assert.equal(pack.docs.size, 2);
   assert.match((await t.call("pack_update", { pack: "world.mine", updates: [{ entry: "Torch", changes: { "system.note": "abc… [900 chars total]" } }] })).error, /chars total/);
+});
+
+run("pack_add can create the folder; undo takes entry and folder away", async () => {
+  const { call, state } = await make();
+  assert.ok((await call("pack_create", { label: "Loot Box", type: "Item" })).ok);
+  const args = { pack: "Loot Box", documents: [`Item.${ITEM}`], folder: "Gear/Lights" };
+  assert.match((await call("pack_add", args)).error, /no folder/);
+  const added = await call("pack_add", { ...args, createFolder: true });
+  assert.equal(added.ok, true, added.error);
+  const pack = game.packs.get("world.loot-box");
+  const folders = [...pack.folderDocs.values()];
+  assert.deepEqual(folders.map((f) => f.name), ["Gear", "Lights"]);
+  assert.equal([...pack.docs.values()][0].folder, folders[1]._id);
+  const deleted = [];
+  const cls = getDocumentClass("Folder");
+  cls.deleteDocuments = async (ids) => { for (const id of ids) { pack.folderDocs.delete(id); deleted.push(id); } return ids; };
+  assert.equal((await call("undo", { id: added.undoId })).ok, true);
+  assert.deepEqual(deleted, [folders[1]._id, folders[0]._id]);
+  assert.equal(pack.docs.size, 0);
+});
+
+run("folders inside a compendium: create, rename, move entries and folders, delete, all undone", async () => {
+  const t = await make();
+  const pack = t.mine();
+  const paths = () => [...pack.folderDocs.values()].map((f) => f.name).sort();
+  const where = (name) => pack.folderDocs.get([...pack.docs.values()].find((d) => d.name === name).folder)?.name ?? null;
+
+  const moved = await t.call("pack_move_entries", { pack: "world.mine", entries: ["Rope", "Torch"], folder: "Gear/Light", createFolder: true });
+  assert.deepEqual(moved.createFolders, ["Gear", "Gear/Light"], JSON.stringify(moved));
+  assert.equal(where("Rope"), "Light");
+  await t.h.world.sync();
+  const listed = await t.h.call("list_packs", { pack: "world.mine" });
+  assert.equal(listed.items[0].folder, "Gear/Light", JSON.stringify(listed));
+
+  assert.match((await t.call("pack_folder", { pack: "world.mine", action: "delete", folder: "Gear" })).error, /not empty/);
+  const made = await t.call("pack_folder", { pack: "world.mine", action: "create", folder: "Spare" });
+  assert.ok(made.undoId, JSON.stringify(made));
+  await t.h.world.sync();
+  const renamed = await t.call("pack_folder", { pack: "world.mine", action: "rename", folder: "Spare", name: "Extra" });
+  assert.deepEqual(paths(), ["Extra", "Gear", "Light"], JSON.stringify(renamed));
+  await t.h.world.sync();
+  const filed = await t.call("pack_folder", { pack: "world.mine", action: "move", folder: "Extra", parent: "Gear" });
+  assert.ok(filed.undoId, JSON.stringify(filed));
+  await t.h.world.sync();
+  const gone = await t.call("pack_folder", { pack: "world.mine", action: "delete", folder: "Gear/Extra" });
+  assert.deepEqual(paths(), ["Gear", "Light"], JSON.stringify(gone));
+  for (const step of [gone, filed, renamed, made, moved]) {
+    const undone = await t.undo(step.undoId);
+    assert.ok(undone.ok, JSON.stringify(undone));
+  }
+  assert.deepEqual(paths(), []);
+  assert.equal(where("Rope"), null);
+});
+
+run("compendiums are filed into sidebar folders, with the folders made on the way", async () => {
+  const t = await make();
+  const pack = t.mine();
+  const folders = () => [...game.folders.values()].map((f) => f.name).sort();
+  game.folders[Symbol.iterator] = function () { return this.values(); };
+  t.state.answer = false;
+  assert.match((await t.call("pack_move", { packs: ["world.mine"], folder: "A/B", createFolder: true })).error, /not confirmed/);
+  assert.deepEqual(folders(), []);
+  t.state.answer = true;
+  const moved = await t.call("pack_move", { packs: ["world.mine"], folder: "A/B", createFolder: true });
+  assert.ok(moved.undoId, JSON.stringify(moved));
+  assert.deepEqual(folders(), ["A", "B"]);
+  assert.equal(game.folders.get(pack.config.folder).name, "B");
+  const undone = await t.undo(moved.undoId);
+  assert.ok(undone.ok, JSON.stringify(undone));
+  assert.equal(pack.config.folder, null);
+  assert.deepEqual(folders(), []);
+  const made = await t.call("pack_create", { label: "Filed", type: "Item", folder: "C", createFolder: true });
+  assert.equal(made.folder, "C", JSON.stringify(made));
+  assert.ok((await t.undo(made.undoId)).ok);
+  assert.deepEqual(folders(), []);
 });

@@ -22,6 +22,11 @@ beforeEach(async () => {
     async update(data) { Object.assign(d, data); },
     async delete() { stored.splice(stored.indexOf(d), 1); },
   };
+  const shelves = h.state.folders;
+  const shelf = (f) => f && { ...structuredClone(f), id: f._id, async delete() { shelves.splice(shelves.indexOf(f), 1); } };
+  class Folder {
+    static async create(data) { shelves.push(structuredClone(data)); return data; }
+  }
   class Macro {
     static async create(data) { stored.push({ ...structuredClone(data), ownership: { ...data.ownership, gm: 3 } }); return data; }
   }
@@ -37,14 +42,14 @@ beforeEach(async () => {
     },
   };
   globalThis.game = {
-    user, world: { id: "w" }, folders: new Map(),
+    user, world: { id: "w" }, folders: { get: (id) => shelf(shelves.find((f) => f._id === id)), [Symbol.iterator]: () => shelves.map(shelf)[Symbol.iterator]() },
     users: [{ id: "p1", name: "Ola", isGM: false }],
-    macros: { get: (id) => wrap(stored.find((d) => d._id === id)) },
+    macros: { get: (id) => wrap(stored.find((d) => d._id === id)), [Symbol.iterator]: () => stored.map(wrap)[Symbol.iterator]() },
     modules: { get: () => ({ version: "1" }) },
     i18n: { lang: "pl", localize: (k) => k },
     settings: { get: (_m, k) => settings[k], set: async (_m, k, v) => { settings[k] = v; } },
   };
-  globalThis.getDocumentClass = () => Macro;
+  globalThis.getDocumentClass = (name) => (name === "Folder" ? Folder : Macro);
   const files = { data: ["icons-mine/a.webp", "icons-mine/notes.txt"], public: ["icons/svg/d20.svg"] };
   globalThis.foundry = {
     utils: { escapeHTML: (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;") },
@@ -74,7 +79,10 @@ async function call(name, args = {}) {
   return result.isError ? { error: text } : JSON.parse(text);
 }
 /** the fake socket has no broadcasts: reload the cache as a real change would */
-const resync = () => h.world.docs.set("Macro", new Map(macros.map((m) => [m._id, structuredClone(m)])));
+const resync = () => {
+  h.world.docs.set("Macro", new Map(macros.map((m) => [m._id, structuredClone(m)])));
+  h.world.docs.set("Folder", new Map(h.state.folders.map((f) => [f._id, structuredClone(f)])));
+};
 const CODE = 'const a = "<img src=x onerror=1>";\r\nui.notifications.info(a);';
 
 test("off by default: nothing is shown and nothing is written", async () => {
@@ -321,4 +329,72 @@ test("list: icon and the hotbar slots of Gamemaster accounts, kept current", asy
   assert.deepEqual(row.hotbar, [{ user: "GM", slot: 3 }, { user: "GM", slot: 7 }]);
   h.world.apply({ type: "User", action: "update", operation: { recursive: false }, result: [{ _id: "gm", hotbar: {} }] });
   assert.deepEqual((await call("macro_list")).macros[0].hotbar, []);
+});
+
+const macroFolders = () => h.state.folders.filter((f) => f.type === "Macro");
+const QUAKE = "efekty mapy/trzęsienie ziemi";
+
+test("folder on create: missing parents are made after the dialog; undo removes them; lists show the path", async () => {
+  const dry = await call("macro_create", { name: "Q", command: "q()", folder: QUAKE, dryRun: true });
+  assert.deepEqual(dry.createFolders, ["efekty mapy", QUAKE], JSON.stringify(dry));
+  dialog.answer = "no";
+  assert.match((await call("macro_create", { name: "Q", command: "q()", folder: QUAKE })).error, /not confirmed/);
+  assert.equal(macroFolders().length, 0);
+  dialog.answer = "yes";
+  const made = await call("macro_create", { name: "Q", command: "q()", folder: `${QUAKE}/` });
+  assert.equal(made.folder, QUAKE, JSON.stringify(made));
+  assert.match(dialog.shown.at(-1), /trzęsienie ziemi/);
+  const [top, sub] = macroFolders();
+  assert.equal(sub.folder, top._id);
+  assert.equal(macros.at(-1).folder, sub._id);
+  resync();
+  assert.equal((await call("macro_get", { macro: "Q" })).folder, QUAKE);
+  assert.equal((await call("macro_list", { search: "Q" })).macros[0].folder, QUAKE);
+  const again = await call("macro_create", { name: "R", command: "r()", folder: "trzęsienie ziemi" });
+  assert.equal(again.folder, QUAKE, JSON.stringify(again));
+  assert.equal(macroFolders().length, 2);
+  assert.equal((await call("undo", { id: made.undoId })).ok, true);
+  assert.equal(macroFolders().length, 2, "still holds R");
+  assert.equal((await call("undo", { id: again.undoId })).ok, true);
+  assert.equal(macros.length, 1);
+});
+
+test("folder on update: move, move to root, undo drops the folders made", async () => {
+  Object.assign(macros[0], { command: "old()", type: "script" });
+  resync();
+  const moved = await call("macro_update", { macro: "m1", folder: QUAKE });
+  assert.equal(moved.folder, QUAKE, JSON.stringify(moved));
+  assert.equal(macros[0].folder, macroFolders()[1]._id);
+  resync();
+  assert.match((await call("macro_update", { macro: "m1", folder: QUAKE })).note, /nothing/);
+  const out = await call("macro_update", { macro: "m1", folder: "" });
+  assert.equal(macros[0].folder, null, JSON.stringify(out));
+  assert.equal((await call("undo", { id: out.undoId })).ok, true);
+  assert.equal(macros[0].folder, macroFolders()[1]._id);
+  assert.equal((await call("undo", { id: moved.undoId })).ok, true);
+  assert.equal(macros[0].folder, null);
+  assert.equal(macroFolders().length, 0);
+});
+
+test("several macros move with one dialog and back", async () => {
+  await call("macro_create", { name: "B", command: "b()" });
+  resync();
+  dialog.shown.length = 0;
+  const args = { macros: ["m1", "B"], folder: QUAKE };
+  assert.equal((await call("macro_update", { ...args, dryRun: true })).createFolders.length, 2);
+  assert.match((await call("macro_update", { ...args, command: "x" })).error, /only moves/);
+  assert.equal(dialog.shown.length, 0);
+  const done = await call("macro_update", args);
+  assert.deepEqual(done.moved, ["Macro", "B"], JSON.stringify(done));
+  assert.equal(dialog.shown.length, 1);
+  assert.ok(macros.every((m) => m.folder === macroFolders()[1]._id));
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.ok(macros.every((m) => !m.folder));
+  assert.equal(macroFolders().length, 0);
+});
+
+test("folders need the macros permission", async () => {
+  settings.areas = {};
+  assert.match((await call("macro_update", { macros: ["m1"], folder: "X" })).error, /switched off.*macros/);
+  assert.equal(macroFolders().length, 0);
 });

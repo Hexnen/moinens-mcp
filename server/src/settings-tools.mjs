@@ -18,11 +18,21 @@ export const SETTINGS_TOOLS = [
   tool("settings_list", "Module settings", "Settings of modules, the system and core: name, hint, current value, default, choices. Without module or search: the number of settings per module. Needs a Gamemaster tab; client settings are those of that tab.",
     object({ module: str('Module id, the system id, or "core"'), search: str("Text in key, name or hint"), offset: { type: "integer", minimum: 0 } }),
     (world, a) => world.writer.settings({ module: a.module, search: a.search, offset: a.offset })),
-  tool("settings_set", "Change a setting", 'Change one setting. The value must be of the type shown by settings_list. The Gamemaster confirms in Foundry.',
-    object({ module: str("Module id"), key: str("Setting key"), value: { description: "New value (boolean, number, text, list or object)" }, dryRun }, ["module", "key", "value"]),
-    (world, a) => {
-      if (a.value === undefined) throw new ToolError("give a value");
-      return world.writer.configure({ tool: "settings_set", changes: [{ module: a.module, key: a.key, value: a.value }], dryRun: a.dryRun });
+  tool("settings_set", "Change settings", 'Change one setting (module, key, value) or several with one confirmation (changes). Values must be of the type shown by settings_list. Client-scope settings change only in the browser of the Gamemaster who executes the call, not for players. The Gamemaster confirms in Foundry.',
+    object({
+      module: str("Module id"), key: str("Setting key"), value: { description: "New value (boolean, number, text, list or object)" },
+      changes: { type: "array", minItems: 1, maxItems: 50, items: object({ module: str("Module id"), key: str("Setting key"), value: {} }, ["module", "key", "value"]), description: "Instead of module/key/value" },
+      dryRun,
+    }),
+    async (world, a) => {
+      const single = a.module !== undefined || a.key !== undefined || a.value !== undefined;
+      if (single === !!a.changes?.length) throw new ToolError('give either module, key and value, or "changes"');
+      const changes = a.changes ?? [{ module: a.module, key: a.key, value: a.value }];
+      if (changes.some((c) => !c.module || !c.key || c.value === undefined)) throw new ToolError("every change needs module, key and a value");
+      if (new Set(changes.map((c) => `${c.module}.${c.key}`)).size !== changes.length) throw new ToolError("a setting is listed twice");
+      const out = await world.writer.configure({ tool: "settings_set", changes, dryRun: a.dryRun });
+      const client = (out.changes ?? []).filter((c) => c.scope === "client").map((c) => `${c.module}.${c.key}`);
+      return client.length ? { ...out, clientOnly: `${client.join(", ")}: client settings, changed only in the executing Gamemaster's browser` } : out;
     }, { write: true, destructive: true }),
   tool("modules_set", "Enable or disable modules", "Switch installed modules on or off. Required modules must be switched together. The Gamemaster confirms in Foundry, then browser tabs have to be reloaded.",
     object({ enable: names("Module ids to enable"), disable: names("Module ids to disable"), dryRun }),

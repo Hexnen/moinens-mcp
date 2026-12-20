@@ -352,3 +352,33 @@ run("a wildcard image needs randomImg, an existing folder and a matching image",
     picker.browse = original;
   }
 });
+
+run("statuses of tokens and actors go in one call with one dialog", async () => {
+  const { status, state, h, actor } = await make({ active: true });
+  const other = fakeActor({ _id: "actorBBBBBBBBBBB", name: "Other" });
+  game.actors.set(other.id, other);
+  h.world.docs.get("Actor").set(other.id, { _id: other.id, name: "Other", items: [], effects: [] });
+  const done = await status({ actors: ["Other"], set: ["prone"] });
+  assert.equal(done.ok, true, done.error);
+  assert.equal(state.dialogs.length, 1);
+  assert.deepEqual([[...actor.statuses], [...other.statuses]], [["prone"], ["prone"]]);
+});
+
+run("the token picture changes on the actor and on placed tokens in one dialog, and back", async () => {
+  const { call, state, actor, token } = await make();
+  actor._source = { prototypeToken: { texture: { src: "old.webp" } } };
+  actor.update = async (changes) => {
+    const src = changes.prototypeToken?.texture?.src;
+    if (src !== undefined) actor._source.prototypeToken = { texture: { src } };
+  };
+  token.update = async (changes) => token.updateSource(changes);
+  const was = token.texture.src;
+  const preview = await call("actor_update", { actor: "Test", tokenImg: "tiles/a.webp", updatePlaced: true, dryRun: true });
+  assert.equal(preview.placedTokens.length, 1, preview.error);
+  const done = await call("actor_update", { actor: "Test", tokenImg: "tiles/a.webp", updatePlaced: true });
+  assert.equal(done.ok, true, done.error);
+  assert.equal(state.dialogs.length, 1);
+  assert.deepEqual([actor._source.prototypeToken.texture.src, token.texture.src], ["tiles/a.webp", "tiles/a.webp"]);
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.deepEqual([actor._source.prototypeToken.texture.src, token.texture.src], ["old.webp", was]);
+});

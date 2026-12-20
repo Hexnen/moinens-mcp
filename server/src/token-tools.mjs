@@ -22,6 +22,18 @@ const STATUS = {
 };
 const ASKS = "Statuses live on the actor (an unlinked token has its own). The Gamemaster confirms in Foundry what players would see, several targets and the removal of effects that carry modifiers. Undo with undo. Needs a Gamemaster tab.";
 
+/** Tokens and/or actors in one request: one dialog. */
+function statuses(world, a) {
+  if (!a.tokens?.length && !a.actors?.length) throw new ToolError("give tokens (with scene) and/or actors");
+  if (!a.tokens?.length !== !a.scene) throw new ToolError("give scene and tokens together");
+  const actors = a.actors?.map((x) => actorId(world, x));
+  const count = (a.tokens?.length ?? 0) + (actors?.length ?? 0);
+  return act(world, a.tokens ? "token_status" : "actor_status", `statuses of ${count} target(s)`, {
+    ...(a.tokens ? { kind: "scene_status", scene: sceneId(world, a.scene), tokens: a.tokens } : { kind: "actor_status" }),
+    ...(actors ? { actors } : {}), ...wanted(a),
+  });
+}
+
 function wanted(a) {
   if (!a.set?.length && !a.unset?.length) throw new ToolError("give set or unset");
   return { set: a.set ?? [], unset: a.unset ?? [], overlay: a.overlay, dryRun: !!a.dryRun };
@@ -37,15 +49,13 @@ export const TOKEN_TOOLS = [
         ...(a.token ? { scene: sceneId(world, a.scene), token: a.token } : a.actor ? { actor: actorId(world, a.actor) } : {}),
       });
     }),
-  tool("token_status", "Set statuses of tokens", `Turn status effects on or off for tokens on a scene. ${ASKS}`,
-    object({ scene: str("Scene id or name"), tokens: many("Token ids or names"), ...STATUS }, ["scene", "tokens"]),
-    (world, a) => act(world, "token_status", `statuses of ${a.tokens.length} token(s)`,
-      { kind: "scene_status", scene: sceneId(world, a.scene), tokens: a.tokens, ...wanted(a) }),
+  tool("token_status", "Set statuses of tokens", `Turn status effects on or off for tokens on a scene, and in the same call (one dialog) for world actors (actors). ${ASKS}`,
+    object({ scene: str("Scene id or name"), tokens: many("Token ids or names"), actors: many("World actors, ids or names"), ...STATUS }),
+    statuses,
     { write: true, destructive: true }),
   tool("actor_status", "Set statuses of actors", `Turn status effects on or off for world actors (their linked tokens show them). ${ASKS}`,
-    object({ actors: many("Actor ids or names"), ...STATUS }, ["actors"]),
-    (world, a) => act(world, "actor_status", `statuses of ${a.actors.length} actor(s)`,
-      { kind: "actor_status", actors: a.actors.map((x) => actorId(world, x)), ...wanted(a) }),
+    object({ actors: many("Actor ids or names"), scene: str("Scene id or name, for tokens"), tokens: many("Also tokens of this scene"), ...STATUS }),
+    statuses,
     { write: true, destructive: true }),
   tool("prototype_token_get", "Read an actor's default token", "The prototype token of an actor (what new tokens start from), under the keys prototype_token_change takes. Needs a Gamemaster tab.",
     object({ actor: str("Actor id or name") }, ["actor"]),

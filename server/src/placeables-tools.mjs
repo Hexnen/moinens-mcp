@@ -73,10 +73,11 @@ export const PLACEABLE_TOOLS = [
       }
       return write(world, "scene_add", a, `add ${objects.length} ${a.type}(s)`, { kind: "scene_place_create", type: a.type, objects });
     }, { write: true }),
-  tool("scene_change", "Change what is on a scene", `Move, rotate, hide, show, resize or edit tokens and other objects. Either updates [{ref, ...keys}] or objects (ids or names) with one set of keys for all of them. Moving: square, x/y, or by [columns, rows]. Tokens are placed directly: walls do not stop them. ${FIELDS} ${ASKS}`,
+  tool("scene_change", "Change what is on a scene", `Move, rotate, hide, show, resize or edit tokens and other objects. Either updates [{ref, ...keys}] or objects (ids or names) with one set of keys for all of them. Moving: square, x/y, or by [columns, rows]. Walls and movement cost do not stop tokens. Tokens can move two ways: by default they jump to the new place without animation; with animate: true they visibly walk there in a straight line (use it when the user wants to see the tokens move; regions on the way react). Level or size changes and undo always jump. ${FIELDS} ${ASKS}`,
     object({
       scene: sceneArg, type: { enum: TYPES }, updates: many("[{ref: id or name, ...keys}]"),
-      objects: many("Ids or names (walls: ids)", { type: "string" }), set: { type: "object", description: "Keys for all of objects" }, dryRun,
+      objects: many("Ids or names (walls: ids)", { type: "string" }), set: { type: "object", description: "Keys for all of objects" },
+      animate: { type: "boolean", description: "Tokens: true to animate the move (default false: jump)" }, dryRun,
     }, ["scene", "type"]),
     (world, a) => {
       if (!a.updates === !(a.objects && a.set)) throw new ToolError("give updates, or objects with set");
@@ -84,7 +85,7 @@ export const PLACEABLE_TOOLS = [
         if (!u.ref) throw new ToolError("every update needs ref");
         return linkJournal(world, u);
       });
-      return write(world, "scene_change", a, `change ${updates.length} ${a.type}(s)`, { kind: "scene_place_update", type: a.type, updates });
+      return write(world, "scene_change", a, `change ${updates.length} ${a.type}(s)`, { kind: "scene_place_update", type: a.type, updates, ...(a.animate ? { animate: true } : {}) });
     }, { write: true, destructive: true }),
   tool("scene_door", "Open, close or lock doors", `Set the state of doors (wall ids from scene_contents, type wall, doors true). ${ASKS}`,
     object({ scene: sceneArg, walls: many("Wall ids", { type: "string" }), all: { type: "boolean", description: "Every door of the scene" }, state: { enum: ["closed", "open", "locked"] }, dryRun }, ["scene", "state"]),

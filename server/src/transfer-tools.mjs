@@ -1,9 +1,10 @@
 // Files and whole worlds. Reading and writing local files is confined to the files folder.
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, posix, relative } from "node:path";
+import { join, posix, relative, resolve } from "node:path";
 import { ToolError } from "./tools.mjs";
+import { matcher } from "./text.mjs";
 import { assertWritable, localPath, reallyPublic, remotePath } from "./transfer/paths.mjs";
-import { browse, walk, download, upload, exists, makeDirs, pool } from "./transfer/remote.mjs";
+import { browse, find, walk, download, upload, exists, makeDirs, pool } from "./transfer/remote.mjs";
 import { pullWorld } from "./transfer/pull.mjs";
 import { pushWorld } from "./transfer/push.mjs";
 
@@ -71,23 +72,44 @@ async function filesUpload(world, a) {
   if (a.overwrite && present.length && !world.config.allowOverwrite) throw new ToolError('overwriting files is switched off: set "allowOverwrite": true for this connection in the config');
   const send = a.overwrite ? jobs : jobs.filter((j) => !present.includes(j.target));
   const summary = { files: send.length, ...(present.length ? { alreadyOnHost: present.slice(0, 30), alreadyOnHostCount: present.length, existing: a.overwrite ? "overwritten" : "kept" } : {}) };
-  if (a.dryRun) return { dryRun: true, nothingWritten: true, ...summary };
+  if (a.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: false, ...summary, paths: send.map((j) => j.target).slice(0, 200) };
   const made = new Set();
   for (const job of send) await makeDirs(conn, posix.dirname(job.target), made);
   const failed = await pool(send, (job) => upload(conn, job.from, job.target));
+  const lost = new Set(failed.map((f) => f.item.target));
+  const paths = send.map((j) => j.target).filter((p) => !lost.has(p));
   return {
-    ok: !failed.length, ...summary, uploaded: send.length - failed.length,
+    ok: !failed.length, ...summary, uploaded: paths.length, paths: paths.slice(0, 200),
     ...(failed.length ? { failed: failed.slice(0, 30).map((f) => ({ item: f.item.target, error: f.error })), failedCount: failed.length } : {}),
   };
 }
 
+/** The files folder on this PC, where uploads come from and downloads land. */
+function localFiles(root, a) {
+  const dir = localPath(root, a.path ?? "");
+  if (!existsSync(dir)) return { filesFolder: root, folders: [], files: [], totalFiles: 0, note: "this folder does not exist yet" };
+  const entries = readdirSync(dir, { recursive: !!a.search, withFileTypes: true }).filter((e) => reallyPublic(join(e.parentPath, e.name)));
+  const name = (e) => relative(resolve(root), join(e.parentPath, e.name)).replace(/\\/g, "/");
+  const match = matcher(a.search);
+  return { filesFolder: root, ...page(a.search ? [] : entries.filter((e) => e.isDirectory()).map(name), entries.filter((e) => e.isFile()).map(name).filter((f) => match(f)), a.offset) };
+}
+
+const page = (folders, files, offset = 0) => ({ folders, files: files.slice(offset, offset + PAGE), totalFiles: files.length, ...(offset + PAGE < files.length ? { nextOffset: offset + PAGE } : {}) });
+
 export const TRANSFER_TOOLS = [
-  tool("files_list", "List files", "Files and folders on the Foundry host (the Data folder).",
-    object({ path: str('Folder inside Data, "" for its root'), offset: { type: "integer", minimum: 0 } }),
+  tool("files_list", "List files", 'Files and folders on the Foundry host: the Data folder, or with source "public" the files Foundry ships (core icons under icons/, read-only, usable as img as they are). search finds files by words in their path, in subfolders too (public without path: icons). local: true lists the files folder on this PC instead (where files_upload reads from).',
+    object({ path: str('Folder, "" for the root'), source: { enum: ["data", "public"] }, search: str("Words that must all occur in the file path"), local: { type: "boolean" }, offset: { type: "integer", minimum: 0 } }),
     async (world, a) => {
-      const found = await browse(world.connection(), remotePath(a.path, { empty: true }));
-      const offset = a.offset ?? 0;
-      return { folders: found.dirs, files: found.files.slice(offset, offset + PAGE), totalFiles: found.files.length, ...(offset + PAGE < found.files.length ? { nextOffset: offset + PAGE } : {}) };
+      if (a.local) return localFiles(world.config.filesDir, a);
+      const source = a.source ?? "data";
+      const path = remotePath(a.path, { empty: true });
+      if (a.search) {
+        const match = matcher(a.search);
+        const found = await find(world.connection(), path || (source === "public" ? "icons" : ""), (f) => match(f), { storage: source });
+        return { source, ...page([], found.files, a.offset), ...(found.truncated ? { truncated: found.truncated } : {}) };
+      }
+      const found = await browse(world.connection(), path, source);
+      return { ...page(found.dirs, found.files, a.offset), ...(source === "public" ? { source } : {}) };
     }),
   tool("files_download", "Download files", "Copy files or folders from the host into the files folder on this PC. Existing local files are kept unless overwrite.",
     object({ paths: { type: "array", items: { type: "string" }, minItems: 1, description: "Files or folders inside Data" }, to: str("Subfolder of the files folder"), overwrite: bool("Replace local files"), dryRun }, ["paths"]),

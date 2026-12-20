@@ -103,17 +103,26 @@ export const SCENE_TOOLS = [
     "grid.type/size/style/thickness/color/alpha/distance/units, tokenVision, fog.mode, fog.colors.explored/unexplored,",
     "environment.darknessLevel/darknessLock/cycle, environment.globalLight.*, environment.base.*, environment.dark.*, transition.type/duration/activeOnly, playlist, playlistSound, journal, journalEntryPage, weather,",
     "level.name, level.sort, level.elevation.bottom/top, level.visibility.levels (list of other levels seen from it), level.background.src/color/tint/alphaThreshold, level.foreground.*, level.fog.src/tint and level.textures.* (of the initial level unless `level` is given), and single values of a module's flags (flags.<module>.<key>).",
+    "scenes: [...] instead of scene applies the same changes to several, with one confirmation.",
     "The Gamemaster confirms in Foundry when players would see the change or placed things are affected. Resizing and grid changes do not move tokens or walls.",
   ].join(" "),
-    object({ scene: str("Scene id or name"), changes: { type: "object", description: "Path -> new value" }, level: str("Level id or name, for level.* paths"), dryRun }, ["scene", "changes"]),
+    object({
+      scene: str("Scene id or name"), scenes: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, description: "Instead of scene" },
+      changes: { type: "object", description: "Path -> new value" }, level: str("Level id or name, for level.* paths"), dryRun,
+    }, ["changes"]),
     (world, a) => {
-      const target = scene(world, a.scene);
-      const changes = linkIds(world, target, flatten(a.changes ?? {}));
-      const paths = Object.keys(changes);
-      if (!paths.length) throw new ToolError("no changes given");
+      if (!a.scene === !a.scenes?.length) throw new ToolError("give either scene or scenes");
+      const targets = (a.scenes ?? [a.scene]).map((ref) => scene(world, ref));
+      if (new Set(targets.map((t) => t._id)).size !== targets.length) throw new ToolError("a scene is listed twice");
+      const planned = targets.map((target) => {
+        const changes = linkIds(world, target, flatten(a.changes ?? {}));
+        if (!Object.keys(changes).length) throw new ToolError("no changes given");
+        return { scene: target._id, level: a.level, changes };
+      });
+      const paths = Object.keys(planned[0].changes).join(", ");
       return world.writer.act({
-        tool: "scene_set", title: `scene "${target.name}": ${paths.join(", ")}`, confirm: true,
-        data: { kind: "scene.update", scene: target._id, level: a.level, changes, dryRun: !!a.dryRun },
+        tool: "scene_set", title: `${targets.map((t) => `"${t.name}"`).join(", ")}: ${paths}`, confirm: true,
+        data: { kind: "scene.update", ...(a.scene ? planned[0] : { scenes: planned }), dryRun: !!a.dryRun },
       });
     }, { write: true, destructive: true }),
   tool("scene_activate", "Activate a scene", "Make a scene the active one: all players are moved to it and its playlist starts. The Gamemaster confirms in Foundry.",

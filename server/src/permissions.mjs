@@ -25,12 +25,14 @@ export const TOOL_AREAS = {
   ...each(["scenes", "actors"], "token_status token_actor"),
   status_list: (world, a) => (a.scene ? ["actors", "scenes"] : ["actors"]),
   ...each(["chat"], "chat_read chat_send chat_roll"),
+  ...each(["actors", "chat"], "sheet_roll sheet_followup sheet_damage"),
+  sheet_rolls: ["actors"],
   ...each(["combat"], "combat_list combat_get combat_create combat_add combat_remove combat_initiative combat_turn combat_combatant combat_end"),
   ...each(["table"], "table_status table_draw table_reset table_sound table_show_journal table_show_image table_pause table_ping"),
   ...each(["actions"], "actions_search actions_describe actions_plan actions_run"),
   ...each(["settings"], "modules_list settings_list settings_set modules_set"),
   ...each(["macros"], "macro_list macro_get macro_create macro_update macro_delete macro_hotbar"),
-  ...each(["compendiums"], "list_packs pack_info pack_create pack_add pack_update pack_delete_entries pack_delete pack_rename pack_lock"),
+  ...each(["compendiums"], "list_packs pack_info pack_create pack_add pack_update pack_delete_entries pack_delete pack_rename pack_lock pack_move pack_move_entries pack_folder"),
   ...each(["files"], "files_list files_download files_upload files_mkdir world_push"),
   world_pull: WORLD_AREAS, // a whole copy of the world
   pack_import: (world, a) => packAreas(world, a.pack),
@@ -49,12 +51,19 @@ export const TOOL_AREAS = {
   },
 };
 
-/** What a tool copies from a compendium is read there, on top of the areas above. */
+/** On top of the areas above, when the arguments reach further: what is copied from a compendium is
+ *  read there, and some options touch a second area. (TOOL_AREAS stays as it is: undo reads it.) */
 const copied = (world, sources) => sources.flatMap((from) => {
   const [head, pkg, name] = String(from ?? "").split(".");
   return head === "Compendium" ? packAreas(world, `${pkg}.${name}`) : [];
 });
 const SOURCES = {
+  sheet_rolls: (world, a) => (a.token ? ["scenes"] : []),
+  sheet_roll: (world, a) => (a.token ? ["scenes"] : []),
+  sheet_damage: (world, a) => (a.targets?.every((x) => String(x).startsWith("Actor.")) ? [] : ["scenes"]),
+  table_show_journal: (world, a) => (a.grant ? ["journals"] : []),
+  actor_status: (world, a) => (a.tokens ? ["scenes"] : []),
+  actor_update: (world, a) => (a.updatePlaced ? ["scenes"] : []),
   actor_import: (world, a) => copied(world, [a.from]),
   actor_items: (world, a) => copied(world, (a.add ?? []).map((i) => i.from)),
   actor_create: (world, a) => copied(world, (a.items ?? []).map((i) => i.from)),

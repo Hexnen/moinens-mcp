@@ -4,6 +4,7 @@
 // ctx: { user, confirm(title, rows, ms) -> boolean, inTime() }; rows are HTML list items, escape them.
 
 import { fileExists, localPath } from "./files.mjs";
+import { matchDocs } from "./match.mjs";
 
 const ID = "moinens-mcp";
 
@@ -54,7 +55,7 @@ const levels = (scene) => [...scene.levels.values()];
 function named(collection, ref, what) {
   const byId = collection.get(ref);
   if (byId) return byId;
-  const hits = [...collection.values()].filter((d) => d.name === ref);
+  const hits = matchDocs([...collection.values()], ref);
   if (hits.length !== 1) throw new Error(hits.length ? `several ${what}s are named "${ref}", use an id` : `no ${what} "${ref}"`);
   return hits[0];
 }
@@ -326,9 +327,10 @@ const current = (plan, path) => (path.startsWith("level.")
   ? get(plan.scene.levels.get(plan.level.id)?._source, path.slice(6))
   : get(plan.scene._source, path));
 
-async function updateScene(data, ctx) {
+/** One scene's plan, with the check an undo makes against later changes. */
+async function planOne(data) {
   const plan = await planUpdate(data);
-  const { scene, level } = plan;
+  const { scene } = plan;
 
   if (data.expect && !data.force) {
     const moved = Object.entries(data.expect)
@@ -339,34 +341,79 @@ async function updateScene(data, ctx) {
       .map(([path]) => path);
     if (moved.length) throw new Error(`not undone, somebody changed it since: ${moved.join(", ")}. Pass force: true to overwrite.`);
   }
-
   const why = reasons(plan);
   const summary = {
     scene: head(scene),
-    ...(level ? { level: { id: level.id, name: level.name } } : {}),
+    ...(plan.level ? { level: { id: plan.level.id, name: plan.level.name } } : {}),
     changes: plan.changes.map(({ path, before, after }) => ({ path, before, after })),
     ...(plan.move ? { movesPlacedObjects: plan.count } : {}),
     ...(why.length ? { gamemasterConfirms: why } : {}),
   };
-  if (data.dryRun) return summary;
-  if (!plan.changes.length) return { result: { note: "nothing needed to change", ...summary }, undo: null };
+  return { plan, why, summary };
+}
 
-  if (why.length) {
-    const rows = [
+/** One scene, or several (`scenes`) with one dialog that lists every change of each. */
+async function updateScene(data, ctx) {
+  const many = !!data.scenes;
+  const parts = many ? data.scenes.map((s) => ({ ...s, force: data.force })) : [data];
+  const planned = [];
+  for (const part of parts) planned.push(await planOne(part));
+  const several = planned.filter((p) => p.plan.changes.length).length > 1;
+  const asked = several || planned.some((p) => p.why.length && p.plan.changes.length);
+  if (data.dryRun) {
+    return many ? { scenes: planned.map((p) => p.summary), gamemasterAsked: asked } : { ...planned[0].summary, gamemasterAsked: asked };
+  }
+  if (planned.every((p) => !p.plan.changes.length)) {
+    return { result: { note: "nothing needed to change", ...(many ? { scenes: planned.map((p) => p.summary) } : planned[0].summary) }, undo: null };
+  }
+
+  if (asked) {
+    const rows = planned.filter((p) => p.plan.changes.length).flatMap(({ plan, why }) => [
+      ...(several ? [`<li><strong>${L("Scena", "Scene")}: ${esc(plan.scene.name)}</strong></li>`] : []),
       ...why.map((r) => `<li><strong>${esc(r)}</strong></li>`),
       ...plan.changes.map((c) => `<li>${esc(c.path)}: ${show(c.before)} → ${c.removed ? L("usunięte", "removed") : show(c.after)}</li>`),
-    ];
-    const title = `${L("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${scene.name} (${ctx.user.name})`;
+    ]);
+    const names = planned.map((p) => p.plan.scene.name).join(", ");
+    const title = `${several ? L("Claude chce zmienić sceny", "Claude wants to change the scenes") : L("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${names} (${ctx.user.name})`;
     if (!await ctx.confirm(title, rows)) throw new Error("the change was not confirmed by the Gamemaster");
   }
   ctx.inTime();
   allowed();
   // the world may have moved while the dialog was open: apply only what was shown
-  const now = await planUpdate(data);
-  if (json(now.changes) !== json(plan.changes) || now.level?.id !== level?.id || now.scene.active !== summary.scene.active) {
-    throw new Error("the scene changed while the dialog was open, nothing was applied");
+  for (const [i, part] of parts.entries()) {
+    const { plan, summary } = planned[i];
+    const now = await planUpdate(part);
+    if (json(now.changes) !== json(plan.changes) || now.level?.id !== plan.level?.id || now.scene.active !== summary.scene.active) {
+      throw new Error("the scene changed while the dialog was open, nothing was applied");
+    }
   }
+
+  const results = [];
+  const undos = [];
+  let error;
+  for (const [i, part] of parts.entries()) {
+    if (!planned[i].plan.changes.length) continue;
+    try {
+      const one = await writeScene(part, planned[i], ctx);
+      results.push(one.result);
+      undos.push(one.undo);
+    } catch (e) {
+      if (!results.length) throw e;
+      error = `${planned[i].plan.scene.name}: ${e.message}`;
+      break;
+    }
+  }
+  if (!many) return { result: results[0], undo: undos[0] };
+  return {
+    result: { scenes: results, ...(error ? { ok: false, error, warning: "the scenes listed were changed, the others were not" } : {}) },
+    undo: { kind: "scene.update", scenes: undos, confirm: true },
+  };
+}
+
+async function writeScene(data, { plan, summary }, ctx) {
+  const { scene, level } = plan;
   ctx.inTime();
+  const now = await planUpdate(data);
   const roots = new Map(now.changes.filter((c) => c.added).map((c) => [c.path, created(scene._source, c.path) ?? c.path]));
   await scene.update(updateData(now), now.move ? { autoReposition: true } : {});
 
@@ -407,7 +454,7 @@ async function activateScene(data, ctx) {
   const nothing = off ? before?.id !== scene.id : before?.id === scene.id;
   const after = off ? null : scene;
   const summary = { activeBefore: before ? head(before) : null, activeAfter: after ? { id: scene.id, name: scene.name } : null };
-  if (data.dryRun) return nothing ? { ...summary, activeAfter: summary.activeBefore } : summary;
+  if (data.dryRun) return { ...summary, ...(nothing ? { activeAfter: summary.activeBefore } : {}), gamemasterAsked: !nothing };
   if (nothing) return { result: { note: "nothing needed to change", ...summary, activeAfter: summary.activeBefore }, undo: null };
 
   const rows = [
@@ -450,5 +497,14 @@ function options() {
   };
 }
 
-export const reads = { "scene.options": async () => options() };
+/** For a new scene: that the picture is a file of this server, and its pixel size. */
+async function image({ src }) {
+  const clean = localPath(src);
+  if (!clean || !await fileExists(clean)) throw new Error(`background: no file at "${src}" on this server`);
+  const texture = await foundry.canvas.loadTexture(clean);
+  if (!texture?.width || !texture?.height) throw new Error(`background: "${src}" is not a picture or video`);
+  return { src: clean, width: Math.round(texture.width), height: Math.round(texture.height) };
+}
+
+export const reads = { "scene.options": async () => options(), "scene.image": image };
 export const writes = { "scene.update": updateScene, "scene.activate": activateScene };

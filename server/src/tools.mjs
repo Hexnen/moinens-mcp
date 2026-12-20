@@ -1,6 +1,7 @@
 // Read-only tools. Each handler is a pure function of the world cache (plus compendium reads).
 import { visibleMessage } from "./chat-visibility.mjs";
 import { htmlToText, looksLikeHtml, fold, matcher, snippet, paginate, sliceText, prune } from "./text.mjs";
+import { matchDocs, uuidTail } from "../../scripts/match.mjs";
 
 export class ToolError extends Error {}
 
@@ -29,12 +30,27 @@ export function folderPath(folders, id) {
   return names.join("/");
 }
 
+/** The sidebar folder of every compendium (id -> folder id or null), as the world's settings have it. */
+export async function packSidebar(world) {
+  const config = (await world.setting("core.compendiumConfiguration")) ?? {};
+  return new Map([...world.packs.keys()].map((id) => [id, config[id]?.folder ?? null]));
+}
+
+/** What folders of a type hold: documents, or for "Compendium" the compendiums themselves. */
+export async function folderDocs(world, type) {
+  if (type !== "Compendium") return all(world, type);
+  const where = await packSidebar(world);
+  return [...world.packs.values()].map((p) => ({ _id: p.id, name: p.label, type: p.type, folder: where.get(p.id) }));
+}
+
+const CHILD_SEARCH = { Playlist: ["PlaylistSound", "sounds"], RollTable: ["TableResult", "results"], Cards: ["Card", "cards"] };
+
 /** Ids of the folders matching a name, path or id, including their subfolders. */
 export function folderSet(world, type, wanted) {
   const folders = world.docs.get("Folder");
   const mine = all(world, "Folder").filter((f) => f.type === type);
   const key = fold(wanted);
-  let hit = mine.filter((f) => f._id === wanted || fold(f.name) === key || fold(folderPath(folders, f._id)) === key);
+  let hit = mine.filter((f) => f._id === uuidTail(wanted) || fold(f.name) === key || fold(folderPath(folders, f._id)) === key);
   if (!hit.length) throw new ToolError(`no ${type} folder "${wanted}" (see list_folder)`);
   const ids = new Set(hit.map((f) => f._id));
   for (let grew = true; grew;) {
@@ -44,18 +60,46 @@ export function folderSet(world, type, wanted) {
   return ids;
 }
 
-/** Find by id, exact name, then partial name. Ambiguity is reported with the candidates. */
+/** Find by id or uuid, exact name, then partial name. Ambiguity is reported with the candidates. */
 export function resolve(list, ref, what) {
-  const byId = list.find((d) => d._id === ref);
-  if (byId) return byId;
-  const key = fold(ref);
-  if (!key.trim()) throw new ToolError(`no ${what} given`);
-  let hits = list.filter((d) => fold(d.name) === key);
-  if (!hits.length) hits = list.filter((d) => fold(d.name).includes(key));
+  if (!fold(ref).trim()) throw new ToolError(`no ${what} given`);
+  const hits = matchDocs(list, ref);
   if (hits.length === 1) return hits[0];
   if (!hits.length) throw new ToolError(`no ${what} matches "${ref}"`);
   const options = hits.slice(0, 15).map((d) => `${d.name} [${d._id}]`).join("; ");
   throw new ToolError(`${hits.length} ${what}s match "${ref}", use an id: ${options}`);
+}
+
+const LEVEL_NAMES = { "-1": "inherit", 0: "none", 1: "limited", 2: "observer", 3: "owner" };
+
+/** Ownership with user names and level words instead of ids and numbers. */
+export const ownershipByName = (world, ownership) => Object.fromEntries(Object.entries(ownership ?? {})
+  .map(([id, level]) => [id === "default" ? id : world.users.get(id)?.name ?? id, LEVEL_NAMES[level] ?? level]));
+
+/** Where an actor, journal or playlist is used, as far as the world copy shows it (areas that may not
+ *  be read are not there). */
+export function usedIn(world, type, id) {
+  const scenes = [...(world.docs.get("Scene")?.values() ?? [])];
+  const at = (s, more) => ({ id: s._id, name: s.name, ...more });
+  const some = (key, list) => (list.length ? { [key]: list.slice(0, 50), ...(list.length > 50 ? { [`${key}Total`]: list.length } : {}) } : {});
+  const out = {};
+  if (type === "Actor") {
+    Object.assign(out, some("scenes", scenes.flatMap((s) => {
+      const tokens = (s.tokens ?? []).filter((t) => t.actorId === id).map((t) => t._id);
+      return tokens.length ? [at(s, { tokens })] : [];
+    })));
+    Object.assign(out, some("combats", [...(world.docs.get("Combat")?.values() ?? [])]
+      .filter((c) => (c.combatants ?? []).some((x) => x.actorId === id))
+      .map((c) => ({ id: c._id, ...(c.scene ? { scene: c.scene } : {}) }))));
+  } else {
+    const field = type === "Playlist" ? "playlist" : "journal";
+    Object.assign(out, some("scenes", scenes.flatMap((s) => {
+      const notes = type === "JournalEntry" ? (s.notes ?? []).filter((n) => n.entryId === id).map((n) => n._id) : [];
+      const linked = s[field] === id;
+      return linked || notes.length ? [at(s, { ...(linked ? { sceneLink: true } : {}), ...(notes.length ? { notes } : {}) })] : [];
+    })));
+  }
+  return out;
 }
 
 /** Drop bookkeeping, turn HTML into text, so that documents read well and stay small. */
@@ -185,8 +229,9 @@ async function findDocument(world, { uuid, type, id, name, pack }) {
 function packEntries(world, packs, match) {
   const hits = [];
   for (const p of packs) {
+    const folders = new Map((p.folders ?? []).map((f) => [f._id, f]));
     for (const e of p.index.values()) {
-      if (match(e.name)) hits.push({ name: e.name, uuid: `Compendium.${p.id}.${p.type}.${e._id}`, ...(e.type ? { type: e.type } : {}), pack: p.id });
+      if (match(e.name)) hits.push({ name: e.name, uuid: `Compendium.${p.id}.${p.type}.${e._id}`, ...(e.type ? { type: e.type } : {}), ...(folders.has(e.folder) ? { folder: folderPath(folders, e.folder) } : {}), pack: p.id });
     }
   }
   return hits;
@@ -220,6 +265,8 @@ export const TOOLS = [
         userId: undefined,
         account: me && { name: me.name, role: ROLES[me.role] },
         online: [...world.users.values()].filter((u) => u.active).map((u) => ({ name: u.name, role: ROLES[u.role] })),
+        users: [...world.users.values()].map((u) => ({ name: u.name, role: ROLES[u.role], online: !!u.active })),
+        ...(world.config?.filesDir ? { filesFolder: world.config.filesDir } : {}),
         counts: Object.fromEntries([...world.docs].map(([t, m]) => [t, m.size])),
         compendiums: world.packs.size,
         ...(warnings.length ? { warnings } : {}),
@@ -238,7 +285,7 @@ export const TOOLS = [
         .filter((d) => (!a.type || d.type === a.type) && (!folders || folders.has(d.folder)))
         .filter((d) => match(d.name) || (a.inText && match(d.name, docText("Actor", d), ...(d.items ?? []).map((i) => i.name))))
         .sort(byName)
-        .map((d) => ({ ...summary(world, "Actor", d), items: d.items?.length ?? 0 }));
+        .map((d) => ({ ...summary(world, "Actor", d), ...(d.img ? { img: d.img } : {}), items: d.items?.length ?? 0 }));
       return paginate(hits, a);
     },
   },
@@ -260,7 +307,13 @@ export const TOOLS = [
       if (a.itemId) return { actor: head, item: clean(resolve(d.items ?? [], a.itemId, "item")) };
       const want = new Set(a.sections?.length ? a.sections : ["stats", "text", "items", "effects"]);
       const text = prose(d.system);
-      const out = { ...head, img: d.img };
+      const used = usedIn(world, "Actor", d._id);
+      const out = {
+        ...head, img: d.img,
+        ...(d.prototypeToken?.texture?.src ? { tokenImg: d.prototypeToken.texture.src } : {}),
+        ...(d.ownership ? { ownership: ownershipByName(world, d.ownership) } : {}),
+        ...(Object.keys(used).length ? { usedIn: used } : {}),
+      };
       if (want.has("stats")) out.system = prune(clean(without(d.system, Object.keys(text))), { maxString: 500 });
       if (want.has("text")) {
         const share = Math.max(500, Math.floor((a.maxChars ?? 12000) / Math.max(1, Object.keys(text).length)));
@@ -270,10 +323,13 @@ export const TOOLS = [
         const items = [...(d.items ?? [])].sort((x, y) => x.type.localeCompare(y.type) || byName(x, y));
         out.items = paginate(items.map((i) => {
           const about = Object.values(prose(i.system)).join(" ");
-          return { id: i._id, name: i.name, type: i.type, ...(about ? { about: snippet(about, [], 200) } : {}) };
+          return { id: i._id, name: i.name, type: i.type, ...(i.img ? { img: i.img } : {}), ...(about ? { about: snippet(about, [], 200) } : {}) };
         }), { limit: a.limit ?? 50, offset: a.offset });
       }
-      if (want.has("effects")) out.effects = (d.effects ?? []).map((e) => ({ name: e.name, disabled: !!e.disabled }));
+      if (want.has("effects")) out.effects = (d.effects ?? []).map((e) => {
+        const changes = e.system?.changes ?? e.changes;
+        return { id: e._id, name: e.name, disabled: !!e.disabled, ...(changes?.length ? { changes } : {}), ...(e.origin ? { source: e.origin } : {}) };
+      });
       return out;
     },
   },
@@ -314,13 +370,20 @@ export const TOOLS = [
     async run(world, a) {
       const j = resolve(all(world, "JournalEntry"), a.journal, "journal");
       const pages = sortedPages(j);
-      const head = summary(world, "JournalEntry", j);
+      const used = usedIn(world, "JournalEntry", j._id);
+      const head = {
+        ...summary(world, "JournalEntry", j),
+        ...(j.ownership ? { ownership: ownershipByName(world, j.ownership) } : {}),
+        ...(Object.keys(used).length ? { usedIn: used } : {}),
+      };
+      // only pages with permissions of their own
+      const own = (p) => (Object.entries(p.ownership ?? {}).some(([k, v]) => k !== "default" || v !== -1) ? { ownership: ownershipByName(world, p.ownership) } : {});
       const max = a.maxChars ?? 12000;
       if (a.page) {
         const p = resolve(pages, a.page, "page");
-        return { journal: head, page: { id: p._id, name: p.name, type: p.type, ...sliceText(pageText(p, a.html), a.offset, max) } };
+        return { journal: head, page: { id: p._id, name: p.name, type: p.type, ...own(p), ...sliceText(pageText(p, a.html), a.offset, max) } };
       }
-      const toc = pages.map((p, n) => ({ n, id: p._id, name: p.name, type: p.type }));
+      const toc = pages.map((p, n) => ({ n, id: p._id, name: p.name, type: p.type, ...own(p) }));
       const content = [];
       let left = max;
       let n = a.fromPage ?? 0;
@@ -337,7 +400,7 @@ export const TOOLS = [
   {
     name: "search",
     title: "Search the world",
-    description: "Search any documents (items, scenes, roll tables, playlists, macros, chat, combats...) by name and text. Compendiums are searched by entry name when `pack` or `includePacks` is given.",
+    description: "Search any documents (items, scenes, roll tables, playlists, macros, chat, combats...) by name and text, including the sounds, table results and cards inside (returned with their ids in matches). Compendiums are searched by entry name when `pack` or `includePacks` is given.",
     input: object({
       query: str("Words that must all occur; omit to list"),
       types: { type: "array", items: { enum: SEARCH_TYPES }, description: "Default: all" },
@@ -367,8 +430,18 @@ export const TOOLS = [
           if (a.subtype && d.type !== a.subtype) continue;
           const text = match.terms.length ? docText(type, d) : "";
           const inName = match(d.name);
-          if (!inName && !(match.terms.length && match(d.name, text))) continue;
-          hits.push({ document: type, ...summary(world, type, d), ...(!inName && text ? { snippet: snippet(text, match.terms) } : {}) });
+          const [child, field] = match.terms.length ? CHILD_SEARCH[type] ?? [] : [];
+          const matches = child ? (d[field] ?? []).flatMap((c) => {
+            const name = c.name || htmlToText(c.description ?? "") || c.text || "";
+            return match(name, htmlToText(c.description ?? "")) ? [{ id: c._id, name: snippet(name, match.terms, 80), uuid: `${type}.${d._id}.${child}.${c._id}` }] : [];
+          }) : [];
+          const inText = !inName && !!match.terms.length && match(d.name, text);
+          if (!inName && !inText && !matches.length) continue;
+          hits.push({
+            document: type, ...summary(world, type, d), ...(d.img ? { img: d.img } : {}),
+            ...(inText && text ? { snippet: snippet(text, match.terms) } : {}),
+            ...(matches.length ? { matches: matches.slice(0, 10), ...(matches.length > 10 ? { matchCount: matches.length } : {}) } : {}),
+          });
         }
       }
       if (a.includePacks) {
@@ -394,7 +467,9 @@ export const TOOLS = [
     }),
     async run(world, a) {
       const { type, doc } = await findDocument(world, a);
-      const head = { document: type, id: doc._id, name: doc.name };
+      const packId = a.pack ?? (a.uuid?.startsWith("Compendium.") ? a.uuid.split(".").slice(1, 3).join(".") : null);
+      const folders = packId ? new Map((world.packs.get(packId)?.folders ?? []).map((f) => [f._id, f])) : world.docs.get("Folder");
+      const head = { document: type, id: doc._id, name: doc.name, ...(folders.has(doc.folder) ? { folder: folderPath(folders, doc.folder) } : {}) };
       if (!a.path) return { ...head, data: prune(clean(doc), { maxString: 1500, maxArray: 40, maxDepth: 7 }) };
       const value = a.raw ? atPath(doc, a.path) : clean(atPath(doc, a.path));
       if (typeof value === "string") return { ...head, path: a.path, ...sliceText(value, a.offset, a.maxChars) };
@@ -413,9 +488,11 @@ export const TOOLS = [
         if (!p) throw new ToolError(`no compendium "${a.pack}"`);
         return { pack: p.id, type: p.type, label: p.label, ...paginate(packEntries(world, [p], () => true).sort(byName).map(({ pack, ...e }) => e), a) };
       }
+      const where = await packSidebar(world);
+      const folders = world.docs.get("Folder");
       const list = [...world.packs.values()]
         .filter((p) => (!a.type || p.type === a.type) && (!a.package || p.package === a.package))
-        .map((p) => ({ id: p.id, label: p.label, type: p.type, entries: p.index.size }))
+        .map((p) => ({ id: p.id, label: p.label, type: p.type, entries: p.index.size, ...(folders.has(where.get(p.id)) ? { folder: folderPath(folders, where.get(p.id)) } : {}) }))
         .sort((x, y) => x.id.localeCompare(y.id));
       return paginate(list, { limit: a.limit ?? 100, offset: a.offset });
     },
@@ -424,16 +501,17 @@ export const TOOLS = [
     name: "list_folder",
     title: "List folder",
     description: "Contents of a sidebar folder: subfolders and documents directly inside. Without `folder`, the root of that document type.",
-    input: object({ type: { enum: FOLDER_TYPES }, folder: str("Folder name, path or id"), limit, offset }, ["type"]),
+    input: object({ type: { enum: [...FOLDER_TYPES, "Compendium"] }, folder: str("Folder name, path or id"), limit, offset }, ["type"]),
     async run(world, a) {
       const folders = world.docs.get("Folder");
       const mine = all(world, "Folder").filter((f) => f.type === a.type);
       const current = a.folder ? mine.find((f) => fold(folderPath(folders, f._id)) === fold(a.folder)) ?? resolve(mine, a.folder, "folder") : null;
       const id = current?._id ?? null;
-      const count = (fid) => all(world, a.type).filter((d) => d.folder === fid).length;
+      const held = await folderDocs(world, a.type);
+      const count = (fid) => held.filter((d) => d.folder === fid).length;
       const entries = [
         ...mine.filter((f) => (f.folder ?? null) === id).sort(byName).map((f) => ({ kind: "folder", id: f._id, name: f.name, documents: count(f._id) })),
-        ...all(world, a.type).filter((d) => (d.folder && folders.has(d.folder) ? d.folder : null) === id).sort(byName).map(({ _id, name, type }) => ({ kind: a.type, id: _id, name, ...(type && type !== "base" ? { type } : {}) })),
+        ...held.filter((d) => (d.folder && folders.has(d.folder) ? d.folder : null) === id).sort(byName).map(({ _id, name, type }) => ({ kind: a.type, id: _id, name, ...(type && type !== "base" ? { type } : {}) })),
       ];
       return { type: a.type, folder: id ? folderPath(folders, id) : "(root)", ...paginate(entries, { limit: a.limit ?? 100, offset: a.offset }) };
     },

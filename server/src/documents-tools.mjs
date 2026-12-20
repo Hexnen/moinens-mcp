@@ -1,7 +1,7 @@
 // Items, roll tables, playlists, card stacks, scenes and folders, and bulk changes over many documents.
 // Like write-tools.mjs these only describe the change; write/engine.mjs carries it out. What players
 // would notice, every deletion and every bulk change is confirmed by the Gamemaster in Foundry.
-import { resolve, folderSet, folderPath, ToolError } from "./tools.mjs";
+import { resolve, folderSet, folderPath, folderDocs, usedIn, ToolError } from "./tools.mjs";
 import { writeTool, folderTarget, ownership } from "./write-tools.mjs";
 import { randomId, expand } from "./write/diff.mjs";
 import { fold } from "./text.mjs";
@@ -33,7 +33,8 @@ function checked(world, ops) {
     try {
       checkOp(op);
     } catch (e) {
-      throw new ToolError(e.message);
+      const name = world.docs.get((op.parent ?? op).type)?.get((op.parent ?? op).id)?.name;
+      throw new ToolError(name ? `"${name}": ${e.message}` : e.message);
     }
     const root = op.parent ?? op;
     const why = unsafe(op, world.docs.get(root.type)?.get(root.id));
@@ -83,13 +84,16 @@ function entry(doc, type, ref) {
 const inside = (world, id) => {
   const folders = world.docs.get("Folder");
   const doc = folders.get(id);
-  if (!doc) return [];
+  // compendium folders hold no documents: see compendiumFolder
+  if (!doc || doc.type === "Compendium") return [];
   const ids = folderSet(world, doc.type, id);
   return all(world, doc.type).filter((d) => ids.has(d.folder));
 };
 
 /** Renaming or filing a folder shows to players when something they see is in it. */
 const seenFolder = (world, id) => inside(world, id).some((d) => playersSee(d, players(world)));
+/** The compendium sidebar is in front of everybody who has compendiums: renaming or filing there is asked. */
+const compendiumFolder = (doc) => doc.type === "Compendium";
 
 /** The documents a bulk tool works on: named one by one, or picked by a filter. */
 function selection(world, type, a) {
@@ -138,13 +142,18 @@ const docList = list(str("Id or name"), "The documents, instead of filter");
 
 export const DOCUMENT_TOOLS = [
   writeTool("doc_create", "Create document",
-    'Create a world Item, RollTable, Playlist, card stack (Cards), blank Scene or Folder. subtype: the Item or Cards type, or for a Folder which documents it holds. data: further fields (see "schema"), e.g. {"system": {...}} or {"formula": "1d6"}. children: table results, playlist sounds or cards. Results without "range" get consecutive ranges. Nothing starts playing.',
+    'Create a world Item, RollTable, Playlist, card stack (Cards), Scene or Folder (also of macros and of the compendium sidebar). A Scene takes background (image path; width and height default to its pixel size), grid ({"size": 100, ...}), width, height and activate: true, all with one Gamemaster confirmation. subtype: the Item or Cards type, or for a Folder which documents it holds. data: further fields (see "schema"), e.g. {"system": {...}} or {"formula": "1d6"}. children: table results, playlist sounds or cards. Results without "range" get consecutive ranges. Nothing starts playing.',
     object({
       type: oneOf(["Item", "RollTable", "Playlist", "Cards", "Scene", "Folder"]), name: str("Name"), subtype: str("e.g. weapon, deck, RollTable"),
       data: data("Other fields"), children: list({ type: "object" }, "Results, sounds or cards"),
-      folder: str("Folder (for a Folder: the parent folder)"), createFolder, default: level, users, dryRun,
+      folder: str("Folder (for a Folder: the parent folder)"), createFolder, default: level, users,
+      background: str("Scene: background image path"), grid: data('Scene grid, e.g. {"size": 100, "type": 1}'),
+      width: { type: "integer", minimum: 1 }, height: { type: "integer", minimum: 1 },
+      activate: { type: "boolean", description: "Scene: make it the active one (players are moved to it)" }, dryRun,
     }, ["type", "name"]),
-    (world, a) => {
+    async (world, a) => {
+      const sceneOnly = ["background", "grid", "width", "height", "activate"].filter((k) => a[k] !== undefined);
+      if (a.type !== "Scene" && sceneOnly.length) throw new ToolError(`${sceneOnly.join(", ")}: only for type Scene`);
       const extra = plain(a.data);
       for (const key of ["_id", "name", "type", "folder"]) delete extra[key];
       const body = { ...extra, name: a.name };
@@ -155,14 +164,32 @@ export const DOCUMENT_TOOLS = [
       const target = folderTarget(world, holds ?? a.type, a.folder, a.createFolder);
       body.folder = target.id;
       if (a.default || a.users) body.ownership = ownership(world, a);
-      if (a.type === "Scene") Object.assign(body, { navigation: false, active: false });
+      const more = {};
+      if (a.type === "Scene") {
+        Object.assign(body, { navigation: false, active: false });
+        if (a.grid) body.grid = plain(a.grid);
+        for (const key of ["width", "height"]) if (a[key] !== undefined) body[key] = a[key];
+        if (a.background) {
+          // only the Gamemaster's browser can tell whether the file is there and how large it is
+          const image = await world.writer.ask({ kind: "scene.image", src: a.background });
+          body.width ??= image.width;
+          body.height ??= image.height;
+          body.levels = [{ _id: "defaultLevel0000", name: "Level", background: { src: image.src } }];
+          body.initialLevel = "defaultLevel0000";
+        }
+        if (a.activate) {
+          more.activates = true;
+          const before = all(world, "Scene").find((s) => s.active);
+          if (before) Object.assign(more, { previousActiveScene: { id: before._id, name: before.name }, undoNote: "to undo, first activate the previous scene (scene_activate), then undo: an active scene is not deleted" });
+        }
+      }
       const rule = childOf(a.type)?.[1];
       const given = [...(rule ? body[rule.field] ?? [] : []), ...(a.children ?? [])];
       if (a.children?.length && !rule) throw new ToolError(`${a.type} has no children`);
       if (given.length) body[rule.field] = entries(a.type, given).map((e) => ({ _id: randomId(), ...e }));
       if (a.type === "RollTable" && !body.formula && body.results) body.formula = `1d${Math.max(...body.results.map((r) => r.range[1]))}`;
-      const op = { action: "create", type: a.type, id: randomId(), parent: null, data: body };
-      return { ops: checked(world, [...target.ops, op]), extra: { uuid: `${a.type}.${op.id}` }, ...WATCH };
+      const op = { action: "create", type: a.type, id: randomId(), parent: null, data: body, ...(a.activate ? { activate: true } : {}) };
+      return { ops: checked(world, [...target.ops, op]), extra: { uuid: `${a.type}.${op.id}`, ...more }, ...WATCH };
     }),
 
   writeTool("doc_update", "Edit document",
@@ -190,7 +217,7 @@ export const DOCUMENT_TOOLS = [
       const ops = [...(Object.keys(changes).length ? [{ action: "update", type: a.type, id: doc._id, parent: null, data: changes }] : []), ...embedded];
       return {
         ops: checked(world, ops), extra: { uuid: `${a.type}.${doc._id}` }, ...WATCH,
-        confirm: a.type === "Folder" && seenFolder(world, doc._id),
+        confirm: a.type === "Folder" && (compendiumFolder(doc) || seenFolder(world, doc._id)),
       };
     }, { destructive: true }),
 
@@ -207,7 +234,7 @@ export const DOCUMENT_TOOLS = [
       }
       return {
         ops: checked(world, [...target.ops, { action: "update", type: a.type, id: doc._id, parent: null, data: { folder: target.id } }]),
-        ...WATCH, confirm: a.type === "Folder" && seenFolder(world, doc._id),
+        ...WATCH, confirm: a.type === "Folder" && (compendiumFolder(doc) || seenFolder(world, doc._id)),
       };
     }),
 
@@ -242,15 +269,16 @@ export const DOCUMENT_TOOLS = [
   writeTool("doc_delete", "Delete document",
     "Delete an Item, RollTable, Playlist, card stack, Scene or empty Folder. The Gamemaster confirms in Foundry; can be undone. Refused where undo could not bring everything back: the active scene, scenes with a combat or explored fog, card stacks with drawn cards, playing playlists. Actors and journals: actor_delete, journal_delete.",
     object({ type: oneOf(["Item", "RollTable", "Playlist", "Cards", "Scene", "Folder"]), doc: str("Id or name"), dryRun }, ["type", "doc"]),
-    (world, a) => {
+    async (world, a) => {
       const doc = find(world, a.type, a.doc);
       if (a.type === "Folder") {
-        const held = all(world, doc.type).filter((d) => d.folder === doc._id).length;
+        const held = (await folderDocs(world, doc.type)).filter((d) => d.folder === doc._id).length;
         const sub = all(world, "Folder").filter((f) => f.folder === doc._id).length;
         if (held || sub) throw new ToolError(`folder "${folderPath(world.docs.get("Folder"), doc._id)}" is not empty (${held} documents, ${sub} subfolders): move or delete them first`);
       }
       const op = { action: "delete", type: a.type, id: doc._id, parent: null, ...(a.type === "Folder" ? { emptyOnly: true } : {}) };
-      return { ops: checked(world, [op]), ...WATCH };
+      const used = a.type === "Playlist" ? usedIn(world, "Playlist", doc._id) : {};
+      return { ops: checked(world, [op]), ...(Object.keys(used).length ? { extra: { usedIn: used } } : {}), ...WATCH };
     }, { destructive: true }),
 
   writeTool("bulk_update", "Edit many documents",
@@ -265,7 +293,13 @@ export const DOCUMENT_TOOLS = [
       let targets;
       if (a.updates?.length) {
         if (a.docs || a.filter || a.changes || a.default || a.users) throw new ToolError('"updates" is used alone, without docs, filter, changes or ownership');
-        targets = a.updates.map((u) => ({ doc: find(world, a.type, u.doc), changes: u.changes }));
+        targets = a.updates.map((u, i) => {
+          try {
+            return { doc: find(world, a.type, u.doc), changes: u.changes };
+          } catch (e) {
+            throw new ToolError(`updates[${i}]: ${e.message}; nothing was changed`);
+          }
+        });
         capped(targets, a.type);
         if (new Set(targets.map((t) => t.doc._id)).size !== targets.length) throw new ToolError("a document is listed twice in updates");
       } else targets = selection(world, a.type, a).map((doc) => ({ doc, changes: shared }));
@@ -273,7 +307,7 @@ export const DOCUMENT_TOOLS = [
       const made = Object.assign(new Map(), { create: a.createFolder, world: view });
       const updates = targets.map(({ doc, changes }) => {
         const next = rootChange(world, a.type, changes, made);
-        if (!Object.keys(next).length) throw new ToolError(`no changes for "${doc.name}"`);
+        if (!Object.keys(next).length) throw new ToolError(`no changes for "${doc.name}" [${doc._id}]: give "changes" (or default/users)`);
         return { action: "update", type: a.type, id: doc._id, parent: null, data: next };
       });
       return { ops: checked(world, [...[...made.values()].flatMap((t) => t.ops), ...updates]), extra: { documents: updates.length }, confirm: true, ...WATCH };

@@ -1,5 +1,7 @@
 // Tools that change actors and journals. They only describe the change; write/engine.mjs carries it out.
-import { resolve, folderPath, ToolError } from "./tools.mjs";
+import { resolve, folderPath, usedIn, ToolError } from "./tools.mjs";
+import { matchDocs, uuidTail } from "../../scripts/match.mjs";
+import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
 import { randomId, expand } from "./write/diff.mjs";
 import { fold, looksLikeHtml } from "./text.mjs";
 import { REDACTED } from "./redact.mjs";
@@ -15,6 +17,8 @@ const dryRun = { type: "boolean", description: "Preview the differences without 
 const folder = str('Folder name, path ("A/B") or id; "" for the root');
 const createFolder = { type: "boolean", description: "Create the folder if it does not exist" };
 const level = { enum: Object.keys(LEVELS) };
+const users = { type: "object", additionalProperties: level, description: "Ownership per user name" };
+const token = { type: "object", description: `Default (prototype) token settings, key -> value: ${TOKEN_HELP}` };
 const system = { type: "object", description: 'System data, nested or with dot paths, e.g. {"attributes.might": 3}. See "schema".' };
 
 const all = (world, type) => [...world.docs.get(type).values()];
@@ -34,7 +38,7 @@ export function folderTarget(world, type, wanted, make) {
   const folders = world.docs.get("Folder");
   const mine = all(world, "Folder").filter((f) => f.type === type);
   const byPath = (path) => mine.filter((f) => fold(folderPath(folders, f._id)) === fold(path));
-  const exact = mine.filter((f) => f._id === wanted);
+  const exact = mine.filter((f) => f._id === uuidTail(wanted));
   let hits = exact.length ? exact : byPath(wanted);
   if (!hits.length) hits = mine.filter((f) => fold(f.name) === fold(wanted));
   if (hits.length === 1) return { id: hits[0]._id, ops: [] };
@@ -58,9 +62,9 @@ export function ownership(world, a) {
   if (a.default) out.default = LEVELS[a.default];
   for (const [who, value] of Object.entries(a.users ?? {})) {
     const users = [...world.users.values()];
-    const user = users.find((u) => u.id === who) ?? users.find((u) => fold(u.name) === fold(who));
-    if (!user) throw new ToolError(`no user "${who}" (users: ${users.map((u) => u.name).join(", ")})`);
-    out[user.id] = LEVELS[value];
+    const hits = matchDocs(users, who);
+    if (hits.length !== 1) throw new ToolError(hits.length ? `several users match "${who}": ${hits.map((u) => u.name).join(", ")}` : `no user "${who}" (users: ${users.map((u) => u.name).join(", ")})`);
+    out[hits[0].id] = LEVELS[value];
   }
   if (!Object.keys(out).length) throw new ToolError("give default and/or users");
   return out;
@@ -153,6 +157,37 @@ export function writeTool(name, title, description, input, plan, more = {}) {
   };
 }
 
+const owned = (world, a) => (a.default || a.users ? { ownership: ownership(world, a) } : {});
+const prototype = (a) => (a.token && Object.keys(a.token).length ? { token: a.token } : {});
+
+/** Name, portrait and system data are document changes; the token picture goes through the Gamemaster's
+ *  tab, which can also change the tokens already on scenes, all in one dialog. */
+function actorUpdate() {
+  const plain = writeTool("actor_update", "Edit actor",
+    "Change an actor's name, portrait (img: sheet and sidebar), token picture (tokenImg: what new tokens show on the map) or system data; only the fields given. Tokens already on scenes keep their picture unless updatePlaced: true. tokenImg goes with name and img only, not with system. Needs a Gamemaster tab.",
+    object({ actor: str("Actor id or name"), name: str("New name"), img: str("Portrait image path"), tokenImg: str("Default token image path"), updatePlaced: { type: "boolean", description: "Also set tokenImg on this actor's tokens on all scenes" }, system, dryRun }, ["actor"]),
+    (world, a) => {
+      const data = { ...(a.name !== undefined ? { name: a.name } : {}), ...(a.img !== undefined ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}) };
+      if (!Object.keys(data).length) throw new ToolError("give name, img, tokenImg or system");
+      return { ops: [update("Actor", actorRef(world, a.actor)._id, data)] };
+    }, { destructive: true });
+  const run = plain.run;
+  plain.run = (world, a) => {
+    if (a.tokenImg === undefined) {
+      if (a.updatePlaced) throw new ToolError("updatePlaced goes with tokenImg");
+      return run(world, a);
+    }
+    noRedacted(a);
+    if (a.system) throw new ToolError("change system data in a separate call from tokenImg");
+    const actor = actorRef(world, a.actor);
+    return world.writer.act({
+      tool: "actor_update", title: `token image of "${actor.name}"`, confirm: true,
+      data: { kind: "actor_token_image", actor: actor._id, name: a.name, img: a.img, tokenImg: a.tokenImg, updatePlaced: !!a.updatePlaced, dryRun: !!a.dryRun },
+    });
+  };
+  return plain;
+}
+
 export const WRITE_TOOLS = [
   writeTool("journal_create", "Create journal", "Create a journal entry with pages. Page content is HTML or plain text.",
     object({
@@ -221,31 +256,35 @@ export const WRITE_TOOLS = [
       return { ops: [...target.ops, update("JournalEntry", journal._id, { folder: target.id })] };
     }),
 
-  writeTool("journal_ownership", "Journal permissions", "Who may see or edit a journal. Levels: inherit, none, limited, observer, owner.",
-    object({ journal: str("Journal id or name"), default: level, users: { type: "object", additionalProperties: level }, dryRun }, ["journal"]),
-    (world, a) => ({ ops: [update("JournalEntry", journalRef(world, a.journal)._id, { ownership: ownership(world, a) })] }),
+  writeTool("journal_ownership", "Journal permissions", "Who may see or edit a journal, or with `page` one page of it. Levels: inherit, none, limited, observer, owner.",
+    object({ journal: str("Journal id or name"), page: str("Page id or name"), default: level, users, dryRun }, ["journal"]),
+    (world, a) => {
+      const journal = journalRef(world, a.journal);
+      const data = { ownership: ownership(world, a) };
+      if (!a.page) return { ops: [update("JournalEntry", journal._id, data)] };
+      const page = resolve(journal.pages ?? [], a.page, "page");
+      return { ops: [update("JournalEntryPage", page._id, data, { type: "JournalEntry", id: journal._id })] };
+    },
     { destructive: true }),
 
   writeTool("journal_delete", "Delete journal", "Delete a journal with its pages. Needs a Gamemaster tab: the Gamemaster confirms in Foundry. Can be undone.",
     object({ journal: str("Journal id or name"), dryRun }, ["journal"]),
-    (world, a) => ({ ops: [remove("JournalEntry", journalRef(world, a.journal)._id)] }), { destructive: true }),
+    (world, a) => {
+      const id = journalRef(world, a.journal)._id;
+      const used = usedIn(world, "JournalEntry", id);
+      return { ops: [remove("JournalEntry", id)], ...(Object.keys(used).length ? { extra: { usedIn: used } } : {}) };
+    }, { destructive: true }),
 
   writeTool("actor_create", "Create actor",
-    'Create an actor (NPC, character...) with its items and powers. Check "schema" for the system fields and take existing items from compendiums with "from" where possible. Needs a Gamemaster tab.',
-    object({ name: str("Actor name"), type: str("Actor subtype"), img: str("Image path"), system, items: list(newItem, "Items and powers"), folder, createFolder, dryRun }, ["name", "type"]),
+    'Create an actor (NPC, character...) with its items and powers, permissions and default token, in one call. Check "schema" for the system fields and take existing items from compendiums with "from" where possible. img is the portrait; token.src the picture on the map. Needs a Gamemaster tab.',
+    object({ name: str("Actor name"), type: str("Actor subtype"), img: str("Image path"), system, items: list(newItem, "Items and powers"), folder, createFolder, default: level, users, token, dryRun }, ["name", "type"]),
     (world, a) => {
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
-      const op = create("Actor", { name: a.name, type: a.type, folder: target.id, ...(a.img ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}) });
+      const op = create("Actor", { name: a.name, type: a.type, folder: target.id, ...(a.img ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}), ...owned(world, a) }, null, prototype(a));
       return { ops: [...target.ops, op, ...(a.items ?? []).map((i) => itemOp(op.id, i))], extra: { uuid: `Actor.${op.id}` } };
     }),
 
-  writeTool("actor_update", "Edit actor", "Change an actor's name, image or system data (only the fields given). Needs a Gamemaster tab.",
-    object({ actor: str("Actor id or name"), name: str("New name"), img: str("Image path"), system, dryRun }, ["actor"]),
-    (world, a) => {
-      const data = { ...(a.name !== undefined ? { name: a.name } : {}), ...(a.img !== undefined ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}) };
-      if (!Object.keys(data).length) throw new ToolError("give name, img or system");
-      return { ops: [update("Actor", actorRef(world, a.actor)._id, data)] };
-    }, { destructive: true }),
+  actorUpdate(),
 
   writeTool("actor_items", "Edit actor items",
     "Add, change or remove an actor's items and powers. Needs a Gamemaster tab; removing also needs the Gamemaster's confirmation.",
@@ -269,11 +308,11 @@ export const WRITE_TOOLS = [
       ] };
     }, { destructive: true }),
 
-  writeTool("actor_import", "Import actor", "Copy an actor from a compendium (uuid from search/list_packs) into the world. Needs a Gamemaster tab.",
-    object({ from: str("Compendium.pkg.pack.Actor.id"), name: str("New name"), folder, createFolder, dryRun }, ["from"]),
+  writeTool("actor_import", "Import actor", "Copy an actor from a compendium (uuid from search/list_packs) into the world, optionally with permissions and default token settings. Needs a Gamemaster tab.",
+    object({ from: str("Compendium.pkg.pack.Actor.id"), name: str("New name"), folder, createFolder, default: level, users, token, dryRun }, ["from"]),
     (world, a) => {
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
-      const op = create("Actor", { ...(a.name ? { name: a.name } : {}), folder: target.id }, null, { from: a.from });
+      const op = create("Actor", { ...(a.name ? { name: a.name } : {}), folder: target.id, ...owned(world, a) }, null, { from: a.from, ...prototype(a) });
       return { ops: [...target.ops, op], extra: { uuid: `Actor.${op.id}` } };
     }),
 
@@ -292,7 +331,11 @@ export const WRITE_TOOLS = [
 
   writeTool("actor_delete", "Delete actor", "Delete an actor with its items. Needs a Gamemaster tab: the Gamemaster confirms in Foundry. Can be undone.",
     object({ actor: str("Actor id or name"), dryRun }, ["actor"]),
-    (world, a) => ({ ops: [remove("Actor", actorRef(world, a.actor)._id)] }), { destructive: true }),
+    (world, a) => {
+      const id = actorRef(world, a.actor)._id;
+      const used = usedIn(world, "Actor", id);
+      return { ops: [remove("Actor", id)], ...(Object.keys(used).length ? { extra: { usedIn: used } } : {}) };
+    }, { destructive: true }),
 
   {
     name: "schema",

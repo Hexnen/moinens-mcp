@@ -12,6 +12,7 @@
 // that fails halfway is returned with its undo data (ok: false), or rolled back.
 import { readAllowed } from "./admin.mjs";
 import { checkFormula } from "./chat.mjs";
+import { matchDocs as matches, uuidTail } from "./match.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -61,23 +62,13 @@ const inScene = (scene) => (sceneName(scene) === undefined ? {} : { scene: scene
 function findCombat(ref) {
   const all = list(game.combats);
   if (ref) {
-    const combat = all.find((c) => c.id === ref);
+    const combat = all.find((c) => c.id === uuidTail(ref));
     if (!combat) throw new Error(`no combat "${ref}" (see combat_list)`);
     return combat;
   }
   const combat = game.combats.viewed ?? game.combats.active ?? (all.length === 1 ? all[0] : null);
   if (!combat) throw new Error(all.length ? `say which combat: ${all.map((c) => c.id).join(", ")}` : "there is no combat (see combat_create)");
   return combat;
-}
-
-/** By id, else by name (without case), else by part of the name. */
-function matches(docs, ref, names) {
-  const key = String(ref ?? "").toLowerCase();
-  if (!key.trim()) return [];
-  const byId = docs.filter((d) => d.id === ref);
-  if (byId.length) return byId;
-  const exact = docs.filter((d) => names(d).some((n) => n.toLowerCase() === key));
-  return exact.length ? exact : docs.filter((d) => names(d).some((n) => n.toLowerCase().includes(key)));
 }
 
 const tell = (docs) => docs.slice(0, 15).map((d) => `${d.name} [${d.id}]`).join("; ");
@@ -177,11 +168,19 @@ writes.combat_create = async (data, ctx) => {
   const scene = findScene(data.scene);
   const { add } = findTokens(scene, data);
   const activate = data.activate !== false;
-  if (data.dryRun) return { preview: { ...inScene(scene), activate, combatants: add.map((t) => t.name) } };
+  const { initiative, start } = data;
+  if (initiative !== undefined && !["missing", "npc"].includes(initiative)) throw new Error('initiative is "missing" or "npc"');
+  if ((initiative || start) && !add.length) throw new Error("initiative and start need combatants (tokens or all: true)");
+  // a new combatant has no initiative yet, so "missing" is all of them
+  const rolls = !initiative ? [] : add.filter((t) => initiative === "missing" || !t.actor?.hasPlayerOwner);
+  const more = { ...(initiative ? { rollInitiative: rolls.map((t) => t.name) } : {}), ...(start ? { start: true } : {}) };
+  if (data.dryRun) return { preview: { ...inScene(scene), activate, combatants: add.map((t) => t.name), ...more }, gamemasterAsked: true };
   await approve(ctx, say("utworzyć walkę?", "create a combat?"), [
     `${say("Scena", "Scene")}: ${scene.name}`,
     `${say("Aktywna", "Active")}: ${yesNo(activate)}`,
     `${say("Uczestnicy", "Combatants")}: ${add.map((t) => named(t)).join(", ") || "-"}`,
+    ...(initiative ? [`${say("Rzut na inicjatywę (na czat)", "Roll initiative (posts to chat)")}: ${rolls.map((t) => named(t)).join(", ") || "-"}`] : []),
+    ...(start ? [say("Rozpocznij walkę (runda 1)", "Start the combat (round 1)")] : []),
   ]);
   const previous = list(game.combats).find((c) => c.active && c.scene?.id === scene.id)?.id ?? null;
   const combat = await getDocumentClass("Combat").create({ scene: scene.id, active: activate });
@@ -199,13 +198,27 @@ writes.combat_create = async (data, ctx) => {
       throw new Error(`nothing was created, the combatants could not be added: ${e.message}`);
     }
   }
+  let error;
+  try {
+    const ids = list(combat.combatants).filter((c) => rolls.some((t) => t.id === c.tokenId)).map((c) => c.id);
+    if (ids.length) await combat.rollInitiative(ids, {});
+    if (start) await combat.startCombat();
+  } catch (e) {
+    error = failed(e);
+  }
   return {
-    result: { combat: combat.id, ...inScene(scene), added: list(combat.combatants).map((c) => ({ id: c.id, name: c.name })) },
+    result: {
+      combat: combat.id, ...inScene(scene),
+      added: list(combat.combatants).map((c) => ({ id: c.id, name: c.name, ...(initiative ? { initiative: c.initiative ?? null } : {}) })),
+      ...(start ? position(combat) : {}), ...error,
+    },
     undo: unmake(),
   };
 
   function unmake() {
-    return { kind: "combat_end", combat: combat.id, confirm: true, ifUnstarted: true, ...(activate && previous ? { reactivate: previous } : {}) };
+    // one started here may be taken back while it still stands where the start left it
+    const at = start && combat.round > 0 ? { ifAt: { round: combat.round, turn: combat.turn ?? null } } : { ifUnstarted: true };
+    return { kind: "combat_end", combat: combat.id, confirm: true, ...at, ...(activate && previous ? { reactivate: previous } : {}) };
   }
 };
 
@@ -216,7 +229,7 @@ writes.combat_add = async (data, ctx) => {
   if (!data.all && !data.tokens?.length) throw new Error("give tokens or all: true");
   const { add, already } = findTokens(scene, data, combat);
   const skipped = already.length ? { alreadyInCombat: already } : {};
-  if (data.dryRun) return { preview: { combat: combat.id, add: add.map((t) => t.name), ...skipped } };
+  if (data.dryRun) return { preview: { combat: combat.id, add: add.map((t) => t.name), ...skipped }, gamemasterAsked: add.length > 0 && !unseen(combat, add.map((t) => combatantData(t, data.hidden).hidden)) };
   if (!add.length) return { result: { note: "nothing to add", ...skipped }, undo: null };
   const hidden = add.map((t) => combatantData(t, data.hidden).hidden);
   if (!unseen(combat, hidden)) {
@@ -240,7 +253,7 @@ writes.combat_add = async (data, ctx) => {
 writes.combat_remove = async (data, ctx) => {
   const combat = findCombat(data.combat);
   const gone = data.tokens ? list(combat.combatants).filter((c) => data.tokens.includes(c.tokenId)) : findCombatants(combat, data.combatants);
-  if (data.dryRun) return { preview: { combat: combat.id, remove: gone.map((c) => ({ id: c.id, name: c.name })) } };
+  if (data.dryRun) return { preview: { combat: combat.id, remove: gone.map((c) => ({ id: c.id, name: c.name })) }, gamemasterAsked: gone.length > 0 && !unseen(combat, gone.map((c) => c.hidden)) };
   if (!gone.length) return { result: { note: "nothing to remove" }, undo: null };
   if (!unseen(combat, gone.map((c) => c.hidden))) {
     await approve(ctx, say("usunąć z walki?", "remove from the combat?"), [where(combat), ...gone.map((c) => `- ${named(c)}`)], combat);
@@ -293,7 +306,7 @@ writes.combat_initiative = async (data, ctx) => {
     if (data.roll) throw new Error("give either set or roll");
     const values = data.set.map(({ combatant, value }) => ({ doc: findCombatants(combat, [combatant], { single: true })[0], value }));
     for (const v of values) if (v.value !== null && !Number.isFinite(v.value)) throw new Error("initiative is a number or null");
-    if (data.dryRun) return { preview: values.map((v) => ({ id: v.doc.id, name: v.doc.name, from: v.doc.initiative ?? null, to: v.value })) };
+    if (data.dryRun) return { preview: values.map((v) => ({ id: v.doc.id, name: v.doc.name, from: v.doc.initiative ?? null, to: v.value })), gamemasterAsked: !unseen(combat, values.map((v) => v.doc.hidden)) };
     if (!unseen(combat, values.map((v) => v.doc.hidden))) {
       await approve(ctx, say("ustawić inicjatywę?", "set initiative?"), [where(combat), ...values.map((v) => `${named(v.doc)}: ${v.doc.initiative ?? "-"} → ${v.value ?? "-"}`)], combat);
     }
@@ -315,7 +328,7 @@ writes.combat_initiative = async (data, ctx) => {
   else if (data.roll === "npc") chosen = all.filter((c) => c.isNPC && (c.initiative === null || c.initiative === undefined));
   else chosen = findCombatants(combat, data.roll);
   const formula = data.formula === undefined ? undefined : checkFormula(data.formula);
-  if (data.dryRun) return { preview: { roll: chosen.map((c) => ({ id: c.id, name: c.name })), ...(formula ? { formula } : {}) } };
+  if (data.dryRun) return { preview: { roll: chosen.map((c) => ({ id: c.id, name: c.name })), ...(formula ? { formula } : {}) }, gamemasterAsked: chosen.length > 0 };
   let error;
   if (chosen.length) {
     // always asked: a roll posts to chat, and even a private one shows players that something was rolled
@@ -375,7 +388,7 @@ writes.combat_turn = async (data, ctx) => {
   if (action === "previous_round" && isTactics(combat)) throw new Error("a tactical combat cannot go back a round: the cards of that round are gone");
   if (data.tactical && action !== "start") throw new Error("tactical applies to start only");
   if (data.tactical && (cardsModule() || game.modules.get(TACTICS)?.active !== true)) throw new Error("tactical combat of invincible-plus-ultra is not available in this world");
-  if (data.dryRun) return { preview: { combat: combat.id, action, system: data.tactical ? "tactics" : systemOf(combat), from: position(combat) } };
+  if (data.dryRun) return { preview: { combat: combat.id, action, system: data.tactical ? "tactics" : systemOf(combat), from: position(combat) }, gamemasterAsked: true };
 
   const LABELS = {
     start: say("rozpocząć walkę?", "start the combat?"), next_turn: say("następna tura?", "next turn?"), previous_turn: say("poprzednia tura?", "previous turn?"),
@@ -524,11 +537,12 @@ writes.combat_end = async (data, ctx) => {
   const combat = findCombat(data.combat);
   const check = () => {
     if (data.ifUnstarted && !data.force && combat.round > 0) throw new Error("not undone, the combat has started since. Pass force: true to delete it.");
+    if (data.ifAt && !data.force && !samePlace(combat, data.ifAt)) throw new Error("not undone, the combat has moved on since. Pass force: true to delete it.");
   };
   check();
   const tactics = isTactics(combat);
   const summary = { combat: combat.id, scene: combat.scene?.name ?? null, round: combat.round, combatants: list(combat.combatants).map((c) => c.name) };
-  if (data.dryRun) return { preview: summary };
+  if (data.dryRun) return { preview: summary, gamemasterAsked: true };
   const rows = [
     `<li>${say("Scena", "Scene")}: <strong>${esc(summary.scene ?? "-")}</strong>, ${say("runda", "round")} ${esc(combat.round)}</li>`,
     `<li>${say("Uczestnicy", "Combatants")}: ${summary.combatants.map(esc).join(", ") || "-"}</li>`,

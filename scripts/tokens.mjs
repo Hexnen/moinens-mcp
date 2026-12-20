@@ -8,7 +8,8 @@
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { MAX_BULK } from "./guard.mjs";
 import { findObject, findScene, onStage } from "./placeables.mjs";
-import { PROTOTYPE_KEYS, get, nest, tokenRead, tokenValues } from "./token-fields.mjs";
+import { IMAGE, PROTOTYPE_KEYS, file, get, nest, tokenRead, tokenValues } from "./token-fields.mjs";
+import { matchDocs } from "./match.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -66,7 +67,7 @@ function statusId(ref) {
   const key = String(ref ?? "").trim().toLowerCase();
   const exact = all.find((s) => s.id.toLowerCase() === key);
   if (exact) return exact.id;
-  const hits = all.filter((s) => [s.label, s.english].some((name) => name?.toLowerCase() === key));
+  const hits = matchDocs(all, ref, (s) => [s.label, s.english]);
   if (hits.length === 1) return hits[0].id;
   return fail(hits.length ? `several statuses are called "${ref}": ${hits.map((s) => s.id).join(", ")}`
     : `no status "${ref}" (available: ${all.map((s) => `${s.id} (${s.label})`).join(", ")})`);
@@ -76,23 +77,29 @@ const activeOf = (actor) => [...(actor.statuses ?? [])].sort();
 
 /* ---------- targets ---------- */
 
-/** {name, actor, token?} for each target; tokens sharing one actor count once. */
+/** {name, actor, token?} for each target; tokens sharing one actor count once (and go before the actor). */
 function targets({ scene: sceneRef, tokens, actors }) {
-  let out;
+  const out = [];
   if (tokens) {
     const scene = findScene(sceneRef);
-    out = capped(tokens, "the tokens").map((ref) => {
+    out.push(...capped(tokens, "the tokens").map((ref) => {
       const token = findObject(scene, "token", ref);
       const actor = token.actor ?? fail(`token "${token.name}" has no actor, so it cannot have statuses`);
       return { name: token.name, actor, token, scene, key: { scene: scene.id, token: token.id } };
-    });
-  } else {
-    out = capped(actors, "the actors").map((ref) => {
+    }));
+  }
+  if (actors || !tokens) {
+    out.push(...capped(actors, "the actors").map((ref) => {
       const actor = findActor(ref);
       return { name: actor.name, actor, key: { actor: actor.id } };
-    });
+    }));
   }
-  return [...new Map(out.map((t) => [t.actor.uuid ?? t.actor.id ?? t.name, t])).values()];
+  const by = new Map();
+  for (const t of out) {
+    const id = t.actor.uuid ?? t.actor.id ?? t.name;
+    if (!by.has(id)) by.set(id, t);
+  }
+  return [...by.values()];
 }
 
 /** Would players notice a status of this target? */
@@ -154,6 +161,7 @@ async function changeStatuses(data, ctx) {
   if (!set.length && !unset.length) fail("give set or unset");
   if (set.some((id) => unset.includes(id))) fail("a status is both in set and unset");
   const all = targets(onTokens ? data : { actors: data.actors });
+  if (all.length > MAX_BULK) fail(`at most ${MAX_BULK} objects in one request`);
 
   const plan = all.map((t) => {
     const active = activeOf(t.actor);
@@ -178,6 +186,7 @@ async function changeStatuses(data, ctx) {
   const preview = {
     targets: plan.map((p) => ({ name: p.name, before: p.before, after: p.after })),
     ...(why.length ? { gamemasterConfirms: why } : {}),
+    gamemasterAsked: why.length > 0,
   };
   if (data.dryRun) return preview;
   if (!plan.length) return { result: { note: "nothing needed to change" }, undo: null };
@@ -269,6 +278,7 @@ async function writePrototypes(ctx, plan, { dryRun, undo }) {
   const preview = {
     changes: plan.map((p) => ({ actor: p.actor.name, id: p.actor.id, values: p.changes })),
     ...(why.length ? { gamemasterConfirms: why } : {}),
+    gamemasterAsked: why.length > 0,
   };
   if (dryRun) return preview;
   if (!plan.length) return { result: { note: "nothing needed to change" }, undo: null };
@@ -335,6 +345,84 @@ async function revertPrototypes(data, ctx) {
   return writePrototypes(ctx, plan, { dryRun: data.dryRun, undo: false });
 }
 
+/* ---------- the actor's picture: portrait, default token, tokens on scenes ---------- */
+
+const placedOf = (actor, src) => list(game.scenes).flatMap((scene) => list(scene.tokens)
+  .filter((t) => t.actorId === actor.id && (t._source?.texture?.src ?? t.texture?.src) !== src)
+  .map((token) => ({ scene, token, before: token._source?.texture?.src ?? token.texture?.src ?? null })));
+
+/** Ask when players have the actor or see its tokens, or when tokens on scenes are changed. */
+async function approveImages(ctx, actor, placed, rows) {
+  const why = [];
+  if (placed.length) why.push(say(`Zmienią się obrazy tokenów na scenach (${placed.length}).`, `The pictures of ${placed.length} token(s) on scenes change.`));
+  const players = [...game.users.values()].filter((u) => !u.isGM);
+  const own = actor.ownership ?? actor._source?.ownership ?? {};
+  if (players.some((u) => (own[u.id] ?? own.default ?? 0) >= 1)) why.push(say("Gracze widzą tego aktora.", "Players see this actor."));
+  await approve(ctx, say("Claude chce zmienić obraz aktora", "Claude wants to change the actor's picture"), why, rows,
+    () => [actor.img, protoSource(actor).texture?.src, placed.map((p) => p.token._source?.texture?.src ?? p.token.texture?.src)]);
+  return why.length > 0;
+}
+
+async function tokenImage(data, ctx) {
+  const actor = findActor(data.actor);
+  if (data.updatePlaced) (data.dryRun ? assertReadArea : assertArea)("scenes");
+  const src = await file(data.tokenImg, "tokenImg");
+  if (!IMAGE.test(src) && !/\.(webm|mp4|m4v|ogv)$/i.test(src)) fail("tokenImg is a picture or video file");
+  const next = { ...(data.name !== undefined ? { name: data.name } : {}), ...(data.img !== undefined ? { img: await file(data.img, "img") } : {}), "prototypeToken.texture.src": src };
+  const read = (path) => (path === "prototypeToken.texture.src" ? protoSource(actor).texture?.src ?? null : actor._source?.[path] ?? actor[path] ?? null);
+  const changes = Object.entries(next).map(([path, after]) => ({ path, before: read(path), after })).filter((c) => !equal(c.before, c.after));
+  const placed = data.updatePlaced ? placedOf(actor, src) : [];
+  if (placed.length > MAX_BULK) fail(`${placed.length} tokens on scenes, at most ${MAX_BULK} in one request`);
+  const rows = [
+    ...changes.map((c) => `${actor.name} ${c.path}: ${c.before ?? "-"} → ${c.after}`),
+    ...placed.map((p) => `${p.scene.name} / ${p.token.name}: ${p.before ?? "-"} → ${src}`),
+  ];
+  if (data.dryRun) return { actor: actor.name, changes, ...(data.updatePlaced ? { placedTokens: placed.map((p) => ({ scene: p.scene.name, token: p.token.name, id: p.token.id })) } : {}) };
+  if (!changes.length && !placed.length) return { result: { note: "nothing needed to change" }, undo: null };
+  await approveImages(ctx, actor, placed, rows);
+
+  const done = [];
+  let error;
+  try {
+    if (changes.length) await actor.update(nest(Object.fromEntries(changes.map((c) => [c.path, c.after]))));
+    for (const p of placed) {
+      ctx.inTime();
+      await p.token.update({ texture: { src } });
+      done.push({ scene: p.scene.id, token: p.token.id, before: p.before, after: src });
+    }
+  } catch (e) {
+    error = e;
+  }
+  const applied = changes.filter((c) => !equal(read(c.path), c.before)).map((c) => ({ path: c.path, before: c.before, after: read(c.path) }));
+  if (!applied.length && !done.length) throw error ?? new Error("Foundry, the system or a module refused the change, nothing was changed");
+  return {
+    result: { actor: actor.name, id: actor.id, changes: applied, ...(data.updatePlaced ? { placedTokens: done.length } : {}), ...(error ? { ok: false, error: error.message, warning: "only part may have been applied" } : {}) },
+    undo: { kind: "actor_token_image_revert", actor: actor.id, changes: applied, tokens: done, confirm: true },
+  };
+}
+
+async function revertTokenImage(data, ctx) {
+  const actor = findActor(data.actor);
+  if (data.tokens.length) (data.dryRun ? assertReadArea : assertArea)("scenes");
+  const read = (path) => (path === "prototypeToken.texture.src" ? protoSource(actor).texture?.src ?? null : actor._source?.[path] ?? actor[path] ?? null);
+  const placed = data.tokens.flatMap((t) => {
+    const scene = game.scenes.get(t.scene);
+    const token = scene?.tokens.get(t.token);
+    return token ? [{ ...t, scene, token }] : [];
+  });
+  const now = (p) => p.token._source?.texture?.src ?? p.token.texture?.src ?? null;
+  const changes = data.changes.filter((c) => !equal(read(c.path), c.before));
+  if (!data.force && (changes.some((c) => !equal(read(c.path), c.after)) || placed.some((p) => ![p.before, p.after].includes(now(p))))) {
+    fail("not undone, somebody changed it since. Pass force: true to overwrite.");
+  }
+  if (data.dryRun) return { actor: actor.name, changes, placedTokens: placed.length };
+  const rows = [...changes.map((c) => `${actor.name} ${c.path}: ${c.after} → ${c.before ?? "-"}`), ...placed.map((p) => `${p.scene.name} / ${p.token.name}: ${now(p)} → ${p.before ?? "-"}`)];
+  await approveImages(ctx, actor, placed, rows);
+  if (changes.length) await actor.update(nest(Object.fromEntries(changes.map((c) => [c.path, c.before]))));
+  for (const p of placed) await p.token.update({ texture: { src: p.before } });
+  return { result: { restored: actor.name, placedTokens: placed.length }, undo: null };
+}
+
 /* ---------- reads ---------- */
 
 reads.actor_statuses = (data) => {
@@ -357,4 +445,6 @@ Object.assign(writes, {
   actor_status_restore: restoreStatuses,
   actor_prototype_update: updatePrototypes,
   actor_prototype_revert: revertPrototypes,
+  actor_token_image: tokenImage,
+  actor_token_image_revert: revertTokenImage,
 });

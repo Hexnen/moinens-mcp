@@ -130,6 +130,226 @@ async function unchangedSince(seen, load) {
   if (JSON.stringify(now) !== JSON.stringify(seen)) throw new Error("the documents changed while the dialog was open, nothing was changed");
 }
 
+/* ---------- folders: of the compendium sidebar, and inside a pack ---------- */
+
+const folderId = (v) => v?.id ?? v ?? null;
+const sidebarOf = (pack) => folderId(pack.folder ?? pack.config?.folder);
+const sidebarFolder = (id) => (id && game.folders.get(id)?.type === "Compendium" ? game.folders.get(id) : null);
+/** "a/b" of a folder, "" for none; `get` finds a folder by id. */
+function pathOf(id, get) {
+  const names = [];
+  for (let next = id; next && names.length < 20;) {
+    const folder = get(next);
+    if (!folder) break;
+    names.unshift(folder.name);
+    next = folderId(folder.folder);
+  }
+  return names.join("/");
+}
+const sidebarPath = (id, planned = []) => pathOf(id, (next) => planned.find((f) => f._id === next) ?? game.folders.get(next));
+const packPath = (pack, id, planned = []) => pathOf(id, (next) => planned.find((f) => f._id === next) ?? list(pack.folders).find((f) => f.id === next));
+const shownPath = (path) => path || say("(bez folderu)", "(no folder)");
+const newFolderLine = (path) => `${say("Nowy folder", "New folder")}: ${path}`;
+
+/** The sidebar folder asked for, with the ones to make: checked against the world as it is now. */
+function planSidebar(folder = null, newFolders = []) {
+  for (const f of newFolders) {
+    if (f.type !== "Compendium" || game.folders.get(f._id)) throw new Error("that folder cannot be created, try again");
+  }
+  if (folder && !newFolders.some((f) => f._id === folder) && !sidebarFolder(folder)) throw new Error(`no compendium folder "${folder}"`);
+  return { id: folder, newFolders };
+}
+
+const makeSidebar = async ({ newFolders }) => (newFolders.length ? (await classOf("Folder").createDocuments(clone(newFolders), { keepId: true })).map((f) => f.id) : []);
+
+/** Deletes those of the sidebar folders that hold nothing, the innermost first. */
+async function dropSidebar(ids) {
+  for (const id of [...ids].reverse()) {
+    if (!sidebarFolder(id)) continue;
+    if (list(game.packs).some((p) => sidebarOf(p) === id) || list(game.folders).some((f) => folderId(f.folder) === id)) continue;
+    await classOf("Folder").deleteDocuments([id]);
+  }
+}
+
+/** The folders missing on the way to "A/B" inside a pack (parents first) and the id of the last one. */
+function missingFolders(pack, path) {
+  const newFolders = [];
+  let parent = null;
+  for (const name of String(path ?? "").split("/").map((s) => s.trim()).filter(Boolean)) {
+    const found = !newFolders.length && list(pack.folders).find((f) => f.name === name && folderId(f.folder) === parent);
+    if (!found) newFolders.push({ _id: foundry.utils.randomID(), name, type: pack.documentName, folder: parent });
+    parent = found ? found.id : newFolders.at(-1)._id;
+  }
+  return { newFolders, parent };
+}
+
+const holdsSomething = async (pack, id) => list(await pack.getIndex()).some((e) => folderId(e.folder) === id)
+  || list(pack.folders).some((f) => folderId(f.folder) === id);
+
+/** The same for folders inside an (unlocked) pack. */
+async function dropPackFolders(pack, ids) {
+  for (const id of [...ids].reverse()) {
+    if (!list(pack.folders).some((f) => f.id === id) || await holdsSomething(pack, id)) continue;
+    await classOf("Folder").deleteDocuments([id], { pack: pack.collection });
+  }
+}
+
+writes.pack_move = async (data, ctx) => {
+  const undoing = data.moves !== undefined;
+  let moves, plan;
+  if (undoing) {
+    // packs deleted since are left out
+    const there = data.moves.filter((m) => game.packs.get(m.pack));
+    const moved = there.filter((m) => ![m.from, m.to].includes(sidebarOf(game.packs.get(m.pack))));
+    if (moved.length && !data.force) throw new Error(`not undone, ${moved.map((m) => m.pack).join(", ")} moved since. Pass force: true to overwrite.`);
+    moves = there.map((m) => ({ pack: m.pack, from: sidebarOf(game.packs.get(m.pack)), to: sidebarFolder(m.from) ? m.from : null }));
+    plan = { id: null, newFolders: [] };
+  } else {
+    if (!Array.isArray(data.packs) || !data.packs.length || data.packs.length > MAX_BULK) throw new Error("give compendiums");
+    plan = planSidebar(data.folder, data.newFolders);
+    moves = data.packs.map((id) => ({ pack: findPack(id).collection, from: sidebarOf(findPack(id)), to: plan.id }));
+  }
+  moves = moves.filter((m) => m.from !== m.to);
+  const rows = moves.map((m) => `${game.packs.get(m.pack).metadata.label}: ${shownPath(sidebarPath(m.from))} → ${shownPath(sidebarPath(m.to, plan.newFolders))}`);
+  const preview = { moves: rows, ...(plan.newFolders.length ? { createFolders: plan.newFolders.map((f) => sidebarPath(f._id, plan.newFolders)) } : {}) };
+  if (data.dryRun) return preview;
+  if (!moves.length) return { result: { note: "nothing needed to change" }, undo: null };
+  await approve(ctx, say("Claude chce przenieść kompendia", "Claude wants to move compendiums"),
+    [...(preview.createFolders ?? []).map(newFolderLine), ...rows]);
+  const made = await makeSidebar(planSidebar(plan.id, plan.newFolders));
+  const done = [];
+  let error = null;
+  for (const m of moves) {
+    try {
+      await game.packs.get(m.pack).configure({ folder: m.to });
+      done.push(m);
+    } catch (e) {
+      error = e.message;
+      break;
+    }
+  }
+  if (!done.length) {
+    await dropSidebar(made);
+    throw new Error(error);
+  }
+  if (undoing) await dropSidebar(data.folders ?? []);
+  return {
+    result: { ...preview, moves: rows.slice(0, done.length), ...(error ? { ok: false, error } : {}) },
+    undo: undoing ? null : { kind: "pack_move", moves: done, folders: made, confirm: true },
+  };
+};
+
+writes.pack_move_entries = async (data, ctx) => {
+  const pack = writable(data.pack);
+  const type = pack.documentName;
+  const undoing = data.moves !== undefined;
+  const exists = (id) => !!id && list(pack.folders).some((f) => f.id === id);
+  const { newFolders, parent } = missingFolders(pack, data.newFolder);
+  const target = data.newFolder ? parent : data.folder ?? null;
+  if (!undoing && target && !data.newFolder && !exists(target)) throw new Error(`no folder "${target}" in this compendium`);
+  const docs = await loadEntries(pack, undoing ? data.moves.map((m) => m.id) : data.entries, { missing: undoing ? "skip" : "throw" });
+  const at = (doc) => doc.toObject().folder ?? null;
+  const recorded = (doc) => data.moves.find((m) => m.id === doc.id);
+  if (undoing && !data.force) {
+    const moved = docs.filter((d) => ![recorded(d).from, recorded(d).to].includes(at(d)));
+    if (moved.length) throw new Error(`not undone, ${moved.map((d) => d.name).join(", ")} moved since. Pass force: true to overwrite.`);
+  }
+  const moves = docs.map((d) => {
+    const back = undoing ? recorded(d).from : null;
+    return { id: d.id, name: d.name, from: at(d), to: undoing ? (exists(back) ? back : null) : target };
+  }).filter((m) => m.from !== m.to);
+  const rows = moves.map((m) => `${m.name}: ${shownPath(packPath(pack, m.from))} → ${shownPath(packPath(pack, m.to, newFolders))}`);
+  const preview = { pack: pack.collection, moves: rows, ...(newFolders.length ? { createFolders: newFolders.map((f) => packPath(pack, f._id, newFolders)) } : {}) };
+  if (data.dryRun) return preview;
+  if (!moves.length) return { result: { note: "nothing needed to change", pack: pack.collection }, undo: null };
+  await approve(ctx, say("Claude chce przenieść wpisy w kompendium", "Claude wants to move compendium entries"),
+    [packLine(pack), ...(preview.createFolders ?? []).map(newFolderLine), ...rows], pack);
+  await unlocked(pack, async () => {
+    if (newFolders.length) await classOf("Folder").createDocuments(clone(newFolders), { pack: pack.collection, keepId: true });
+    try {
+      await classOf(type).updateDocuments(moves.map((m) => ({ _id: m.id, folder: m.to })), { pack: pack.collection });
+    } catch (e) {
+      await dropPackFolders(pack, newFolders.map((f) => f._id));
+      throw e;
+    }
+    if (undoing) await dropPackFolders(pack, data.folders ?? []);
+  });
+  return {
+    result: preview,
+    undo: undoing ? null : { kind: "pack_move_entries", pack: pack.collection, moves: moves.map(({ id, from, to }) => ({ id, from, to })), folders: newFolders.map((f) => f._id), confirm: true },
+  };
+};
+
+/** create, rename, move and delete of a folder inside a pack; "drop" and "restore" only undo. */
+writes.pack_folder = async (data, ctx) => {
+  const pack = writable(data.pack);
+  const { action } = data;
+  const exists = (id) => !!id && list(pack.folders).some((f) => f.id === id);
+  const ask = (lines) => approve(ctx, say("Claude chce zmienić foldery w kompendium", "Claude wants to change compendium folders"), [packLine(pack), ...lines], pack);
+  const write = (method, arg, more) => unlocked(pack, () => classOf("Folder")[method](arg, { pack: pack.collection, ...more }));
+  const result = (more) => ({ pack: pack.collection, action, ...more });
+  const undo = (more) => ({ kind: "pack_folder", pack: pack.collection, confirm: true, ...more });
+
+  if (action === "create") {
+    const { newFolders } = missingFolders(pack, data.newFolder);
+    const createFolders = newFolders.map((f) => packPath(pack, f._id, newFolders));
+    if (data.dryRun) return result({ createFolders });
+    if (!newFolders.length) return { result: { note: "that folder exists already", pack: pack.collection }, undo: null };
+    await ask(createFolders.map(newFolderLine));
+    await write("createDocuments", clone(newFolders), { keepId: true });
+    return { result: result({ createFolders }), undo: undo({ action: "drop", folders: newFolders.map((f) => f._id) }) };
+  }
+  if (action === "drop") {
+    const paths = data.folders.filter(exists).map((id) => packPath(pack, id));
+    if (data.dryRun) return result({ folders: paths });
+    await ask(paths.map((p) => `- ${p} (${say("jeśli pusty", "if empty")})`));
+    await unlocked(pack, () => dropPackFolders(pack, data.folders));
+    return { result: result({ folders: paths }), undo: null };
+  }
+  if (action === "restore") {
+    const source = { ...data.source, folder: exists(data.source.folder) ? data.source.folder : null };
+    if (exists(source._id)) throw new Error("not undone, the folder exists again");
+    if (data.dryRun) return result({ folder: source.name });
+    await ask([newFolderLine(source.name)]);
+    await write("createDocuments", [source], { keepId: true });
+    return { result: result({ folder: source.name }), undo: null };
+  }
+
+  const folder = list(pack.folders).find((f) => f.id === data.folder);
+  if (!folder) throw new Error(`no folder "${data.folder}" in this compendium`);
+  const path = packPath(pack, folder.id);
+  if (action === "delete") {
+    if (await holdsSomething(pack, folder.id)) throw new Error(`folder "${path}" is not empty: move or delete what it holds first`);
+    if (data.dryRun) return result({ folder: path });
+    const source = folder.toObject();
+    await ask([`- ${path}`]);
+    if (await holdsSomething(pack, folder.id)) throw new Error("the folder was filled while the dialog was open, nothing was deleted");
+    await write("deleteDocuments", [folder.id]);
+    return { result: result({ folder: path }), undo: undo({ action: "restore", source }) };
+  }
+  if (action !== "rename" && action !== "move") throw new Error(`unknown folder action "${action}"`);
+  const before = action === "rename" ? folder.name : folderId(folder.folder);
+  if (data.expect !== undefined && !data.force && before !== data.expect) throw new Error("not undone, somebody changed the folder since. Pass force: true to overwrite.");
+  let after = action === "rename" ? String(data.name ?? "").trim() : data.parent ?? null;
+  if (action === "rename" && !after) throw new Error("give a name");
+  if (action === "move") {
+    // an undo goes to the top level when the old parent is gone
+    if (after && !exists(after)) {
+      if (data.expect === undefined) throw new Error(`no folder "${after}" in this compendium`);
+      after = null;
+    }
+    for (let next = after, i = 0; next && i < 20; next = folderId(list(pack.folders).find((f) => f.id === next)?.folder), i++) {
+      if (next === folder.id) throw new Error(`folder "${folder.name}" cannot be put inside itself`);
+    }
+  }
+  const change = action === "rename" ? `${path} → ${after}` : `${path} → ${shownPath(packPath(pack, after))}`;
+  if (data.dryRun) return result({ change });
+  if (before === after) return { result: { note: "nothing needed to change", pack: pack.collection }, undo: null };
+  await ask([change]);
+  await write("updateDocuments", [{ _id: folder.id, [action === "rename" ? "name" : "folder"]: after }]);
+  return { result: result({ change }), undo: undo({ action, folder: folder.id, [action === "rename" ? "name" : "parent"]: before, expect: after }) };
+};
+
 /* ---------- the pack itself ---------- */
 
 const slug = (label) => String(label).slugify({ strict: true });
@@ -161,7 +381,8 @@ writes.pack_create = async (data, ctx) => {
   if (!PACK_TYPES.includes(data.type)) throw new Error(`no compendium type "${data.type}" (${PACK_TYPES.join(", ")})`);
   const name = freeName(label, data.type);
   const visible = !!data.visibleToPlayers;
-  const preview = { pack: `world.${name}`, label, type: data.type, visibleToPlayers: visible };
+  const plan = data.folder ? planSidebar(data.folder, data.newFolders) : null;
+  const preview = { pack: `world.${name}`, label, type: data.type, visibleToPlayers: visible, ...(plan ? { folder: sidebarPath(plan.id, plan.newFolders) } : {}) };
   if (data.dryRun) return preview;
   if (visible) await approve(ctx, say("Utworzyć kompendium widoczne dla graczy?", "Create a compendium players can see?"), [`${label} (${data.type})`]);
   ctx.inTime();
@@ -169,7 +390,9 @@ writes.pack_create = async (data, ctx) => {
   const pack = await createPack({ label, name, type: data.type, ownership });
   const undo = { kind: "pack_delete", pack: pack.collection, expect: {}, confirm: true };
   try {
-    await settle(pack, { ownership });
+    const made = plan ? await makeSidebar(plan) : [];
+    if (made.length) undo.folders = made;
+    await settle(pack, { ownership, folder: plan?.id });
   } catch (e) {
     // the compendium exists already: remove it again, or else report it so that it can be undone
     try {
@@ -228,6 +451,8 @@ writes.pack_delete = async (data, ctx) => {
   const id = pack.collection;
   // deleteCompendium refuses a locked pack; if it fails, the lock is put back
   await unlocked(pack, () => pack.deleteCompendium());
+  // folders made for the compendium whose creation is being undone
+  if (data.folders) await dropSidebar(data.folders);
   return { result: { deleted: id, entries: index.length }, undo };
 };
 
@@ -329,6 +554,9 @@ writes.pack_add = async (data, ctx) => {
   const type = pack.documentName;
   if (!Array.isArray(data.sources) || !data.sources.length) throw new Error("give documents to add");
   if (data.folder && !list(pack.folders).some((f) => f.id === data.folder)) throw new Error(`no folder "${data.folder}" in this compendium`);
+  // the folders still missing on the way to newFolder ("A/B")
+  const { newFolders, parent } = missingFolders(pack, data.newFolder);
+  const target = data.newFolder ? parent : data.folder;
   const documents = [];
   for (const uuid of data.sources) {
     const source = await fromUuid(uuid);
@@ -337,20 +565,23 @@ writes.pack_add = async (data, ctx) => {
     doc._id = foundry.utils.randomID();
     // without the key Foundry activates the scene itself when no scene is active
     if (type === "Scene") doc.active = false;
-    if (data.folder) doc.folder = data.folder;
+    if (target) doc.folder = target;
     documents.push(doc);
   }
   const names = new Set(list(await pack.getIndex()).map((e) => e.name));
   const sameName = documents.filter((d) => names.has(d.name)).map((d) => d.name);
-  const preview = { pack: pack.collection, add: documents.map((d) => d.name), ...(sameName.length ? { alreadyHasSameName: sameName } : {}) };
+  const preview = { pack: pack.collection, add: documents.map((d) => d.name), ...(newFolders.length ? { createFolders: newFolders.map((f) => f.name) } : {}), gamemasterAsked: !!(pack.locked || visibleToPlayers(pack)), ...(sameName.length ? { alreadyHasSameName: sameName } : {}) };
   if (data.dryRun) return preview;
   const visible = visibleToPlayers(pack);
   if (pack.locked || visible) {
     await approve(ctx, say("Claude chce dodać do kompendium", "Claude wants to add to a compendium"),
-      [packLine(pack), ...(visible ? [playersLine(), ...contentLines(documents)] : documents.map((d) => `+ ${d.name}`))], pack);
+      [packLine(pack), ...newFolders.map((f) => `${say("Nowy folder", "New folder")}: ${f.name}`), ...(visible ? [playersLine(), ...contentLines(documents)] : documents.map((d) => `+ ${d.name}`))], pack);
   }
   ctx.inTime();
-  const made = await unlocked(pack, () => classOf(type).createDocuments(documents, { pack: pack.collection, keepId: true }));
+  const made = await unlocked(pack, async () => {
+    if (newFolders.length) await classOf("Folder").createDocuments(clone(newFolders), { pack: pack.collection, keepId: true });
+    return classOf(type).createDocuments(documents, { pack: pack.collection, keepId: true });
+  });
   if (!made.length) throw new Error("Foundry, the system or a module refused to add the documents");
   const stored = await loadEntries(pack, made.map((d) => d.id));
   return {
@@ -360,7 +591,7 @@ writes.pack_add = async (data, ctx) => {
       ...(sameName.length ? { alreadyHadSameName: sameName } : {}),
       ...(made.length !== documents.length ? { ok: false, warning: `only ${made.length} of ${documents.length} were added` } : {}),
     },
-    undo: { kind: "pack_delete_entries", pack: pack.collection, entries: stored.map((d) => d.id), expect: prints(stored), confirm: true },
+    undo: { kind: "pack_delete_entries", pack: pack.collection, entries: stored.map((d) => d.id), expect: prints(stored), confirm: true, ...(newFolders.length ? { folders: newFolders.map((f) => f._id) } : {}) },
   };
 };
 
@@ -381,7 +612,11 @@ writes.pack_delete_entries = async (data, ctx) => {
   await approve(ctx, say("Claude chce USUNĄĆ wpisy z kompendium", "Claude wants to DELETE compendium entries"),
     [packLine(pack), undoLine(!!undo), ...docs.map((d) => `- ${d.name}`)], pack);
   await unchangedSince(seen, () => loadEntries(pack, ids, { missing: "skip" }));
-  await unlocked(pack, () => classOf(pack.documentName).deleteDocuments(ids, { pack: pack.collection }));
+  await unlocked(pack, async () => {
+    await classOf(pack.documentName).deleteDocuments(ids, { pack: pack.collection });
+    // folders made by the undone add go too, innermost first, unless something is in them now
+    await dropPackFolders(pack, data.folders ?? []);
+  });
   const left = (await loadEntries(pack, ids, { missing: "skip" })).map((d) => d.id);
   const gone = ids.filter((id) => !left.includes(id));
   if (!gone.length) throw new Error("Foundry, the system or a module refused the deletion, nothing was deleted");

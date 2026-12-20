@@ -1,10 +1,24 @@
 // Every change goes through here: check it is allowed, keep what was there, execute (directly, or in a
 // Gamemaster's tab through the bridge module), read back, report what really changed.
+import { areaOfType, editStates } from "../../../scripts/areas.mjs";
 import { applyOps, diff, differences, rootKey, rootOf, same, undoOps, randomId } from "./diff.mjs";
 import { isSecretSetting } from "../redact.mjs";
+import { ownershipByName } from "../tools.mjs";
+import { prune } from "../text.mjs";
 import { externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
 
 export class WriteError extends Error {}
+
+const HELD = ["pages", "items", "effects", "results", "sounds", "cards", "tokens", "walls", "lights", "tiles", "notes", "drawings", "regions", "levels", "combatants"];
+
+/** What goes with a deleted document: how many of each, and the first names. */
+function contents(doc) {
+  const found = HELD.filter((k) => Array.isArray(doc?.[k]) && doc[k].length).map((k) => {
+    const names = doc[k].map((e) => e.name).filter(Boolean);
+    return [k, { count: doc[k].length, ...(names.length ? { names: names.slice(0, 10) } : {}) }];
+  });
+  return found.length ? { contains: Object.fromEntries(found) } : {};
+}
 
 const MODULE_ID = "moinens-mcp";
 const REDACTED = "[REDACTED]";
@@ -89,9 +103,33 @@ export class Writer {
       const [type, id] = key.split(".");
       const name = (now ?? old).name;
       if (!old || !now) changes.push({ document: type, id, name, change: old ? "deleted" : "created" });
-      else changes.push({ document: type, id, name, change: "updated", fields: diff(old, now).map((f) => ({ path: f.path, before: this.#shown(f.path, f.before), after: this.#shown(f.path, f.after) })) });
+      else changes.push({ document: type, id, name, change: "updated", fields: diff(old, now).map((f) => this.#field(f)) });
     }
     return changes;
+  }
+
+  #field({ path, before, after }) {
+    // permissions read as user names and level words
+    const owner = /^(.*\bownership)(?:\.([^.]+))?$/.exec(path);
+    if (owner) {
+      const [, head, id] = owner;
+      const value = (v) => (v === undefined || v === null ? v : id ? ownershipByName(this.world, { [id]: v })[this.#userName(id)] : ownershipByName(this.world, v));
+      return { path: id ? `${head}.${this.#userName(id)}` : head, before: value(before), after: value(after) };
+    }
+    return { path, before: this.#shown(path, before), after: this.#shown(path, after) };
+  }
+
+  #userName(id) {
+    return id === "default" ? id : this.world.users.get(id)?.name ?? id;
+  }
+
+  /** A preview also shows what a new document would hold and what goes with a deleted one. */
+  #preview(before, after) {
+    return this.#report(before, after).map((c) => {
+      const key = `${c.document}.${c.id}`;
+      if (c.change === "created") return { ...c, data: prune(after.get(key), { maxString: 200, maxArray: 10, maxDepth: 5 }) };
+      return c.change === "deleted" ? { ...c, ...contents(before.get(key)) } : c;
+    });
   }
 
   /** A value of a report, hidden when its path names a credential: the outgoing filter only sees "before", "after"... */
@@ -135,7 +173,7 @@ export class Writer {
     try {
       return await this.world.query(gm.userId, QUERY, data, timeout);
     } catch (e) {
-      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.8.0 or newer and reload the Gamemaster tab");
+      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.9.0 or newer and reload the Gamemaster tab");
       throw e;
     }
   }
@@ -209,7 +247,7 @@ export class Writer {
       ...(plan.enabled.length || plan.disabled.length || plan.changes.some((c) => c.requiresReload) ? { reload: "browser tabs have to be reloaded (F5) for this to take effect" } : {}),
     };
     const nothing = !plan.changes.length && !plan.enabled.length && !plan.disabled.length;
-    if (dryRun) return { dryRun: true, nothingWritten: true, ...summary };
+    if (dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !nothing, ...summary };
     if (nothing) return { ok: true, note: "nothing needed to change" };
 
     const entry = {
@@ -273,7 +311,7 @@ export class Writer {
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
     const deletes = ops.some((op) => op.action === "delete");
     // Asked in Foundry: deletions, several documents at once, and (watch) what players would notice at once
-    let ask = deletes || confirm || isBulk(ops);
+    let ask = deletes || confirm || isBulk(ops) || ops.some((op) => op.activate);
     if (!ask && watch) {
       const now = await this.#snapshot(refs);
       const players = [...this.world.users.values()].filter((u) => !(u.role >= 3)).map((u) => u.id);
@@ -312,13 +350,14 @@ export class Writer {
     // without a Gamemaster tab the bridge cannot refuse a switched-off area, so the server does
     if (!gm && !dryRun) {
       const stored = await this.world.setting(`${MODULE_ID}.areas`);
-      const areas = typeof stored === "string" ? JSON.parse(stored) : stored;
+      // the same rule as the bridge's: the opt-in areas (macros) are off unless ticked
+      const edits = editStates(typeof stored === "string" ? JSON.parse(stored) : stored);
       const areaOf = (op) => {
         const root = rootOf(op);
         const type = root.type === "Folder" ? op.data?.type ?? before.get(rootKey(root))?.type : root.type;
-        return type === "JournalEntry" ? "journals" : type === "Actor" || type === "Item" ? "actors" : type === "Scene" ? "scenes" : "documents";
+        return areaOfType(type);
       };
-      const off = [...new Set(ops.map(areaOf))].filter((a) => areas?.[a] === false);
+      const off = [...new Set(ops.map(areaOf))].filter((a) => !edits[a]);
       if (off.length) throw new WriteError(`the Gamemaster has switched off changes in this area: ${off.join(", ")}`);
     }
 
@@ -326,7 +365,7 @@ export class Writer {
       let resolved = ops;
       if (gm) resolved = (await this.world.query(gm.userId, QUERY, { kind: "write", ops, dryRun: true, requestId: randomId() }, this.timeouts.write)).ops;
       else for (const op of ops) await this.#direct(op, true);
-      return { dryRun: true, nothingWritten: true, ...extra, changes: this.#report(before, applyOps(before, resolved)) };
+      return { dryRun: true, nothingWritten: true, gamemasterAsked: ask, ...extra, changes: this.#preview(before, applyOps(before, resolved)) };
     }
 
     const entry = {

@@ -14,9 +14,13 @@ const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
 const fail = (why) => { if (why) throw new Error(why); };
 
 const find = (id) => game.macros.get(id) ?? null;
-const content = (doc) => ({ name: doc.name, type: doc.type, command: normalizeCode(doc.command ?? ""), img: doc.img ?? null });
-// a record without img (made by an earlier version) says nothing about the icon
-const same = (a, b) => a.name === b.name && a.type === b.type && a.command === b.command && (b.img === undefined || a.img === b.img);
+// a live document, or the plain source an undo recreates it from
+const folderOf = (doc) => (doc.toObject ? doc.toObject() : doc).folder ?? null;
+const content = (doc) => ({ name: doc.name, type: doc.type, command: normalizeCode(doc.command ?? ""), img: doc.img ?? null, folder: folderOf(doc) });
+// a record without img (made by an earlier version) says nothing about the icon, one without folder
+// (the macro was not moved) nothing about the folder
+const same = (a, b) => a.name === b.name && a.type === b.type && a.command === b.command && (b.img === undefined || a.img === b.img)
+  && (b.folder === undefined || a.folder === b.folder);
 
 /** An icon asked for: an image file of this Foundry server (its own icons included), never an address. */
 async function icon(path) {
@@ -38,6 +42,82 @@ function existing(id) {
   const why = codeProblem(content(doc).command) ?? nameProblem(doc.name);
   if (why) throw new Error(`macro "${doc.name}": ${why}. Change it by hand in Foundry.`);
   return doc;
+}
+
+/* ---------- folders ---------- */
+
+const parentOf = (folder) => folder.folder?.id ?? folder.folder ?? null;
+const macroFolder = (id) => {
+  const folder = id ? game.folders.get(id) : null;
+  return folder?.type === "Macro" ? folder : null;
+};
+const stillThere = (id) => (macroFolder(id) ? id : null);
+
+/** "a/b" of a folder, "" for the root; `planned` are the folders not made yet. */
+function pathOf(id, planned = []) {
+  const names = [];
+  for (let next = id; next && names.length < 20;) {
+    const folder = planned.find((f) => f.id === next) ?? game.folders.get(next);
+    if (!folder) break;
+    names.unshift(folder.name);
+    next = parentOf(folder);
+  }
+  return names.join("/");
+}
+
+const shownPath = (path) => (path ? esc(path) : say("(katalog główny)", "(root)"));
+
+/** The target folder and the missing ones to make (parents first), checked against the world as it is now. */
+function planFolders(folder = null, newFolders = []) {
+  const planned = [];
+  for (const { id, name, folder: parent = null } of newFolders) {
+    fail(nameProblem(name));
+    if (!/^[A-Za-z0-9]{16}$/.test(id) || game.folders.get(id)) throw new Error(`Folder.${id} cannot be created`);
+    if (parent && !planned.some((f) => f.id === parent) && !macroFolder(parent)) throw new Error(`there is no macro folder ${parent}`);
+    if ([...game.folders].some((f) => f.type === "Macro" && f.name === name && parentOf(f) === parent)) {
+      throw new Error(`the folder "${name}" exists by now, nothing was done: try again`);
+    }
+    planned.push({ id, name, folder: parent });
+  }
+  if (folder && !planned.some((f) => f.id === folder) && !macroFolder(folder)) throw new Error(`there is no macro folder ${folder}`);
+  const max = globalThis.CONST?.FOLDER_MAX_DEPTH ?? 4;
+  if (planned.length && pathOf(planned.at(-1).id, planned).split("/").length > max) throw new Error(`folders go at most ${max} deep`);
+  return { id: folder, planned };
+}
+
+const createFolders = (plan) => (plan.planned.length ? { createFolders: plan.planned.map((f) => pathOf(f.id, plan.planned)) } : {});
+const newNote = (plan) => (plan.planned.length
+  ? `<p>${say("Nowe foldery makr", "New macro folders")}: <strong>${plan.planned.map((f) => esc(pathOf(f.id, plan.planned))).join(", ")}</strong></p>` : "");
+const folderRow = (plan, from) => `<p>${say("Folder", "Folder")}: ${from === undefined ? "" : `${shownPath(pathOf(from))} → `}<strong>${shownPath(pathOf(plan.id, plan.planned))}</strong></p>${newNote(plan)}`;
+const removalNote = (ids) => {
+  const paths = ids.filter(macroFolder).map((id) => esc(pathOf(id)));
+  return paths.length ? `<p>${say("Utworzone wtedy foldery zostaną usunięte, jeśli będą puste", "The folders made then are deleted if empty")}: ${paths.join(", ")}</p>` : "";
+};
+
+/** Deletes those of the folders that hold nothing, the innermost first. */
+async function dropFolders(ids) {
+  for (const id of [...ids].reverse()) {
+    const folder = macroFolder(id);
+    if (!folder || [...game.macros].some((d) => folderOf(d) === id) || [...game.folders].some((f) => parentOf(f) === id)) continue;
+    await folder.delete();
+  }
+}
+
+/** Makes the planned folders, all or none; returns their ids. */
+async function makeFolders({ planned }) {
+  const made = [];
+  try {
+    for (const { id, name, folder } of planned) {
+      if (!await getDocumentClass("Folder").create({ _id: id, name, type: "Macro", folder }, { keepId: true })) {
+        throw new Error(`Foundry or a module refused to create the folder "${name}"`);
+      }
+      made.push(id);
+    }
+  } catch (e) {
+    await dropFolders(made);
+    throw e;
+  }
+  return made;
 }
 
 /* ---------- the dialog ---------- */
@@ -93,14 +173,21 @@ const summary = (id, name) => ({ id, uuid: `Macro.${id}`, name });
 const undoStep = (step, id, more) => ({ kind: "macro_undo", step, id, confirm: true, ...more });
 
 /** One dialog for the macro and the hotbar slots that go with it; the caller then assigns the slots. */
-async function change(ctx, id, next, verb, slots = []) {
+async function change(ctx, id, next, verb, slots = [], note = "", folders = null) {
   const doc = existing(id);
   const before = content(doc);
-  const now = await agreeAbout(ctx, doc, verb, next, before, slots.map(slotRow).join(""));
+  const now = await agreeAbout(ctx, doc, verb, next, before, note + slots.map(slotRow).join(""));
   unmoved(slots);
   if (!same(before, next)) {
     const img = next.img !== undefined && next.img !== before.img ? { img: next.img } : {};
-    await now.update({ name: next.name, type: next.type, command: next.command, ...img });
+    const folder = next.folder !== undefined && next.folder !== before.folder ? { folder: next.folder } : {};
+    const made = folders ? await makeFolders(planFolders(folders.id, folders.planned)) : [];
+    try {
+      await now.update({ name: next.name, type: next.type, command: next.command, ...img, ...folder });
+    } catch (e) {
+      await dropFolders(made);
+      throw e;
+    }
   }
   return before;
 }
@@ -215,6 +302,85 @@ async function undoHotbar({ user, slots, force, dryRun }, ctx) {
   return { result: { restored: changes.map((c) => c.slot) }, undo: null };
 }
 
+/* ---------- moving several macros ---------- */
+
+const MAX_MOVE = 100;
+
+function movable(id) {
+  const doc = find(id);
+  if (!doc) throw new Error(`Macro.${id} does not exist`);
+  const why = nameProblem(doc.name);
+  if (why) throw new Error(`macro "${doc.name}": ${why}. Change it by hand in Foundry.`);
+  return doc;
+}
+
+/** One dialog for a list of moves: names and folders only, no code is changed. */
+async function agreeMoves(ctx, verb, moves, note, planned = []) {
+  const title = say("Claude chce przenieść makra", "Claude wants to move macros");
+  const rows = moves.map(({ id, to }) => `<p><strong>${esc(find(id).name)}</strong>: ${shownPath(pathOf(folderOf(find(id))))} → ${shownPath(pathOf(to, planned))}</p>`);
+  const shown = () => JSON.stringify(moves.map(({ id }) => find(id)?.toObject() ?? null));
+  const before = shown();
+  if (!await ctx.confirm(title, [`<li><p>${verb}</p>${rows.join("")}${note}</li>`])) throw new Error("the move of the macros was not confirmed by the Gamemaster");
+  ctx.inTime();
+  if (shown() !== before) throw new Error("a macro changed while the dialog was open, nothing was done");
+}
+
+/** The moves done; a failure after the first is reported, so that the undo of the rest is not lost. */
+async function shift(moves) {
+  const done = [];
+  for (const move of moves) {
+    try {
+      await find(move.id).update({ folder: move.to });
+      done.push(move);
+    } catch (e) {
+      return { done, error: e.message };
+    }
+  }
+  return { done };
+}
+
+async function moveMany({ ids, folder, newFolders, dryRun }, ctx) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_MOVE || folder === undefined) throw new Error(`give 1 to ${MAX_MOVE} macros and a folder`);
+  const docs = [...new Set(ids)].map(movable);
+  const plan = planFolders(folder, newFolders);
+  const moves = docs.filter((d) => plan.planned.length || folderOf(d) !== plan.id).map((d) => ({ id: d.id, from: folderOf(d), to: plan.id }));
+  const result = { folder: pathOf(plan.id, plan.planned), moved: moves.map((m) => find(m.id).name) };
+  if (!moves.length) {
+    const note = { note: "nothing needed to change, the macros are in that folder already" };
+    return dryRun ? note : { result: note, undo: null };
+  }
+  if (dryRun) return { would: "move", ...result, ...createFolders(plan) };
+  await agreeMoves(ctx, say("Przenieś makra", "Move macros"), moves, newNote(plan), plan.planned);
+  const made = await makeFolders(planFolders(plan.id, plan.planned));
+  const { done, error } = await shift(moves);
+  if (!done.length) {
+    await dropFolders(made);
+    throw new Error(error);
+  }
+  return {
+    result: { ...result, moved: done.map((m) => find(m.id).name), ...createFolders(plan), ...(error ? { moveError: error } : {}) },
+    undo: undoStep("move", done[0].id, { moves: done, folders: made }),
+  };
+}
+
+async function undoMoves({ moves, folders = [], force, dryRun }, ctx) {
+  const pending = moves.filter((m) => find(m.id) && folderOf(find(m.id)) !== m.from);
+  const changed = pending.filter((m) => folderOf(find(m.id)) !== m.to);
+  if (!force && changed.length) throw new Error(`not undone, somebody moved ${changed.map((m) => `"${find(m.id).name}"`).join(", ")} since. Pass force: true to overwrite.`);
+  const back = pending.map((m) => ({ id: movable(m.id).id, to: stillThere(m.from) })).filter((m) => m.to !== folderOf(find(m.id)));
+  if (!back.length) {
+    const note = { note: "nothing to move back" };
+    return dryRun ? note : { result: note, undo: null };
+  }
+  const moved = back.map((m) => find(m.id).name);
+  if (dryRun) return { would: "move back", moved };
+  await agreeMoves(ctx, `${say("COFNIĘCIE:", "UNDO:")} ${say("przenieś makra z powrotem", "move the macros back")}`, back, removalNote(folders));
+  const { error } = await shift(back);
+  if (error) throw new Error(error);
+  await dropFolders(folders);
+  return { result: { moved }, undo: null };
+}
+
 /* ---------- requests ---------- */
 
 writes.macro_create = async (data, ctx) => {
@@ -222,17 +388,26 @@ writes.macro_create = async (data, ctx) => {
   check(next);
   if (!/^[A-Za-z0-9]{16}$/.test(data.id) || find(data.id)) throw new Error(`Macro.${data.id} cannot be created`);
   if (data.img !== undefined) next.img = await icon(data.img);
+  const folders = data.folder === undefined ? null : planFolders(data.folder, data.newFolders);
+  // the path is read before the folders are made: afterwards they are no longer "planned"
+  const filed = folders ? { folder: pathOf(folders.id, folders.planned), ...createFolders(folders) } : {};
   const plan = data.hotbar ? place(data.id, data.slot, data.replace) : null;
   const changes = plan ? [{ ...plan, after: data.id }] : [];
   const replaced = plan?.before ? { replaced: occupant(plan.before) } : {};
-  if (data.dryRun) return { ...preview("create", next), ...(plan ? { slot: plan.slot, ...replaced } : {}) };
+  if (data.dryRun) return { ...preview("create", next), ...filed, ...(plan ? { slot: plan.slot, ...replaced } : {}) };
   const ownership = { default: 0 };
   // the new macro has no name in the world yet, so the row is built from what will be created
   const note = plan ? `<p>${say("Trafi na twój pasek makr, slot", "Goes on your hotbar, slot")} <strong>${plan.slot}</strong>${plan.before ? ` (${say("zastąpi", "replaces")}: ${esc(find(plan.before)?.name ?? `Macro.${plan.before}`)})` : ""}</p>` : "";
-  await agree(ctx, say("Utwórz makro", "Create macro"), next, { ownership }, undefined, note);
+  await agree(ctx, say("Utwórz makro", "Create macro"), next, { ownership }, undefined, (folders ? folderRow(folders) : "") + note);
   unmoved(changes);
-  await make(data.id, { ...next, ownership });
-  const result = summary(data.id, next.name);
+  const made = folders ? await makeFolders(planFolders(folders.id, folders.planned)) : [];
+  try {
+    await make(data.id, { ...next, ownership, ...(folders ? { folder: folders.id } : {}) });
+  } catch (e) {
+    await dropFolders(made);
+    throw e;
+  }
+  const result = { ...summary(data.id, next.name), ...filed };
   const after = { ...next, img: find(data.id)?.img ?? next.img ?? null };
   if (plan) {
     // the macro exists by now: a failure here must not lose its undo
@@ -243,30 +418,38 @@ writes.macro_create = async (data, ctx) => {
       result.hotbarError = e.message;
     }
   }
-  return { result, undo: undoStep("delete", data.id, { after, ...(plan ? { user: game.user.id, slots: changes } : {}) }) };
+  return { result, undo: undoStep("delete", data.id, { after, ...(made.length ? { folders: made } : {}), ...(plan ? { user: game.user.id, slots: changes } : {}) }) };
 };
 
 writes.macro_update = async (data, ctx) => {
-  const before = content(existing(data.id));
+  if (data.ids !== undefined) return moveMany(data, ctx);
+  const { folder: from, ...before } = content(existing(data.id));
+  const folders = data.folder === undefined ? null : planFolders(data.folder, data.newFolders);
+  const moved = !!folders && (folders.planned.length > 0 || folders.id !== from);
+  if (moved) before.folder = from;
   const next = {
     name: data.name ?? before.name,
     type: data.type ?? before.type,
     command: typeof data.command === "string" ? normalizeCode(data.command) : before.command,
     img: data.img !== undefined ? await icon(data.img) : before.img,
+    ...(moved ? { folder: folders.id } : {}),
   };
   check(next);
   const plan = data.hotbar ? place(data.id, data.slot, data.replace) : null;
   const changes = plan && plan.before !== data.id ? [{ ...plan, after: data.id }] : [];
   const replaced = changes.length && plan.before ? { replaced: occupant(plan.before) } : {};
   const edited = !same(before, next);
-  const shown = { img: { current: before.img, new: next.img }, ...(plan ? { slot: plan.slot, ...replaced } : {}) };
+  const filed = folders ? { folder: pathOf(folders.id, folders.planned), ...createFolders(folders) } : {};
+  const shown = { img: { current: before.img, new: next.img }, ...filed, ...(plan ? { slot: plan.slot, ...replaced } : {}) };
   if (!edited && !changes.length) {
     const note = { note: `nothing needed to change${plan ? `, the macro is already in hotbar slot ${plan.slot}` : ""}` };
     return data.dryRun ? { ...note, ...shown } : { result: note, undo: null };
   }
   if (data.dryRun) return { ...preview("update", next), ...shown };
-  await change(ctx, data.id, next, edited ? say("Zmień makro", "Change macro") : say("Dodaj na pasek makro", "Put on the hotbar macro"), changes);
-  const result = { ...summary(data.id, next.name), ...(plan ? { slot: plan.slot, hotbarOf: game.user.name, ...replaced } : {}) };
+  await change(ctx, data.id, next, edited ? say("Zmień makro", "Change macro") : say("Dodaj na pasek makro", "Put on the hotbar macro"), changes,
+    moved ? folderRow(folders, from) : "", moved ? folders : null);
+  const made = moved ? folders.planned.map((f) => f.id) : [];
+  const result = { ...summary(data.id, next.name), ...filed, ...(plan ? { slot: plan.slot, hotbarOf: game.user.name, ...replaced } : {}) };
   if (!edited) {
     await assign(changes);
     return { result, undo: hotbarUndo(data.id, changes) };
@@ -282,7 +465,7 @@ writes.macro_update = async (data, ctx) => {
       result.hotbarError = e.message;
     }
   }
-  return { result, undo: undoStep("restore", data.id, { data: before, after: next, ...(changes.length ? { user: game.user.id, slots: changes } : {}) }) };
+  return { result, undo: undoStep("restore", data.id, { data: before, after: next, ...(made.length ? { folders: made } : {}), ...(changes.length ? { user: game.user.id, slots: changes } : {}) }) };
 };
 
 writes.macro_delete = async (data, ctx) => {
@@ -296,8 +479,9 @@ writes.macro_delete = async (data, ctx) => {
 };
 
 /** Reached only through "undo", with what this server recorded. */
-writes.macro_undo = async ({ step, id, data, after, user, slots, force, dryRun }, ctx) => {
+writes.macro_undo = async ({ step, id, data, after, user, slots, moves, folders = [], force, dryRun }, ctx) => {
   if (step === "hotbar") return undoHotbar({ user, slots, force, dryRun }, ctx);
+  if (step === "move") return undoMoves({ moves, folders, force, dryRun }, ctx);
   const verb = say("COFNIĘCIE:", "UNDO:");
   if (step === "recreate") {
     if (find(id)) throw new Error(`Macro.${id} exists again, nothing was restored`);
@@ -333,17 +517,23 @@ writes.macro_undo = async ({ step, id, data, after, user, slots, force, dryRun }
   if (!force && !same(current, after)) throw new Error(`not undone, somebody changed the macro "${doc.name}" since. Pass force: true to overwrite.`);
   if (step === "delete") {
     if (dryRun) return preview("delete", current);
-    const now = await agreeAbout(ctx, doc, `${verb} ${say("usuń utworzone makro", "delete the created macro")}`, current, undefined, taken.map(slotRow).join(""));
+    const now = await agreeAbout(ctx, doc, `${verb} ${say("usuń utworzone makro", "delete the created macro")}`, current, undefined, removalNote(folders) + taken.map(slotRow).join(""));
     unmoved(taken);
     await assign(taken);
     await now.delete();
+    await dropFolders(folders);
     return { result: summary(id, current.name), undo: null };
   }
   check(data);
   // an update that also used the hotbar: both go back, after one dialog
   const back = slots ? slotsBack(user, slots, force) : [];
-  if (dryRun) return { ...preview("update", data), img: { current: current.img, new: data.img ?? current.img }, ...(back.length ? { slots: back } : {}) };
-  await change(ctx, id, data, `${verb} ${say("przywróć poprzedni kod makra", "restore the previous code of macro")}`, back);
+  // the folder it came from may be gone by now: then the root
+  const restored = data.folder === undefined ? data : { ...data, folder: stillThere(data.folder) };
+  const filed = restored.folder === undefined ? {} : { folder: pathOf(restored.folder) };
+  if (dryRun) return { ...preview("update", data), img: { current: current.img, new: data.img ?? current.img }, ...filed, ...(back.length ? { slots: back } : {}) };
+  const note = restored.folder === undefined ? "" : folderRow({ id: restored.folder, planned: [] }, current.folder) + removalNote(folders);
+  await change(ctx, id, restored, `${verb} ${say("przywróć poprzedni kod makra", "restore the previous code of macro")}`, back, note);
+  await dropFolders(folders);
   await assign(back);
   return { result: summary(id, data.name), undo: null };
 };

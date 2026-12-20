@@ -10,6 +10,7 @@ import { assertArea, assertReadArea } from "./admin.mjs";
 import { TYPES, approve, findObject, findScene, onStage, placeOf, stored, triggered } from "./placeables.mjs";
 import { LEVEL_FIELDS, checkValue } from "./scenes.mjs";
 import { file } from "./token-fields.mjs";
+import { matchDocs } from "./match.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -39,7 +40,7 @@ function findLevel(scene, ref) {
   const all = list(scene.levels);
   const byId = all.find((l) => l.id === ref);
   if (byId) return byId;
-  const hits = all.filter((l) => l.name === ref);
+  const hits = matchDocs(all, ref);
   if (hits.length === 1) return hits[0];
   return fail(hits.length ? `several levels are named "${ref}", use an id` : `no level "${ref}" (levels: ${all.map((l) => l.name).join(", ") || "-"})`);
 }

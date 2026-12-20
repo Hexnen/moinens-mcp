@@ -318,3 +318,32 @@ test("answers leave out what is switched off for reading", async () => {
   await assert.rejects(writes.table_show_image({ uuid: "Actor.x", dryRun: true }, ctx), /switched off reading in this area: actors/);
   await assert.rejects(writes.table_show_journal({ journal: "j1", dryRun: true }, ctx), /switched off reading in this area: journals/);
 });
+
+test("grant: observer gives the permission and shows in one dialog; undo takes it back", async () => {
+  const { call, state } = await make();
+  const journal = game.journal.get("j1");
+  foundry.utils.deepClone = structuredClone;
+  const levels = { LIMITED: 1, OBSERVER: 2 };
+  journal._source = { ownership: { default: 0 } };
+  journal.ownership = journal._source.ownership;
+  const seen = journal.testUserPermission;
+  journal.testUserPermission = (u, level) => seen(u) || (journal._source.ownership[u.id] ?? 0) >= levels[level];
+  journal.update = async (changes, options) => {
+    if (options?.recursive === false) journal._source.ownership = structuredClone(changes.ownership);
+    else for (const [key, v] of Object.entries(changes)) journal._source.ownership[key.split(".")[1]] = v;
+    journal.ownership = journal._source.ownership;
+  };
+  const done = await call("table_show_journal", { journal: "Secrets", to: ["Jan"], grant: "observer" });
+  assert.equal(done.ok, true, done.error);
+  assert.deepEqual(done.granted, ["Jan: Secrets → observer"]);
+  assert.equal(state.dialogs.length, 1);
+  assert.match(state.dialogs[0].rows, /uprawnienia.*Jan/);
+  assert.deepEqual(journal._source.ownership, { default: 0, p2: 2 });
+  assert.deepEqual(state.shown[0].users, ["p2"]);
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.deepEqual(journal._source.ownership, { default: 0 });
+
+  state.areas = { journals: false };
+  assert.match((await call("table_show_journal", { journal: "Secrets", to: ["Jan"], grant: "observer" })).error, /switched off.*journals/);
+  assert.deepEqual(journal._source.ownership, { default: 0 });
+});

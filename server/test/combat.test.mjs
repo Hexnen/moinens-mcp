@@ -289,3 +289,20 @@ test("answers leave out what is switched off for reading", async () => {
   assert.ok(!JSON.stringify(made).includes("Dock"));
   await assert.rejects(writes.combat_create({ dryRun: true, scene: "Dock" }, {}), /by id/);
 });
+
+test("create with initiative and start is one dialog; undo works until the combat moves", async () => {
+  const { call, combats, dialog, calls } = await make();
+  const preview = await call("combat_create", { all: true, initiative: "missing", start: true, dryRun: true });
+  assert.equal(preview.gamemasterAsked, true, preview.error);
+  assert.equal(preview.preview.rollInitiative.length, 2);
+  const made = await call("combat_create", { all: true, initiative: "npc", start: true });
+  assert.equal(dialog.shown.length, 1);
+  assert.match(dialog.shown[0].rows.join(""), /inicjatywę.*Mark.*Rozpocznij walkę/);
+  assert.deepEqual(made.added.map((c) => c.initiative), [7, 7]);
+  assert.deepEqual([made.round, calls.includes("start")], [1, true]);
+  combats[0].turn = 1;
+  assert.match((await call("undo", { id: made.undoId })).error, /moved on/);
+  combats[0].turn = 0;
+  await call("undo", { id: made.undoId });
+  assert.equal(combats.length, 0);
+});
