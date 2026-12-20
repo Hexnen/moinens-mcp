@@ -168,7 +168,7 @@ writes.macro_hotbar = async ({ id, action = "add", slot, replace, dryRun }, ctx)
     await agreeAbout(ctx, doc, say("Dodaj na pasek makro", "Put on the hotbar macro"), content(doc), content(doc), changes.map(slotRow).join(""));
     unmoved(changes);
     await assign(changes);
-    return { result: { ...summary(id, doc.name), slot: plan.slot, ...replaced }, undo: hotbarUndo(id, changes) };
+    return { result: { ...summary(id, doc.name), slot: plan.slot, hotbarOf: game.user.name, ...replaced }, undo: hotbarUndo(id, changes) };
   }
   if (action !== "remove") throw new Error(`unknown hotbar action "${action}"`);
   if (!id && slot === undefined) throw new Error("give macro or slot");
@@ -185,7 +185,7 @@ writes.macro_hotbar = async ({ id, action = "add", slot, replace, dryRun }, ctx)
   await agreeSlots(ctx, say("Usuń z paska makr", "Remove from the hotbar"), changes);
   unmoved(changes);
   await assign(changes);
-  return { result: { removed }, undo: hotbarUndo(id ?? changes[0].before, changes) };
+  return { result: { removed, hotbarOf: game.user.name }, undo: hotbarUndo(id ?? changes[0].before, changes) };
 };
 
 async function undoHotbar({ user, slots, force, dryRun }, ctx) {
@@ -231,7 +231,7 @@ writes.macro_create = async (data, ctx) => {
     // the macro exists by now: a failure here must not lose its undo
     try {
       await assign(changes);
-      Object.assign(result, { slot: plan.slot, ...replaced });
+      Object.assign(result, { slot: plan.slot, hotbarOf: game.user.name, ...replaced });
     } catch (e) {
       result.hotbarError = e.message;
     }
