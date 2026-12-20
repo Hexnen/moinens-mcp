@@ -47,6 +47,15 @@ export function areasOf(data) {
   return [...out];
 }
 
+/** What a copy is taken from is read: a compendium source needs compendiums and the area of its type. */
+const sourceAreas = (data) => (Array.isArray(data?.ops) ? data.ops : [])
+  .filter((op) => String(op?.from ?? "").startsWith("Compendium."))
+  .flatMap((op) => ["compendiums", areaOfType(op.type)]);
+
+export function assertReadArea(area) {
+  if (!readAllowed(area)) throw new Refusal(`the Gamemaster has switched off reading in this area: ${area} (Moinens MCP Bridge window in the module settings)`);
+}
+
 /** The areas a read or dry run shows, or null when there is no telling. */
 export function readAreasOf(data) {
   const kind = String(data?.kind);
@@ -54,7 +63,8 @@ export function readAreasOf(data) {
   if (kind === "settings" || /^devwatch(?=$|[._A-Z])/.test(kind)) return ["settings"];
   if (kind === "schema") return [areaOfType(data.type)];
   if (/^console(?=$|[._A-Z])/.test(kind)) return ["console"];
-  return areasOf(data);
+  const areas = areasOf(data);
+  return areas && [...new Set([...areas, ...sourceAreas(data)])];
 }
 
 /** While something is switched off, what cannot be told apart is refused too. */
@@ -73,6 +83,7 @@ export function assertReadable(data) {
 export function assertAllowed(data) {
   if (!data?.requestId || (data.dryRun && data.kind !== "confirm")) return assertReadable(data);
   if (!game.settings.get(ID, "allowEdits")) throw new Refusal("edits are switched off in this world (module setting)");
+  for (const area of sourceAreas(data)) assertReadArea(area);
   const states = areaStates();
   const areas = areasOf(data);
   // an unknown kind cannot be code (macro requests are all named macro_*), so the opt-in areas do not block it
@@ -221,7 +232,7 @@ ${on
 <p class="hint" style="margin:0">${esc(t(`Preset.${preset}.About`))}</p>
 <table style="margin:0;flex:none"><thead><tr><th style="text-align:left">${esc(t("Areas"))}</th><th>${esc(t("Read"))}</th><th>${esc(t("Edit"))}</th></tr></thead><tbody>${areas}</tbody></table>
 <p class="hint" style="margin:0">${esc(t("AreasHint"))}</p>
-<fieldset style="flex:none"><legend>${esc(t("Log"))}</legend>
+<fieldset style="flex:none;min-width:0;overflow-x:auto"><legend>${esc(t("Log"))}</legend>
 <div style="max-height:14em;overflow:auto">${rows.length
     ? `<table><thead><tr>${["Time", "Account", "Kind", "Outcome", "What"].map((h) => `<th>${esc(t(h))}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`
     : `<p class="hint">${esc(t("Empty"))}</p>`}</div>

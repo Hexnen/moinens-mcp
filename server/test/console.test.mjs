@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createCapture, redactText, reads } from "../../scripts/console.mjs";
+import { createCapture, redactText, reads, knownSecrets } from "../../scripts/console.mjs";
 import { CONSOLE_TOOLS } from "../src/console-tools.mjs";
 import { createRedactor } from "../src/redact.mjs";
 import { callTool } from "../src/server.mjs";
@@ -152,4 +152,21 @@ test("the tool sends console_read and redacts the answer again", async () => {
   assert.deepEqual(sent, { levels: ["log"], kind: "console_read" });
   assert.ok(!result.content[0].text.includes("hunter2pass"));
   assert.throws(() => reads.console_read({}), /not captured|switched off/);
+});
+
+test("the browser's session id is hidden, and long dotted text is filtered quickly", () => {
+  const before = globalThis.game;
+  globalThis.game = { socket: { session: { sessionId: "sessionid-abcdef-123456" } }, settings: { settings: new Map() } };
+  try {
+    assert.ok(knownSecrets().includes("sessionid-abcdef-123456"));
+  } finally {
+    globalThis.game = before;
+  }
+  const long = "a.".repeat(100_000);
+  for (const filter of [redactText, createRedactor().text]) {
+    const started = performance.now();
+    assert.equal(filter(long), long);
+    assert.ok(performance.now() - started < 1000);
+    assert.equal(filter("git+ssh://me:hunter2@host/x"), "git+ssh://me:[REDACTED]@host/x");
+  }
 });

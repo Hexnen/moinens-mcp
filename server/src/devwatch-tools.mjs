@@ -78,6 +78,8 @@ async function definitions(world) {
   } catch (e) {
     return { settings: null, keybindings: null, note: String(e.message ?? e) };
   }
+  // learn every credential before anything is cut or hashed, so the same world always gives the same result
+  for (const s of all) world.redactor.data({ [`${s.module}.${s.key}`]: [s.value, s.default] });
   const settings = {};
   for (const s of all) {
     const { module, key, name, hint, value, default: def, ...rest } = s;
@@ -356,7 +358,8 @@ export const DEVWATCH_TOOLS = [
       const from = a.from ? find(list, a.from) : list.find((s) => !s.auto || versions(s) !== now) ?? list[0];
       const auto = await automatic(world, env, list, live ? to : undefined);
       if (!from) return { ...auto, note: "there was no earlier snapshot, so there is nothing to compare with yet" };
-      const { changes, notes } = compare(from, to);
+      // both sides through today's filter: what is hidden in one must be hidden in the other
+      const { changes, notes } = compare(scrub(world, from), scrub(world, to));
       const wanted = changes.filter((c) => (!a.area || c.area === a.area)
         && (!a.module || (c.area === "module" || c.area === "system" ? c.id === a.module : String(c.id ?? "").startsWith(`${a.module}.`))));
       return {

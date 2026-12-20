@@ -358,3 +358,16 @@ test("deleting a token in combat needs the combat area", async () => {
   await h.run("scene_place_delete", { type: "token", objects: [id] });
   assert.equal(h.scene.tokens.size, 0);
 });
+
+test("journal and actor names are left out when those areas are switched off", async () => {
+  const h = direct();
+  game.journal = Object.assign([], { get: (id) => (id === "j1" ? { id, name: "Secret entry", pages: [] } : undefined) });
+  await h.add("note", { journal: "j1", square: [1, 1] });
+  await h.add("token", { actor: "a1", square: [2, 2], name: "Shade" });
+  h.settings.areas = { journals: false, actors: false };
+  const notes = await h.run("scene_place_list", { type: "note" });
+  assert.deepEqual(notes.items[0].journal, { id: "j1" });
+  const tokens = await h.run("scene_place_list", { type: "token" });
+  assert.deepEqual(Object.keys(tokens.items[0].actor), ["id"]);
+  assert.ok(!JSON.stringify(notes).includes("Secret entry"));
+});

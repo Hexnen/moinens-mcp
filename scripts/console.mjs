@@ -39,7 +39,7 @@ const VALUE_PATTERNS = [
 const PARTIAL_PATTERNS = [
   /\b(data:)(?:image\/svg\+xml[^\n]*|[\w.+-]*(?:\/[\w.+-]+)?(?:;[\w.+-]+(?:=[\w.+-]+)?)*,[^\s"'`<>)]*)/gi,
   /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g,
-  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'<>]+:)[^\s/@"'<>]+(?=@)/gi,
+  /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/:@"'<>]+:)[^\s/@"'<>]+(?=@)/gi,
   /([?&](?:api[_-]?key|key|token|access[_-]?token|auth|secret|password|sig|signature|session(?:id)?)=)[^&\s"'<>\\]{6,}/gi,
   /(\b(?:set-)?cookie\\?["']?\s*[:=]\s*\\?["']?)(?!\[)[^\r\n"'`]+/gi,
   /(\bauthorization\\?["']?\s*[:=]\s*\\?["']?(?:(?:basic|bearer|token)\s+)?)(?!\[|basic\b|bearer\b)[^\s"',}]{6,}/gi,
@@ -351,10 +351,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
 /* ---------- reading ---------- */
 
 /** Values of this browser that must not appear, whatever they look like: the session and stored keys. */
-function knownSecrets() {
+export function knownSecrets() {
   const out = new Set();
   const add = (v) => { if (typeof v === "string" && v.length >= 8 && !/\s/.test(v)) out.add(v); };
-  try { add(game.sessionId); } catch {}
+  try { add(game.socket?.session?.sessionId); } catch {}
   try {
     for (const { namespace, key } of game.settings.settings.values()) {
       if (!/pass|pwd|secret|api[_-]?key|token|credential|webhook|licen[cs]e|auth|key$/i.test(key)) continue;

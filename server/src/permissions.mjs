@@ -3,6 +3,7 @@
 // write/engine.mjs; here only those nothing else sees (files) and tools missing from the table below.
 import { AREAS, areaOfType, editStates, readStates } from "../../scripts/areas.mjs";
 import { ToolError } from "./tools.mjs";
+import { undoEntry } from "./write/engine.mjs";
 
 const ID = "moinens-mcp";
 const WINDOW = "(Moinens MCP Bridge window in the module settings)";
@@ -40,10 +41,20 @@ export const TOOL_AREAS = {
     return a.pack ? packAreas(world, a.pack) : docType(a);
   },
   undo: (world, a) => {
-    const entries = world.writer.history.list(world.writer.scope);
-    const entry = a.id ? entries.find((e) => e.id === a.id) : entries.find((e) => !e.undone && !e.undoes);
+    const entry = undoEntry(world.writer.history.list(world.writer.scope), a.id);
     return entry ? entryAreas(world, entry) : [];
   },
+};
+
+/** What a tool copies from a compendium is read there, on top of the areas above. */
+const copied = (world, sources) => sources.flatMap((from) => {
+  const [head, pkg, name] = String(from ?? "").split(".");
+  return head === "Compendium" ? packAreas(world, `${pkg}.${name}`) : [];
+});
+const SOURCES = {
+  actor_import: (world, a) => copied(world, [a.from]),
+  actor_items: (world, a) => copied(world, (a.add ?? []).map((i) => i.from)),
+  actor_create: (world, a) => copied(world, (a.items ?? []).map((i) => i.from)),
 };
 
 /** Tools that change something no bridge or engine check covers. */
@@ -111,7 +122,7 @@ export async function permitted(world, tool, args) {
     if (tool.write) throw new ToolError(`"${tool.name}" has no area assigned, so this change is refused`);
     if (hidden.length) throw new ToolError(`"${tool.name}" has no area assigned, so it is refused while reading is limited ${WINDOW}`);
   }
-  const needed = typeof spec === "function" ? spec(world, args) : spec ?? [];
+  const needed = [...(typeof spec === "function" ? spec(world, args) : spec ?? []), ...(SOURCES[tool.name]?.(world, args) ?? [])];
   const blocked = [...new Set(needed)].filter((a) => !readable[a]);
   if (blocked.length) throw new ToolError(`the Gamemaster has switched off reading in this area: ${blocked.join(", ")} ${WINDOW}`);
   if (!args.dryRun) {
@@ -120,6 +131,11 @@ export async function permitted(world, tool, args) {
     if (refused.length) throw new ToolError(`the Gamemaster has switched off changes in this area: ${refused.join(", ")} ${WINDOW}`);
   }
   if (!hidden.length) return tool.run(world, args);
+  // the change whose areas were checked, even if a newer one is recorded before the undo gets its turn
+  if (tool.name === "undo" && !args.id) {
+    const id = undoEntry(world.writer.history.list(world.writer.scope))?.id;
+    if (id) args = { ...args, id };
+  }
 
   let value;
   try {

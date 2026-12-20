@@ -10,6 +10,7 @@
 //
 // Whatever players can see is confirmed by the Gamemaster first, with the exact change listed. A change
 // that fails halfway is returned with its undo data (ok: false), or rolled back.
+import { readAllowed } from "./admin.mjs";
 import { checkFormula } from "./chat.mjs";
 
 export const reads = {};
@@ -50,6 +51,10 @@ const where = (combat) => `${say("Walka w scenie", "Combat on scene")}: ${combat
 /** Players see nothing of hidden combatants, unless their place in a running turn order moves the turn. */
 const unseen = (combat, hidden) => !(combat.round > 0) && hidden.every(Boolean);
 const failed = (e) => ({ ok: false, error: e.message, warning: "only part may have been applied" });
+
+/** A scene's name, unless reading scenes is switched off. */
+const sceneName = (scene) => (readAllowed("scenes") ? scene?.name : undefined);
+const inScene = (scene) => (sceneName(scene) === undefined ? {} : { scene: scene.name });
 
 /* ---------- finding things ---------- */
 
@@ -93,6 +98,7 @@ function findCombatants(combat, refs, { single = false } = {}) {
 
 function findScene(ref) {
   const scenes = list(game.scenes);
+  if (ref && !readAllowed("scenes") && !scenes.some((s) => s.id === ref)) throw new Error("give the scene by id: reading of scenes is switched off");
   if (!ref) {
     const scene = globalThis.canvas?.scene ?? scenes.find((s) => s.active);
     if (!scene) throw new Error("give a scene");
@@ -110,8 +116,8 @@ function findTokens(scene, { tokens, all }, combat) {
   const picked = new Set();
   if (all) docs.filter((t) => t.actorId).forEach((t) => picked.add(t));
   for (const ref of tokens ?? []) {
-    const hits = matches(docs, ref, (t) => [t.name ?? "", t.actor?.name ?? ""]);
-    if (hits.length !== 1) throw new Error(hits.length ? `several tokens match "${ref}", use an id: ${tell(hits)}` : `no token "${ref}" on scene "${scene.name}"`);
+    const hits = matches(docs, ref, (t) => [t.name ?? "", (readAllowed("actors") && t.actor?.name) || ""]);
+    if (hits.length !== 1) throw new Error(hits.length ? `several tokens match "${ref}", use an id: ${tell(hits)}` : `no token "${ref}" on scene "${sceneName(scene) ?? scene.id}"`);
     picked.add(hits[0]);
   }
   return { add: [...picked].filter((t) => !present.has(t.id)), already: [...picked].filter((t) => present.has(t.id)).map((t) => t.name) };
@@ -125,7 +131,7 @@ const combatantData = (token, hidden) => ({ tokenId: token.id, sceneId: token.pa
 const bar = (v) => (v && v.value !== undefined ? { value: v.value, max: v.max } : undefined);
 
 function describeCombatant(c, current) {
-  const actor = c.actor;
+  const actor = readAllowed("actors") ? c.actor : null;
   const derived = actor?.system?.derived;
   return {
     id: c.id, name: c.name, initiative: c.initiative ?? null, hidden: !!c.hidden, defeated: !!c.defeated,
@@ -149,7 +155,7 @@ const position = (combat) => ({ round: combat.round, turn: combat.turn ?? null, 
 
 const head = (combat) => ({
   id: combat.id,
-  scene: combat.scene ? { id: combat.scene.id, name: combat.scene.name } : null,
+  scene: combat.scene ? { id: combat.scene.id, ...(sceneName(combat.scene) === undefined ? {} : { name: combat.scene.name }) } : null,
   active: !!combat.active, started: combat.round > 0, system: systemOf(combat), ...position(combat),
 });
 
@@ -171,7 +177,7 @@ writes.combat_create = async (data, ctx) => {
   const scene = findScene(data.scene);
   const { add } = findTokens(scene, data);
   const activate = data.activate !== false;
-  if (data.dryRun) return { preview: { scene: scene.name, activate, combatants: add.map((t) => t.name) } };
+  if (data.dryRun) return { preview: { ...inScene(scene), activate, combatants: add.map((t) => t.name) } };
   await approve(ctx, say("utworzyć walkę?", "create a combat?"), [
     `${say("Scena", "Scene")}: ${scene.name}`,
     `${say("Aktywna", "Active")}: ${yesNo(activate)}`,
@@ -194,7 +200,7 @@ writes.combat_create = async (data, ctx) => {
     }
   }
   return {
-    result: { combat: combat.id, scene: scene.name, added: list(combat.combatants).map((c) => ({ id: c.id, name: c.name })) },
+    result: { combat: combat.id, ...inScene(scene), added: list(combat.combatants).map((c) => ({ id: c.id, name: c.name })) },
     undo: unmake(),
   };
 
@@ -206,7 +212,7 @@ writes.combat_create = async (data, ctx) => {
 writes.combat_add = async (data, ctx) => {
   const combat = findCombat(data.combat);
   const scene = data.scene ? findScene(data.scene) : combat.scene ?? findScene();
-  if (combat.scene && scene.id !== combat.scene.id) throw new Error(`this combat belongs to scene "${combat.scene.name}"`);
+  if (combat.scene && scene.id !== combat.scene.id) throw new Error(`this combat belongs to scene "${sceneName(combat.scene) ?? combat.scene.id}"`);
   if (!data.all && !data.tokens?.length) throw new Error("give tokens or all: true");
   const { add, already } = findTokens(scene, data, combat);
   const skipped = already.length ? { alreadyInCombat: already } : {};

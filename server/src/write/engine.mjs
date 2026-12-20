@@ -16,6 +16,12 @@ const TAB_TYPES = ["Actor", "Item", "Cards", "Scene"];
 
 const NO_TAB = "no Gamemaster browser tab with the Moinens MCP Bridge module answered. Open the world as GM (and check the module's \"allowed accounts\" setting)";
 
+/** The change an undo takes back: the one with this id, else the latest that can be. One whose answer never
+ *  came (or that cannot be undone) has no undo data and must not stand in the way of older ones.
+ *  Shared with permissions.mjs, so that what is checked is what gets undone. */
+export const undoEntry = (entries, id) => (id ? entries.find((e) => e.id === id)
+  : entries.find((e) => !e.undone && !e.undoes && (e.config || e.targets.length || e.custom?.undo)));
+
 export class Writer {
   #queue = Promise.resolve();
 
@@ -108,16 +114,19 @@ export class Writer {
     if (!gm) throw new WriteError(`settings can only be read while the world runs in a browser: ${NO_TAB}`);
     const found = await this.#bridge(gm, { kind: "settings", ...query });
     for (const s of found.settings ?? []) {
-      if (isSecretSetting(`${s.module}.${s.key}`)) for (const field of ["value", "default"]) s[field] = this.#hide(s[field]);
+      if (!isSecretSetting(`${s.module}.${s.key}`)) continue;
+      // a key of the setting's own list of choices is part of its definition, not a credential
+      const choices = new Set(Array.isArray(s.choices) ? s.choices.map(String) : Object.keys(s.choices ?? {}));
+      for (const field of ["value", "default"]) s[field] = this.#hide(s[field], choices);
     }
     return found;
   }
 
   /** Every string inside the value of a credential setting, keys of the structure kept. */
-  #hide(value) {
-    if (Array.isArray(value)) return value.map((v) => this.#hide(v));
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.#hide(v)]));
-    if (typeof value !== "string" || !value) return value;
+  #hide(value, choices) {
+    if (Array.isArray(value)) return value.map((v) => this.#hide(v, choices));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.#hide(v, choices)]));
+    if (typeof value !== "string" || !value || choices.has(value)) return value;
     this.world.redactor.addSecret(value);
     return REDACTED;
   }
@@ -416,9 +425,7 @@ export class Writer {
     await this.world.sync();
     await this.assertAllowed();
     const entries = this.history.list(this.scope);
-    // a change whose answer never came has no undo data: it must not stand in the way of older ones
-    const entry = id ? entries.find((e) => e.id === id)
-      : entries.find((e) => !e.undone && !e.undoes && (e.config || e.targets.length || e.custom?.undo));
+    const entry = undoEntry(entries, id);
     if (!entry) throw new WriteError(id ? `no change "${id}" in the history of this world` : "nothing to undo");
     if (entry.undone && !force) throw new WriteError(`change ${entry.id} is already undone`);
     if (entry.config) return this.#undoConfig(entry, { force, dryRun });

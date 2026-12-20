@@ -1,6 +1,7 @@
 // Running the table: roll tables, audio, showing journals and images, pause, pings. Core Foundry only.
 // Same contract as combat.mjs: reads[kind](data, ctx), writes[kind](data, ctx) -> { result, undo }.
-import { assertArea } from "./admin.mjs";
+import { assertArea, assertReadArea, readAllowed } from "./admin.mjs";
+import { areaOfType } from "./areas.mjs";
 import { decoded, fileExists, localPath } from "./files.mjs";
 
 export const reads = {};
@@ -62,8 +63,11 @@ reads.table_status = () => {
   const active = game.scenes.active;
   return {
     paused: game.paused,
-    activeScene: active ? { id: active.id, name: active.name, gamemasterViewsIt: canvas?.scene?.id === active.id } : null,
-    playing: [...game.playlists].flatMap((p) => [...p.sounds].filter((s) => s.playing).map((s) => ({ playlist: p.name, sound: s.name, volume: percent(s.volume) }))),
+    activeScene: active ? { id: active.id, ...(readAllowed("scenes") ? { name: active.name } : {}), gamemasterViewsIt: canvas?.scene?.id === active.id } : null,
+    // playlists are "documents": their names are left out when that area is switched off
+    ...(readAllowed("documents")
+      ? { playing: [...game.playlists].flatMap((p) => [...p.sounds].filter((s) => s.playing).map((s) => ({ playlist: p.name, sound: s.name, volume: percent(s.volume) }))) }
+      : {}),
     users: [...game.users].filter((u) => u.id !== game.user.id).map((u) => ({
       name: u.name, gm: u.isGM, online: u.active, ...(u.active && active ? { onActiveScene: u.viewedScene === active.id } : {}),
     })),
@@ -374,6 +378,7 @@ writes.table_audio = async (data, ctx) => {
 /* ---------- showing things ---------- */
 
 writes.table_show_journal = async (data, ctx) => {
+  assertReadArea("journals");
   const force = !!data.force;
   const plan = () => {
     const journal = get(game.journal, data.journal, "journal");
@@ -448,6 +453,8 @@ async function imageSource(data) {
   if (data.path) return { src: checkPath(data.path), docs: null };
   const doc = await fromUuid(data.uuid);
   if (!doc) throw new Error(`no document "${data.uuid}"`);
+  assertReadArea(areaOfType(doc.documentName));
+  if (doc.pack) assertReadArea("compendiums");
   if (!["Actor", "Item", "JournalEntryPage", "RollTable"].includes(doc.documentName)) {
     throw new Error(`the picture of a ${doc.documentName} cannot be taken from its uuid: give the file path`);
   }
@@ -517,7 +524,7 @@ writes.table_ping = async (data, ctx) => {
   const plan = () => {
     const scene = game.scenes.active;
     if (!scene) throw new Error("there is no active scene");
-    if (!canvas?.ready || canvas.scene?.id !== scene.id) throw new Error(`the Gamemaster has to be viewing the active scene "${scene.name}" to ping on it`);
+    if (!canvas?.ready || canvas.scene?.id !== scene.id) throw new Error(`the Gamemaster has to be viewing the active scene${readAllowed("scenes") ? ` "${scene.name}"` : ""} to ping on it`);
     let token = null;
     let point = { x: data.x, y: data.y };
     if (data.token !== undefined) {
@@ -535,7 +542,7 @@ writes.table_ping = async (data, ctx) => {
   };
   if (data.zoom !== undefined && !(data.zoom > 0.05 && data.zoom <= 3)) throw new Error("zoom is a scale between 0.05 and 3");
   const now = plan();
-  const summary = { scene: now.scene.name, ...now.point, ...(now.token ? { token: now.token.name } : {}), pull, seenBy: now.viewing.map((u) => u.name) };
+  const summary = { ...(readAllowed("scenes") ? { scene: now.scene.name } : {}), ...now.point, ...(now.token ? { token: now.token.name } : {}), pull, seenBy: now.viewing.map((u) => u.name) };
   if (data.dryRun) return { ...summary, needsConfirmation: true };
   await confirmed(ctx, pull ? t("Claude wants to move the players' view", "Claude chce przesunąć widok graczy") : t("Claude wants to ping the map", "Claude chce zaznaczyć miejsce na mapie"), [
     row(t("Scene", "Scena"), now.scene.name),

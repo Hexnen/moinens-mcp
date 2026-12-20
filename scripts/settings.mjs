@@ -32,7 +32,12 @@ function typeName(type) {
 
 function describe(s) {
   const fields = foundry.data.fields;
-  const choices = s.choices ?? (s.type instanceof fields.DataField ? s.type.choices : undefined);
+  let choices = s.choices;
+  if (!choices && s.type instanceof fields.DataField) {
+    choices = s.type.choices;
+    // a data field may build its list on demand (core token rings do)
+    if (typeof choices === "function") try { choices = choices(); } catch { choices = undefined; }
+  }
   const out = {
     module: s.namespace, key: s.key, name: text(s.name), hint: text(s.hint), scope: s.scope, type: typeName(s.type),
     inMenu: !!s.config, ...current(s.namespace, s.key),

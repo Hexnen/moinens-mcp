@@ -305,3 +305,16 @@ test("an embedded hidden document: the Gamemaster is told that its contents get 
   await call("table_draw", { table: "Loot", chat: "public" });
   assert.match(state.dialogs[0].rows, /„Spy”, a zobaczą jego nazwę i jego TREŚĆ/);
 });
+
+test("answers leave out what is switched off for reading", async () => {
+  const { call, state, sounds, docs } = await make();
+  sounds[0].playing = true;
+  state.areas = { scenes: false, documents: false, journals: false, actors: false };
+  const status = await reads.table_status();
+  assert.deepEqual(status.activeScene, { id: "s1", gamemasterViewsIt: true });
+  assert.equal(status.playing, undefined);
+  const ctx = { user: { name: "MCP" }, inTime() {}, confirm: async () => true };
+  globalThis.fromUuid = async () => ({ documentName: "Actor", name: "Hidden One", img: "a.webp" });
+  await assert.rejects(writes.table_show_image({ uuid: "Actor.x", dryRun: true }, ctx), /switched off reading in this area: actors/);
+  await assert.rejects(writes.table_show_journal({ journal: "j1", dryRun: true }, ctx), /switched off reading in this area: journals/);
+});

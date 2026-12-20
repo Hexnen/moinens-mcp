@@ -9,7 +9,7 @@
 //   that switches behaviors on and off; regions with other behaviors are named to the Gamemaster first;
 // - the Gamemaster confirms deletions, changes of several existing objects, and everything players would
 //   see at once (active or viewed scene).
-import { assertArea } from "./admin.mjs";
+import { assertArea, readAllowed } from "./admin.mjs";
 import { fileExists, localPath } from "./files.mjs";
 import { MAX_BULK } from "./guard.mjs";
 
@@ -94,7 +94,10 @@ function typeOf(type) {
   return Object.hasOwn(TYPES, type) ? TYPES[type] : fail(`type is one of: ${Object.keys(TYPES).join(", ")}`);
 }
 
-const entryName = (id) => (id ? game.journal?.get(id)?.name : null);
+// names from other areas are left out when reading them is switched off
+const entryName = (id) => (id && readAllowed("journals") ? game.journal?.get(id)?.name : null);
+const actorName = (id) => (readAllowed("actors") ? game.actors.get(id)?.name : null);
+const reference = (id, name) => ({ id, ...(name === null ? {} : { name }) });
 
 /** What an object is called. Walls have no name. */
 function labelOf(type, doc) {
@@ -910,12 +913,12 @@ function row(scene, type, doc) {
   }
   if (type === "token") Object.assign(out, {
     width: s.width, height: s.height, rotation: s.rotation, disposition: named(DISPOSITIONS, s.disposition),
-    actor: s.actorId ? { id: s.actorId, name: game.actors.get(s.actorId)?.name } : null, linked: !!s.actorLink,
+    actor: s.actorId ? reference(s.actorId, actorName(s.actorId)) : null, linked: !!s.actorLink,
   });
   if (type === "tile") Object.assign(out, { src: s.texture?.src, width: s.width, height: s.height, rotation: s.rotation });
   if (type === "light") Object.assign(out, { bright: s.config?.bright, dim: s.config?.dim, color: s.config?.color, animation: s.config?.animation?.type });
   if (type === "sound") Object.assign(out, { path: s.path, radius: s.radius, volume: s.volume, repeat: s.repeat });
-  if (type === "note") Object.assign(out, { journal: s.entryId ? { id: s.entryId, name: entryName(s.entryId) } : null, page: s.pageId ?? undefined });
+  if (type === "note") Object.assign(out, { journal: s.entryId ? reference(s.entryId, entryName(s.entryId)) : null, page: s.pageId ?? undefined });
   if (type === "drawing") Object.assign(out, { shape: s.shape, text: s.text || undefined });
   return out;
 }
@@ -934,7 +937,7 @@ reads.scene_place_list = (data) => {
   const level = data.level === undefined ? null : levelId(scene, data.level);
   const rows = list(scene[coll]).filter((d) => {
     const s = sourceOf(d);
-    return (!needle || labelOf(data.type, d).toLowerCase().includes(needle) || (data.type === "token" && String(game.actors.get(s.actorId)?.name ?? "").toLowerCase().includes(needle)))
+    return (!needle || labelOf(data.type, d).toLowerCase().includes(needle) || (data.type === "token" && String(actorName(s.actorId) ?? "").toLowerCase().includes(needle)))
       && (data.hidden === undefined || !!s.hidden === data.hidden)
       && (!data.doors || !!s.door)
       && (!level || inLevel(scene, data.type, s, level));

@@ -50,7 +50,9 @@ function foundryWorld({ yze = false, tactics = false } = {}) {
   }
 
   const active = new Set([...(yze ? ["yze-combat"] : []), ...(tactics ? ["invincible-plus-ultra"] : [])]);
+  const areas = {};
   globalThis.game = {
+    settings: { get: () => areas },
     i18n: { lang: "pl" },
     modules: { get: (id) => ({ active: active.has(id) }) },
     scenes: [scene],
@@ -62,7 +64,7 @@ function foundryWorld({ yze = false, tactics = false } = {}) {
     utils: { escapeHTML: (s) => s.replaceAll("<", "&lt;").replaceAll(">", "&gt;") },
     dice: { Roll: { validate: () => true } },
   };
-  return { combats, tokens, calls };
+  return { combats, tokens, calls, areas };
 }
 
 async function make(options) {
@@ -270,4 +272,20 @@ test("a change that fails halfway is rolled back or can be undone", async () => 
   assert.ok(out.undoId);
   await call("undo", { id: out.undoId });
   assert.equal(combat.combatants[0].hidden, false);
+});
+
+test("answers leave out what is switched off for reading", async () => {
+  const { call, areas } = await make();
+  await call("combat_create", { all: true });
+  Object.assign(areas, { actors: false, scenes: false });
+  const got = await call("combat_get");
+  assert.equal(got.combatants.length, 2);
+  assert.ok(got.combatants.every((c) => !("actor" in c)));
+  assert.deepEqual(got.scene, { id: "s1" });
+  const listed = await call("combat_list");
+  assert.ok(!JSON.stringify([got, listed]).includes("Dock"));
+  await assert.rejects(async () => reads.combat_get({ combat: "nope" }), /no combat/);
+  const made = await writes.combat_create({ dryRun: true, all: true }, {});
+  assert.ok(!JSON.stringify(made).includes("Dock"));
+  await assert.rejects(writes.combat_create({ dryRun: true, scene: "Dock" }, {}), /by id/);
 });

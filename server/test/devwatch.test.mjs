@@ -129,3 +129,27 @@ test("the compatibility report", () => {
     "clash:conflict", "needs:required-missing", "needs:required-version", "old:maximum-exceeded", "old:not-verified", "other:wrong-system",
   ]);
 });
+
+test("identical environments compare empty and choice values are not taken for secrets", async () => {
+  const { h, add, call } = await make();
+  const field = (choices) => { const f = new foundry.data.fields.DataField(); f.choices = choices; return f; };
+  const choices = { grid: "Grid", subject: "Subject", medium: "Medium" };
+  // "token" in the name makes these look like credential settings
+  add("on", "tokenFitMode", "medium", { choices, default: "subject" });
+  add("on", "tokenRing", "coreSteel", { type: field(() => ({ coreSteel: "Steel", bronzeRing: "Bronze" })), default: "coreSteel" });
+  add("on", "size2", "subject", { choices: ["subject", "medium"], hint: "medium subject, see later-learned" });
+  await call("devwatch_snapshot", { name: "same" });
+  h.world.redactor.addSecret("later-learned");
+  const out = await call("devwatch_compare", { from: "same" });
+  assert.deepEqual(out.items, []);
+  const shown = await h.world.writer.settings({ module: "on" });
+  const of = (key) => shown.settings.find((s) => s.key === key);
+  assert.deepEqual([of("tokenFitMode").value, of("tokenFitMode").default, of("tokenRing").value], ["medium", "subject", "coreSteel"]);
+  assert.equal(h.world.redactor.text("a medium subject"), "a medium subject");
+  // a real credential stays hidden, also one under a "token" name without choices
+  add("on", "botToken", "plain-bot-credential");
+  const again = await h.world.writer.settings({ module: "on" });
+  assert.equal(again.settings.find((s) => s.key === "botToken").value, "[REDACTED]");
+  assert.equal(again.settings.find((s) => s.key === "apiKey").value, "[REDACTED]");
+  assert.equal(h.world.redactor.text(`${HIDDEN} plain-bot-credential`), "[REDACTED] [REDACTED]");
+});

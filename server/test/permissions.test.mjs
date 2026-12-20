@@ -4,6 +4,7 @@ import { setup } from "./harness.mjs";
 import { callTool } from "../src/server.mjs";
 import { permitted, areasOfTool } from "../src/permissions.mjs";
 import { AREAS, EDIT_AREAS, PRESETS, presetStates } from "../../scripts/areas.mjs";
+import { assertAllowed } from "../../scripts/admin.mjs";
 import { TOOLS } from "../src/tools.mjs";
 import { WRITE_TOOLS } from "../src/write-tools.mjs";
 import { TRANSFER_TOOLS } from "../src/transfer-tools.mjs";
@@ -113,5 +114,37 @@ test("presets are consistent, only full switches macro edits on", () => {
     assert.ok(p.edit.every((a) => EDIT_AREAS.includes(a) && p.read.includes(a)), id);
     assert.equal(presetStates(id).areas.macros, id === "full", id);
     assert.deepEqual(Object.keys(presetStates(id).reads), AREAS);
+  }
+});
+
+test("undo checks the areas of the change it really takes back", async () => {
+  const h = await limited("actors");
+  const entry = (id, tool, more) => h.world.writer.history.save(h.world.writer.scope, { id, time: id, tool, title: tool, status: "done", targets: [], ...more });
+  // the older change can be undone and belongs to the switched off area; the newer ones cannot be undone
+  entry("20260101-0001", "actor_update", { custom: { undo: { kind: "combat_flags" } } });
+  entry("20260101-0002", "table_ping", { custom: { undo: null } });
+  entry("20260101-0003", "table_ping", { status: "unknown" });
+  for (const args of [{}, { dryRun: true }]) assert.match((await h.run("undo", args)).error ?? "", /switched off reading in this area: actors/);
+});
+
+test("copying from a compendium needs the compendiums and the type of the source", async () => {
+  const from = "Compendium.on.things.Item.c1";
+  const calls = [["actor_import", { from: "Compendium.on.things.Actor.c1" }], ["actor_items", { actor: "a2", add: [{ from }] }], ["actor_create", { name: "N", type: "npc", items: [{ from }] }]];
+  const h = await limited("compendiums");
+  for (const [name, args] of calls) assert.match((await h.run(name, { ...args, dryRun: true })).error ?? "", /switched off reading in this area: compendiums/, name);
+  assert.equal(h.socket().writes.length, 0);
+
+  let off = { compendiums: false };
+  const before = globalThis.game;
+  globalThis.game = { settings: { get: (_m, key) => (key === "allowEdits" ? true : key === "reads" ? off : {}) } };
+  // editing implies reading, so compendium edits are off too: importing must not need them
+  globalThis.game.settings.get = (_m, key) => (key === "allowEdits" ? true : key === "reads" ? off : { compendiums: false });
+  try {
+    const request = { requestId: "r", ops: [{ action: "create", type: "Actor", from: "Compendium.on.things.Actor.c1", data: {} }] };
+    for (const data of [request, { ...request, dryRun: true }]) assert.throws(() => assertAllowed(data), /reading in this area: compendiums/);
+    off = {};
+    assertAllowed(request);
+  } finally {
+    globalThis.game = before;
   }
 });

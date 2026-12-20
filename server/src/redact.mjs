@@ -29,7 +29,7 @@ const VALUE_PATTERNS = [
 /** Patterns where only part of the match is the secret. */
 const PARTIAL_PATTERNS = [
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g, `$1${REDACTED}`],
-  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'<>]+:)[^\s/@"'<>]+(@)/gi, `$1${REDACTED}$2`],
+  [/(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/:@"'<>]+:)[^\s/@"'<>]+(@)/gi, `$1${REDACTED}$2`],
   [/([?&](?:api[_-]?key|key|token|access[_-]?token|auth|secret|password|sig|signature)=)[^&\s"'<>\\]{8,}/gi, `$1${REDACTED}`],
   // code-like assignments with a quoted literal: apiKey = "...", "password": '...'
   [/((?:api[_-]?key|client[_-]?secret|secret[_-]?key|access[_-]?token|auth[_-]?token|password|passwd)\\?["']?\s*[:=]\s*\\?["'`])[^"'`\\\r\n]{4,}(?=\\?["'`])/gi, `$1${REDACTED}`],
