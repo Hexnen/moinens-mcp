@@ -81,10 +81,12 @@ export const picture = (type, img) => (local(img)
 
 /** One document with what happens to it. kind: "new" | "edit" | "delete". `name`, `head`, `rows`, `tech` are HTML
  *  apart from `name`. */
-export function group({ kind = "edit", type, name, img, head = "", rows = [], tech = [] }) {
+export function group({ kind = "edit", type, name, img, head = "", rows = [], tech = [], seen = false, quiet = false }) {
   const badge = { new: say("Nowe", "New"), edit: say("Zmiana", "Change"), delete: say("Usunięcie", "Deletion") }[kind];
-  return `<li class="mm-doc mm-doc-${kind}"><div class="mm-head">${picture(type, img)}<span class="mm-name"><strong>${esc(name)}</strong> <small>${esc(typeName(type))}</small></span><span class="mm-badge">${badge}</span></div>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}${tech.length
-    ? `<details class="mm-tech"><summary>${say("Szczegóły techniczne", "Technical details")}</summary><ul>${tech.map((t) => `<li><code>${esc(t)}</code></li>`).join("")}</ul></details>` : ""}</li>`;
+  const marker = seen ? `<span class="mm-seen${quiet ? " mm-quiet" : ""}"><i class="fa-solid fa-eye" inert></i> ${say("gracze to widzą", "players see this")}</span>` : "";
+  const ids = tech.length
+    ? `<details class="mm-tech"><summary title="${say("Szczegóły techniczne", "Technical details")}">${say("techn.", "tech")}</summary><ul>${tech.map((t) => `<li><code>${esc(t)}</code></li>`).join("")}</ul></details>` : "";
+  return `<li class="mm-doc mm-doc-${kind}"><div class="mm-head">${picture(type, img)}<span class="mm-name"><strong>${esc(name)}</strong> <small>${esc(typeName(type))}</small></span>${marker}<span class="mm-badge">${badge}</span>${ids}</div>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}</li>`;
 }
 
 /* ---------- names of fields ---------- */
@@ -135,7 +137,7 @@ export function view({ headline, rows, danger, players, undo, by, ms }) {
   ];
   const foot = [
     ...(by ? [`${say("Prosi", "Asked by")}: ${esc(by)}`] : []),
-    ...(ms ? [say(`Brak odpowiedzi przez ${Math.round(ms / 1000)} s oznacza odmowę`, `No answer within ${Math.round(ms / 1000)} s means no`)] : []),
+    ...(ms ? [say(`po ${Math.round(ms / 1000)} s: odmowa`, `no after ${Math.round(ms / 1000)} s`)] : []),
   ].join(" · ");
   return `<div class="mm-view${danger ? " mm-danger" : ""}"><header><h3>${esc(headline)}</h3>${chips.length ? `<div class="mm-chips">${chips.join("")}</div>` : ""}</header><div class="mm-body" tabindex="0"><ul class="mm-rows">${rows.join("")}</ul></div>${foot ? `<p class="mm-foot">${foot}</p>` : ""}</div>`;
 }
@@ -147,7 +149,7 @@ export async function ask({ title, yes, noLabel, yesLabel, ms, ...content }) {
   const answer = await foundry.applications.api.DialogV2.wait({
     window: { title: title ?? say("Claude prosi o zgodę", "Claude asks for approval"), resizable: true },
     classes: ["moinens-mcp-dialog"],
-    position: { width: 640 },
+    position: { width: 720 },
     content: view({ ms, danger: deleting, ...content }),
     buttons: [
       { action: "yes", label: yesLabel ?? (deleting ? say("Usuń", "Delete") : say("Zatwierdź", "Approve")), icon: deleting ? "fa-solid fa-trash" : "fa-solid fa-check", class: content.danger || deleting ? "mm-yes mm-yes-danger" : "mm-yes" },
@@ -156,6 +158,9 @@ export async function ask({ title, yes, noLabel, yesLabel, ms, ...content }) {
     rejectClose: false,
     render: (_event, app) => {
       dialog = app;
+      // who asks and the time limit stand beside the buttons
+      const foot = app?.element?.querySelector(".mm-foot");
+      if (foot) app.element.querySelector(".form-footer")?.prepend(foot);
       timer ??= setTimeout(() => dialog.close(), ms);
     },
   });

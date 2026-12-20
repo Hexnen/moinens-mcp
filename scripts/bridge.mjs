@@ -236,7 +236,7 @@ function changeRows(ops) {
     let out = "";
     if (players.length && type !== "Folder" && (playersSee(before, players) || playersSee(after, players))) {
       playersAffected = true;
-      out += `<p class="mm-note"><i class="fa-solid fa-eye" inert></i> ${pl ? "gracze to widzą" : "players see this"}</p>`;
+      groups.get(`${type}.${op.parent?.id ?? op.id}`).seen = true;
     }
     const known = new Set(externalAddresses(doc?.toObject?.()));
     const fresh = externalAddresses(op.data).filter((a) => !known.has(a));
@@ -309,7 +309,9 @@ function changeRows(ops) {
     }
   }
   const list = [...groups.values()];
-  return { rows: list.map(view.group), names: list.map((g) => g.name), kinds: new Set(list.map((g) => g.kind)), players: playersAffected };
+  // one marker in the headline says it for all; a block only says it when others are not seen
+  const quiet = list.every((g) => g.seen);
+  return { rows: list.map((g) => view.group({ ...g, quiet })), names: list.map((g) => g.name), kinds: new Set(list.map((g) => g.kind)), players: playersAffected };
 }
 
 async function confirmChanges(ops, user, ms) {

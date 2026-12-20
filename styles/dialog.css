@@ -17,37 +17,41 @@
   --mm-eye: #6d4a00;
 }
 
-.moinens-mcp-dialog .mm-view { font-size: 1rem; line-height: 1.45; text-align: left; }
-.moinens-mcp-dialog .mm-view h3 { margin: 0 0 0.4rem; border: 0; font-size: 1.35rem; line-height: 1.25; overflow-wrap: anywhere; }
-.moinens-mcp-dialog .mm-danger header { border-left: 5px solid var(--mm-bad); padding-left: 0.6rem; }
-.moinens-mcp-dialog .mm-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.moinens-mcp-dialog .mm-chip { border: 1.5px solid currentColor; border-radius: 999px; padding: 0.15rem 0.7rem; font-weight: 700; font-size: 0.95rem; }
+.moinens-mcp-dialog .window-content { gap: 0.4rem; padding: 0.5rem 0.75rem; }
+.moinens-mcp-dialog .mm-view { font-size: 0.95rem; line-height: 1.3; text-align: left; }
+.moinens-mcp-dialog header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; }
+.moinens-mcp-dialog .mm-view h3 { margin: 0; border: 0; font-size: 1.15rem; line-height: 1.25; overflow-wrap: anywhere; }
+.moinens-mcp-dialog .mm-danger header { border-left: 4px solid var(--mm-bad); padding-left: 0.5rem; }
+.moinens-mcp-dialog .mm-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.moinens-mcp-dialog .mm-chip { border: 1px solid currentColor; border-radius: 999px; padding: 0 0.5rem; font-weight: 700; font-size: 0.85rem; white-space: nowrap; }
 .moinens-mcp-dialog .mm-chip-bad { color: var(--mm-bad); }
 .moinens-mcp-dialog .mm-chip-eye { color: var(--mm-eye); }
 .moinens-mcp-dialog .mm-chip-ok { color: var(--mm-good); }
 
 /* the list scrolls, the headline and the buttons stay */
-.moinens-mcp-dialog .mm-body { max-height: min(56vh, 42rem); overflow: auto; margin-top: 0.6rem; padding-right: 0.3rem; }
+.moinens-mcp-dialog .mm-body { max-height: min(70vh, 48rem); overflow: auto; margin-top: 0.4rem; padding-right: 0.2rem; }
 .moinens-mcp-dialog .mm-view ul { list-style: none; margin: 0; padding: 0; }
-.moinens-mcp-dialog .mm-view li { margin: 0; padding: 0.25rem 0; overflow-wrap: anywhere; }
+.moinens-mcp-dialog .mm-view li { margin: 0; padding: 0.05rem 0; overflow-wrap: anywhere; }
 .moinens-mcp-dialog .mm-view .mm-rows > li + li { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
-.moinens-mcp-dialog .mm-view p { margin: 0.25rem 0; }
+.moinens-mcp-dialog .mm-view p { margin: 0.1rem 0; }
 .moinens-mcp-dialog .mm-view .mm-rows > li.mm-doc {
   border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-  border-radius: 8px;
-  padding: 0.5rem 0.7rem;
-  margin-bottom: 0.5rem;
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  margin-bottom: 0.25rem;
   background: color-mix(in srgb, currentColor 4%, transparent);
 }
 .moinens-mcp-dialog .mm-view .mm-rows > li.mm-doc-delete { border: 2px solid var(--mm-bad); background: color-mix(in srgb, var(--mm-bad) 10%, transparent); }
-.moinens-mcp-dialog .mm-head { display: flex; align-items: center; gap: 0.6rem; }
-.moinens-mcp-dialog .mm-img { flex: 0 0 36px; width: 36px; height: 36px; object-fit: cover; border: 0; border-radius: 4px; }
-.moinens-mcp-dialog i.mm-img { display: flex; align-items: center; justify-content: center; font-size: 1.4rem; }
-.moinens-mcp-dialog .mm-name { flex: 1; min-width: 0; font-size: 1.1rem; }
-.moinens-mcp-dialog .mm-name small { opacity: 0.8; font-size: 0.85rem; }
-.moinens-mcp-dialog .mm-badge { font-weight: 700; text-transform: uppercase; font-size: 0.8rem; }
+.moinens-mcp-dialog .mm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.5rem; }
+.moinens-mcp-dialog .mm-img { flex: 0 0 22px; width: 22px; height: 22px; object-fit: cover; border: 0; border-radius: 3px; }
+.moinens-mcp-dialog i.mm-img { display: flex; align-items: center; justify-content: center; font-size: 1rem; }
+.moinens-mcp-dialog .mm-name { flex: 1; min-width: 0; font-size: 1rem; }
+.moinens-mcp-dialog .mm-name small { opacity: 0.8; font-size: 0.8rem; }
+.moinens-mcp-dialog .mm-badge { font-weight: 700; text-transform: uppercase; font-size: 0.75rem; }
 .moinens-mcp-dialog .mm-doc-new > .mm-head .mm-badge { color: var(--mm-good); }
 .moinens-mcp-dialog .mm-doc-delete > .mm-head .mm-badge { color: var(--mm-bad); }
+.moinens-mcp-dialog .mm-seen { color: var(--mm-eye); font-weight: 700; font-size: 0.8rem; }
+.moinens-mcp-dialog .mm-quiet { display: none; }
 
 .moinens-mcp-dialog .mm-label { font-weight: 700; }
 .moinens-mcp-dialog .mm-v,
@@ -55,27 +59,37 @@
 .moinens-mcp-dialog .mm-after,
 .moinens-mcp-dialog .mm-full { white-space: pre-wrap; user-select: text; }
 .moinens-mcp-dialog .mm-before { opacity: 0.75; text-decoration: line-through; text-decoration-thickness: 1px; }
-.moinens-mcp-dialog .mm-after { font-weight: 700; font-size: 1.08em; }
+.moinens-mcp-dialog .mm-after { font-weight: 700; }
 .moinens-mcp-dialog .mm-none { opacity: 0.8; }
-.moinens-mcp-dialog .mm-tag { display: inline-block; font-weight: 700; font-size: 0.8rem; text-transform: uppercase; margin-right: 0.3rem; }
+.moinens-mcp-dialog .mm-tag { display: inline-block; font-weight: 700; font-size: 0.75rem; text-transform: uppercase; margin-right: 0.2rem; }
 .moinens-mcp-dialog .mm-add .mm-tag { color: var(--mm-good); }
 .moinens-mcp-dialog .mm-remove .mm-tag,
 .moinens-mcp-dialog .mm-warn { color: var(--mm-bad); }
 .moinens-mcp-dialog .mm-note { font-weight: 700; }
+/* the short values of something new share a line */
+.moinens-mcp-dialog .mm-doc-new > ul > li.mm-change { display: inline-block; max-width: 100%; vertical-align: top; margin-right: 1.2rem; }
+.moinens-mcp-dialog .mm-change ul, .moinens-mcp-dialog .mm-change ul li { display: inline; }
+.moinens-mcp-dialog .mm-change ul li + li::before { content: "\00b7  "; }
 
 .moinens-mcp-dialog .mm-view details summary { cursor: pointer; }
 .moinens-mcp-dialog .mm-view summary em { text-decoration: underline; white-space: nowrap; }
 .moinens-mcp-dialog .mm-long { display: inline-block; max-width: 100%; vertical-align: top; }
+/* a folded text is one line: its beginning, cut to fit, and the link to the rest */
+.moinens-mcp-dialog .mm-long:not([open]) > summary { display: flex; align-items: baseline; gap: 0.3rem; }
+.moinens-mcp-dialog .mm-long > summary > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; max-width: 18rem; }
 .moinens-mcp-dialog .mm-long[open] summary > span { display: none; }
-.moinens-mcp-dialog .mm-long .mm-full { max-height: 14rem; overflow: auto; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 0.4rem; font-weight: 400; }
-.moinens-mcp-dialog .mm-tech { font-size: 0.85rem; opacity: 0.85; }
-.moinens-mcp-dialog .mm-view pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin: 0.3rem 0; padding: 0.5rem; font-size: 0.9rem; line-height: 1.4; }
+.moinens-mcp-dialog .mm-long .mm-full { max-height: 12rem; overflow: auto; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; padding: 0.3rem; font-weight: 400; }
+.moinens-mcp-dialog .mm-tech { font-size: 0.75rem; opacity: 0.75; }
+.moinens-mcp-dialog .mm-tech[open] { flex-basis: 100%; opacity: 1; }
+.moinens-mcp-dialog .mm-view pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin: 0.15rem 0; padding: 0.3rem 0.5rem; font-size: 0.85rem; line-height: 1.3; }
 .moinens-mcp-dialog .mm-view pre.mm-code { text-align: left; border: 1px solid color-mix(in srgb, currentColor 40%, transparent); border-radius: 6px; }
 .moinens-mcp-dialog .mm-rows img.mm-shown,
-.moinens-mcp-dialog .mm-rows video.mm-shown { max-height: 16rem; max-width: 100%; border: 0; }
-.moinens-mcp-dialog .mm-foot { font-size: 0.85rem; opacity: 0.8; margin-top: 0.5rem; }
+.moinens-mcp-dialog .mm-rows video.mm-shown { max-height: 14rem; max-width: 100%; border: 0; }
+.moinens-mcp-dialog .mm-foot { font-size: 0.8rem; opacity: 0.8; margin: 0; }
 
-.moinens-mcp-dialog .form-footer button { min-height: 2.6rem; font-size: 1.05rem; }
+.moinens-mcp-dialog .form-footer { align-items: center; gap: 0.5rem; }
+.moinens-mcp-dialog .form-footer .mm-foot { flex: 0 1 11rem; line-height: 1.2; }
+.moinens-mcp-dialog .form-footer button { flex: 1; min-height: 2.2rem; }
 .moinens-mcp-dialog .form-footer button.mm-yes-danger { background: #a3150f; border-color: #ff8a80; color: #fff; }
 .moinens-mcp-dialog .form-footer button.mm-yes-danger:hover { background: #7f0f0a; }
-.moinens-mcp-dialog .mm-rows img.mm-thumb { width: 32px; height: 32px; object-fit: cover; vertical-align: middle; border: 0; }
+.moinens-mcp-dialog .mm-rows img.mm-thumb { width: 22px; height: 22px; object-fit: cover; vertical-align: middle; border: 0; }
