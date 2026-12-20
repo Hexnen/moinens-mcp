@@ -77,6 +77,47 @@ function who(data) {
   return { actor: one(list(game.actors), data.actor, "actor") };
 }
 
+/* ---------- invincible-plus-ultra (all optional: without it nothing here changes anything) ---------- */
+
+const PLUS = "invincible-plus-ultra";
+const plusModule = () => { const m = game.modules?.get?.(PLUS); return m?.active ? m : null; };
+
+/** Is the actor (or this token of it) a combatant of a running tactical fight? */
+function inFight(actor, token) {
+  const tactics = plusModule()?.api?.tactics;
+  if (!tactics?.active) return false;
+  // a linked token shares its health with every token of the actor; token ids repeat in duplicated scenes
+  const sameToken = (c) => c.tokenId === token.id && (!c.sceneId || !token.parent?.id || c.sceneId === token.parent.id);
+  const sameActor = (c) => (c.actor?.id ?? c.actorId) === actor.id;
+  const theirs = (c) => (token ? sameToken(c) || (!!token.actorLink && sameActor(c)) : sameActor(c));
+  return list(game.combats).some((combat) => tactics.active(combat) && list(combat.combatants).some(theirs));
+}
+
+const outsideFight = (who) => new Error(`${who} is in a running tactical fight: rolling and damage from the sheet go past its turns, action budgets and reactions. Use the actions ${PLUS}.tactics.state / .options / .declare / .answer / .gm (actions_run); pass force: true only if the user wants it done outside the fight`);
+
+/** Stunts of a roll the tactical engine asked for are its own to ask and apply. */
+function engineStunts(roll) {
+  const tactics = plusModule()?.api?.tactics;
+  return !!roll.options?.tactics?.inst && !!tactics?.active && list(game.combats).some((combat) => tactics.active(combat));
+}
+
+/** What tactical combat counts about size and Strike that the sheet's own roll buttons do not. */
+function sizeNotes(actor) {
+  let f;
+  try { f = plusModule()?.api?.tactics?.adapter?.actorFacts?.(actor); } catch { return []; }
+  if (!f) return [];
+  const notes = [];
+  const size = f.pass?.alwaysSize;
+  if (size) notes.push(`always ${size.size === "grow" ? "grown" : "shrunk"}: tactical combat uses STRENGTH ${f.attrs?.strength}, AGILITY ${f.attrs?.agility}, slugfest damage ${f.slugfest?.damage}; the rolls here do not include this`);
+  if (f.grown && !size) notes.push("grown right now: it reaches farther and elevated targets, some effects do not work on it");
+  if (f.pass?.shrunkDice) notes.push(`shrunk right now: physical attacks against this character get ${f.pass.shrunkDice} dice fewer (take them off the attacker's roll yourself)`);
+  if (f.pass?.strike && f.pass?.windup) notes.push(`Strike: ${f.pass.strike} of the slugfest damage counts only after a Windup Strike (quick action); without it the damage is lower`);
+  return notes;
+}
+
+/** With plus-ultra's stunts on the card, the system's stunt window does not open. */
+const inlineStunts = () => { try { return !!plusModule() && game.settings.get(PLUS, "inlineStunts") === true; } catch { return false; } };
+
 /* ---------- taking the system's dialog ---------- */
 
 // the patches below are global: one at a time, and only for the length of one call
@@ -258,9 +299,12 @@ reads.actorSheetList = async (data) => {
       rolls.push({ roll: entry.id, name: entry.name, type: entry.type, unavailable: e.message });
     }
   }
+  const notes = sizeNotes(actor);
   return {
     actor: { id: actor.id, name: actor.name, type: actor.type, ...(token ? { token: token.id, unlinked: !token.actorLink } : {}) },
     ...vitals(actor),
+    ...(notes.length ? { notes } : {}),
+    ...(inFight(actor, token) ? { tacticalFight: `in a running tactical fight: act through the actions ${PLUS}.tactics.*, not sheet_roll` } : {}),
     rolls,
     ...sheetInfo(actor, entries.filter((e) => e.item)),
   };
@@ -319,7 +363,9 @@ async function outcome(message) {
     canApplyDamage: !!roll.canApplyDamage,
   };
   if (roll.pushable) out.next = "sheet_followup: push or accept (stress and stunts are settled then)";
-  else if (stunts > 0 && !o.stuntsList?.length) out.next = "the Gamemaster's screen shows the stunt window; or choose with sheet_followup stunts (all of them)";
+  else if (stunts > 0 && !o.stuntsList?.length) {
+    out.next = `${inlineStunts() ? "the stunts are picked on the chat card (by the Gamemaster or the owner), no window opens" : "the Gamemaster's screen shows the stunt window"}; or choose with sheet_followup stunts (all of them)`;
+  }
   return out;
 }
 
@@ -341,7 +387,8 @@ writes.chatSheetRoll = async (data, ctx) => {
   if (data.bonus !== undefined && !(Number.isInteger(data.bonus) && Math.abs(data.bonus) <= 50)) throw new Error("bonus: a whole number of dice, at most 50");
 
   const plan = async () => {
-    const { actor } = who(data);
+    const { actor, token } = who(data);
+    if (!data.force && inFight(actor, token)) throw outsideFight(`"${token?.name ?? actor.name}"`);
     const entry = findRollable(actor, data.roll);
     const built = await prepare(actor, entry, data);
     const d = actor.system.derived ?? {};
@@ -441,6 +488,9 @@ writes.chatSheetFollow = async (data, ctx) => {
   const { action } = data;
   const plan = async () => {
     const { message, roll } = rollMessage(data.message);
+    if ((action === "stunts" || data.stunts) && engineStunts(roll)) {
+      throw new Error(`this roll belongs to a running tactical fight, which asks for its stunts itself: answer them with ${PLUS}.tactics.answer (tactics.state shows the prompt)`);
+    }
     if (action === "push" || action === "accept") {
       if (!roll.pushable) throw new Error("this roll cannot be pushed or accepted any more");
       if (data.stunts && action === "push") throw new Error("stunts are chosen after the push");
@@ -523,10 +573,12 @@ writes.actorSheetDamage = async (data, ctx) => {
       const token = byActor ? null : findToken(ref, data.scene);
       const actor = byActor ? one(list(game.actors), uuidTail(ref), "actor") : token.actor;
       if (!actor || health(actor) === undefined) throw new Error(`"${ref}" has no health the system could lower`);
-      return { actor, name: token?.name ?? actor.name, key: actor.uuid ?? token?.uuid ?? token?.id ?? actor.id };
+      return { actor, token, name: token?.name ?? actor.name, key: actor.uuid ?? token?.uuid ?? token?.id ?? actor.id };
     });
     // one actor named twice (or by two linked tokens) is hurt once
     const targets = [...new Map(given.map((x) => [x.actor, x])).values()];
+    const fighting = data.force ? [] : targets.filter((x) => inFight(x.actor, x.token));
+    if (fighting.length) throw outsideFight(fighting.map((x) => `"${x.name}"`).join(", "));
     const armor = (actor) => (roll.options.bypassArmor ? 0 : Math.max(0, ...Object.values(actor.system.bonuses?.armorProtection ?? {})));
     const done = message.flags?.[ID]?.damaged ?? [];
     const again = targets.filter((x) => done.includes(x.key));
@@ -545,17 +597,22 @@ writes.actorSheetDamage = async (data, ctx) => {
   await approve(ctx, t("Claude wants to apply damage", "Claude chce zadać obrażenia"), [
     row(t("Damage", "Obrażenia"), preview.damage),
     ...preview.targets.map((x) => row(x.name, `${t("health", "zdrowie")} ${x.health}, ${t("after armor", "po pancerzu")} ${x.damageAfterArmor}`)),
-    view.warning(t("Players see the report; this cannot be undone.", "Gracze zobaczą raport; tego nie da się cofnąć.")),
+    view.warning(plusModule()?.api?.openApplyWindow
+      ? t("Players see the report; it can only be undone with the Undo button on the damage card.", "Gracze zobaczą raport; cofnąć można tylko przyciskiem „Cofnij” na karcie obrażeń.")
+      : t("Players see the report; this cannot be undone.", "Gracze zobaczą raport; tego nie da się cofnąć.")),
   ], () => plan().preview, { players: true, undo: false, danger: true });
   assertArea("chat");
   const { message, roll, targets } = plan();
   const { applyTargetDamage } = await system.load();
   const before = targets.map((x) => ({ health: health(x.actor), items: new Set(list(x.actor.items).map((i) => i.id)) }));
+  let undoable = false;
   await exclusive(async () => {
-    const restore = controlling(targets.map((x) => ({ actor: x.actor })));
+    const restore = controlling(targets.map((x) => ({ actor: x.actor, document: x.token ?? x.actor.token ?? null })));
     try {
       // noted first: after a failure halfway the same damage is not dealt again without force
       await message.update({ [`flags.${ID}.damaged`]: [...new Set([...(message.flags?.[ID]?.damaged ?? []), ...targets.map((x) => x.key)])] });
+      // plus-ultra's damage undo listens for a click on the card's button, which this does not make: its window is opened here
+      try { undoable = !!plusModule()?.api?.openApplyWindow?.(message.id); } catch (e) { console.warn(`${ID} | damage undo`, e); }
       await applyTargetDamage(message, roll);
     } finally {
       restore();
@@ -566,6 +623,7 @@ writes.actorSheetDamage = async (data, ctx) => {
   return {
     result: {
       damage: preview.damage,
+      ...(undoable ? { undo: "the Gamemaster can take it back with the Undo button on the chat card" } : {}),
       targets: targets.map((x, i) => ({
         name: x.name, healthBefore: before[i].health, healthAfter: health(x.actor),
         added: list(x.actor.items).filter((item) => !before[i].items.has(item.id)).map((item) => item.name),

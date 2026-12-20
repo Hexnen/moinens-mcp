@@ -182,3 +182,95 @@ test("list shows everything else on the sheet, and says what the system does not
   assert.equal(out.armor, 2);
   assert.deepEqual(out.effects.map((e) => e.name), ["Prone", "Skin"]);
 });
+
+/** invincible-plus-ultra as the bridge sees it: a running fight with the Hero in it. */
+function plusUltra({ fighting = true, facts = null, inline = false } = {}) {
+  const opened = [];
+  const combat = { combatants: list([{ id: "c1", actorId: "a1", tokenId: "t1" }]) };
+  const plus = { id: "invincible-plus-ultra", active: true, api: {
+    tactics: { active: () => fighting, adapter: { actorFacts: () => facts } },
+    openApplyWindow: (id) => { opened.push({ id, tokens: globalThis.game.canvas.tokens.controlled.map((x) => x.actor.name) }); return {}; },
+  } };
+  globalThis.game.modules = new Map([[plus.id, plus]]);
+  globalThis.game.combats = list([combat]);
+  const get = globalThis.game.settings.get;
+  globalThis.game.settings.get = (mod, key) => (key === "inlineStunts" ? inline : get(mod, key));
+  return { opened, plus };
+}
+
+function withCard(state) {
+  const message = { id: "m9", flags: {}, rolls: [{ successCount: 2, canApplyDamage: true, attackDamage: 2, options: { actualDamage: true } }],
+    async update(changes) { this.flags["moinens-mcp"] = { damaged: changes["flags.moinens-mcp.damaged"] }; } };
+  globalThis.game.messages = list([message]);
+  globalThis.game.canvas = { tokens: { controlled: [] } };
+  system.load = async () => ({ applyTargetDamage: async () => { state.applied = (state.applied ?? 0) + 1; }, STUNTS: {} });
+}
+
+test("an actor in a running tactical fight: sheet rolls and damage are refused without force", async () => {
+  const { call, state } = await make();
+  const { opened } = plusUltra();
+  withCard(state);
+  assert.match((await call("sheet_roll", { actor: "Hero", roll: "block", mode: "gm" })).error, /tactical fight.*tactics\.state/);
+  assert.match((await call("sheet_damage", { message: "m9", targets: ["Actor.a1"] })).error, /tactical fight/);
+  assert.equal(state.posted.length, 0);
+  assert.equal(state.applied, undefined);
+  assert.match((await call("sheet_rolls", { actor: "Hero" })).tacticalFight, /tactics/);
+  assert.equal((await call("sheet_roll", { actor: "Hero", roll: "block", mode: "gm", force: true })).successes, 2);
+  const done = await call("sheet_damage", { message: "m9", targets: ["Actor.a1"], force: true });
+  assert.match(done.undo, /Undo button/);
+  assert.deepEqual(opened, [{ id: "m9", tokens: ["Hero"] }]);
+  assert.match(state.dialogs.at(-1), /przyciskiem/);
+});
+
+test("outside a fight, or without plus-ultra, nothing is refused and the facts it has are noted", async () => {
+  const { call, state, actor } = await make();
+  assert.equal((await call("sheet_rolls", { actor: "Hero" })).notes, undefined);
+  plusUltra({ fighting: false, facts: { attrs: { strength: 6, agility: 1 }, slugfest: { damage: 3 }, pass: { alwaysSize: { size: "grow", n: 3 }, strike: 2, windup: 1 } } });
+  const out = await call("sheet_rolls", { actor: "Hero" });
+  assert.equal(out.notes.length, 2);
+  assert.match(out.notes[0], /always grown.*STRENGTH 6, AGILITY 1, slugfest damage 3/);
+  assert.match(out.notes[1], /Windup Strike/);
+  assert.equal(out.tacticalFight, undefined);
+  assert.equal((await call("sheet_roll", { actor: "Hero", roll: "block", mode: "gm" })).successes, 2);
+  assert.equal(actor.name, "Hero");
+  assert.equal(state.posted.length, 1);
+});
+
+test("with stunts on the card the hint does not promise the system's window", async () => {
+  for (const [inline, want] of [[true, /picked on the chat card/], [false, /stunt window/]]) {
+    const { call, RollDialog } = await make();
+    plusUltra({ fighting: false, inline });
+    const roll = RollDialog.prototype._roll;
+    RollDialog.prototype._roll = async function (event) {
+      await roll.call(this, event);
+      Object.assign(this.result.rolls[0], { pushable: false, stunts: 1 });
+    };
+    // the result is read after the card was made
+    const done = await call("sheet_roll", { actor: "Hero", roll: "block", mode: "gm" });
+    assert.match(done.next, want);
+    assert.match(done.next, /sheet_followup stunts/);
+  }
+});
+
+test("the fight guard follows a linked actor's other token and leaves a namesake token id of another scene", async () => {
+  for (const [actorLink, refused] of [[true, true], [false, false]]) {
+    const { call, state, actor } = await make();
+    plusUltra();
+    withCard(state);
+    const token = { id: "t1", name: "Hero", actor, actorLink, parent: { id: "s2" } };
+    globalThis.game.combats[0].combatants[0].sceneId = "s1";
+    globalThis.game.scenes = list([{ id: "s2", name: "Other", active: true, tokens: list([token]) }]);
+    const out = await call("sheet_damage", { message: "m9", targets: ["t1"], scene: "s2" });
+    if (refused) assert.match(out.error, /tactical fight/);
+    else assert.equal(out.error, undefined);
+    assert.equal(state.applied, refused ? undefined : 1);
+  }
+});
+
+test("stunts of a tactical roll are left to the fight's own prompt", async () => {
+  const { call, state } = await make();
+  plusUltra();
+  withCard(state);
+  globalThis.game.messages[0].rolls[0].options.tactics = { inst: "i1", key: "attack", rid: "r1" };
+  assert.match((await call("sheet_followup", { message: "m9", action: "stunts", stunts: { DoubleDamage: 1 } })).error, /tactics\.answer/);
+});
