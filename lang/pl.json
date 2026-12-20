@@ -18,6 +18,7 @@
   "MOINENSMCP.Admin.Area.combat": "Walka",
   "MOINENSMCP.Admin.Area.actions": "Akcje innych modułów",
   "MOINENSMCP.Admin.Area.macros": "Makra (kod; domyślnie wyłączone)",
+  "MOINENSMCP.Admin.Area.table": "Stół (muzyka, losowania, pokazywanie graczom, pauza)",
   "MOINENSMCP.Admin.Log": "Ostatnie wywołania (zapisane w tej przeglądarce)",
   "MOINENSMCP.Admin.Time": "Czas",
   "MOINENSMCP.Admin.Account": "Konto",

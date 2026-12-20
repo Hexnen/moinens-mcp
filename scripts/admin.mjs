@@ -4,7 +4,7 @@
 import { isAllowed } from "./guard.mjs";
 
 const ID = "moinens-mcp";
-export const AREAS = ["actors", "journals", "documents", "compendiums", "settings", "scenes", "chat", "combat", "actions", "macros"];
+export const AREAS = ["actors", "journals", "documents", "compendiums", "settings", "scenes", "chat", "combat", "actions", "macros", "table"];
 // off until the Gamemaster ticks them: what is written there is code
 const OPT_IN = ["macros"];
 export const LOG_LIMIT = 200;
@@ -30,12 +30,12 @@ function areasOfOp(op, folders) {
   return op?.pack ? [area, "compendiums"] : [area];
 }
 
-const KIND_AREA = { scene: "scenes", chat: "chat", combat: "combat", pack: "compendiums", action: "actions", macro: "macros" };
+const KIND_AREA = { scene: "scenes", chat: "chat", combat: "combat", pack: "compendiums", action: "actions", macro: "macros", table: "table" };
 
 /** The areas a changing request touches, or null when there is no telling (a kind from the future). */
 export function areasOf(data) {
   const out = new Set();
-  const prefix = /^(scene|chat|combat|pack|action|macro)s?(?=$|[._A-Z])/.exec(String(data?.kind))?.[1];
+  const prefix = /^(scene|chat|combat|pack|action|macro|table)s?(?=$|[._A-Z])/.exec(String(data?.kind))?.[1];
   if (prefix) out.add(KIND_AREA[prefix]);
   if (data?.kind === "configure") out.add("settings");
   if (Array.isArray(data?.ops)) {

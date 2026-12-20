@@ -11,6 +11,8 @@ import { PACK_TOOLS } from "./packs-tools.mjs";
 import { ADMIN_TOOLS } from "./admin-tools.mjs";
 import { ACTION_TOOLS } from "./actions-tools.mjs";
 import { MACRO_TOOLS } from "./macro-tools.mjs";
+import { PLACEABLE_TOOLS } from "./placeables-tools.mjs";
+import { TABLE_TOOLS } from "./table-tools.mjs";
 import { fit } from "./text.mjs";
 
 export const VERSION = "0.5.0";
@@ -39,7 +41,7 @@ export function createServer(world) {
     { name: "moinens-mcp", version: VERSION },
     { instructions: INSTRUCTIONS, cacheHints: { "tools/list": { ttlMs: 3_600_000, cacheScope: "private" } } },
   );
-  for (const tool of [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS]) {
+  for (const tool of [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TABLE_TOOLS]) {
     server.registerTool(
       tool.name,
       {
