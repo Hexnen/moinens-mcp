@@ -2,7 +2,7 @@
 // sends are "world", "getUserActivity" and modifyDocument with action "get".
 import { login, request, FoundryError } from "./login.mjs";
 import { createRedactor } from "../redact.mjs";
-import { randomId } from "../write/diff.mjs";
+import { randomId, merge } from "../write/diff.mjs";
 
 /** Document type -> key in the "world" dump. Setting and User are deliberately not here. */
 export const COLLECTIONS = {
@@ -142,7 +142,7 @@ export class World {
       return [pack.id, pack];
     }));
     const active = new Set(dump.activeUsers ?? []);
-    this.users = new Map((dump.users ?? []).map((u) => [u._id, { id: u._id, name: u.name, role: u.role, active: active.has(u._id) }]));
+    this.users = new Map((dump.users ?? []).map((u) => [u._id, { id: u._id, name: u.name, role: u.role, hotbar: u.hotbar ?? {}, active: active.has(u._id) }]));
     const pkg = (p) => ({ id: p.id, title: p.title, version: p.version });
     this.installed = (dump.modules ?? []).map((m) => ({
       id: m.id, title: m.title, version: m.version, active: !!m.active,
@@ -222,7 +222,7 @@ export class World {
     const { type, action, operation = {}, result, error } = response ?? {};
     // A dry run sent without broadcast:false reaches other clients but changes nothing.
     if (error || operation.dryRun || !Array.isArray(result)) return;
-    if (type === "User") return this.#applyUsers(action, result);
+    if (type === "User") return this.#applyUsers(action, result, operation);
     // a key saved after we connected must be recognised too
     if (type === "Setting") {
       if (action === "delete") return;
@@ -264,14 +264,21 @@ export class World {
     }
   }
 
-  #applyUsers(action, result) {
+  #applyUsers(action, result, operation) {
     for (const entry of result) {
       if (action === "delete") {
         this.users.delete(typeof entry === "string" ? entry : entry._id);
         continue;
       }
       const old = this.users.get(entry._id);
-      this.users.set(entry._id, { id: entry._id, name: entry.name ?? old?.name, role: entry.role ?? old?.role, active: old?.active ?? false });
+      // Foundry sends a whole hotbar with recursive: false, otherwise only the slots that changed
+      const hotbar = !entry.hotbar ? old?.hotbar ?? {}
+        : operation.recursive === false ? entry.hotbar : merge(old?.hotbar ?? {}, entry.hotbar);
+      for (const key of Object.keys(hotbar).filter((k) => k.startsWith("-="))) {
+        delete hotbar[key.slice(2)];
+        delete hotbar[key];
+      }
+      this.users.set(entry._id, { id: entry._id, name: entry.name ?? old?.name, role: entry.role ?? old?.role, hotbar, active: old?.active ?? false });
     }
   }
 

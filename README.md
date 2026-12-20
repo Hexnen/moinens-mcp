@@ -265,7 +265,10 @@ MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
 - nowego makra nie dostaje żaden gracz; **serwer żadnego makra nie uruchamia**;
 - `img` (ikona w `macro_create`/`macro_update`) to tylko istniejący plik obrazu tego Foundry lub ikona
   z zestawu Foundry, bez adresów zewnętrznych;
-- `macro_hotbar` (oraz `hotbar`/`slot` w `macro_create`) zmienia pasek wyłącznie MG, którego karta
+- gotowy przycisk to jedno wywołanie i jedno potwierdzenie: `macro_create` albo (dla istniejącego
+  makra) `macro_update` z `img` i `hotbar: true`; `undo` cofa wtedy i makro, i slot;
+- `macro_list` pokazuje ikonę (`img`) i sloty paska kont MG, które trzymają makro (`hotbar`);
+- `macro_hotbar` (oraz `hotbar`/`slot` w `macro_create` i `macro_update`) zmienia pasek wyłącznie MG, którego karta
   wykonuje prośbę: domyślnie pierwszy wolny slot, zajęty slot (1-50) tylko z `replace: true`; MG
   zatwierdza, `undo` przywraca poprzednią zawartość slotów;
 - `undo` przywraca poprzedni kod dopiero po takim samym potwierdzeniu;

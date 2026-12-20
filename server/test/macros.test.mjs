@@ -264,3 +264,61 @@ test("hotbar needs the macros area", async () => {
   settings.areas = {};
   assert.match((await call("macro_hotbar", { action: "remove", slot: 1 })).error, /switched off.*macros/);
 });
+
+test("update of an existing macro: icon and hotbar in one dialog, undo restores both", async () => {
+  Object.assign(macros[0], { command: "old()", type: "script", img: "icons/svg/d20.svg" });
+  resync();
+  slots()[1] = "other";
+  assert.match((await call("macro_update", { macro: "m1", img: "icons-mine/a.webp", slot: 1 })).error, /slot 1 holds/);
+  assert.match((await call("macro_update", { macro: "m1", hotbar: false, slot: 2 })).error, /hotbar: false/);
+  const dry = await call("macro_update", { macro: "m1", img: "icons-mine/a.webp", hotbar: true, dryRun: true });
+  assert.deepEqual(dry.img, { current: "icons/svg/d20.svg", new: "icons-mine/a.webp" }, JSON.stringify(dry));
+  assert.equal(dry.slot, 2);
+  assert.equal(dialog.shown.length, 0);
+  const done = await call("macro_update", { macro: "m1", img: "icons-mine/a.webp", slot: 1, replace: true });
+  assert.ok(done.undoId, JSON.stringify(done));
+  assert.equal(done.slot, 1);
+  assert.equal(done.replaced.id, "other");
+  assert.equal(dialog.shown.length, 1);
+  assert.ok(dialog.shown[0].includes("icons-mine/a.webp") && /slot <strong>1<\/strong>/.test(dialog.shown[0]));
+  assert.equal(macros[0].img, "icons-mine/a.webp");
+  assert.equal(slots()[1], "m1");
+  // moved since, or another Gamemaster: neither half is undone
+  slots()[1] = "third";
+  assert.match((await call("undo", { id: done.undoId })).error, /changed since/);
+  slots()[1] = "m1";
+  globalThis.game.user.id = "gm2";
+  assert.match((await call("undo", { id: done.undoId })).error, /another Gamemaster/);
+  globalThis.game.user.id = "gm1";
+  assert.equal(macros[0].img, "icons-mine/a.webp");
+  macros.push({ _id: "other", name: "O", type: "script", command: "o()" });
+  resync();
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.equal(dialog.shown.length, 2);
+  assert.equal(macros[0].img, "icons/svg/d20.svg");
+  assert.deepEqual(slots(), { 1: "other" });
+});
+
+test("update with only the hotbar: one dialog, undo frees the slot; already there does nothing", async () => {
+  Object.assign(macros[0], { command: "old()", type: "script" });
+  resync();
+  const done = await call("macro_update", { macro: "m1", hotbar: true });
+  assert.equal(done.slot, 1, JSON.stringify(done));
+  assert.equal(dialog.shown.length, 1);
+  assert.match((await call("macro_update", { macro: "m1", hotbar: true })).note, /already in hotbar slot 1/);
+  assert.equal(dialog.shown.length, 1);
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.deepEqual(slots(), {});
+});
+
+test("list: icon and the hotbar slots of Gamemaster accounts, kept current", async () => {
+  macros[0].img = "icons/svg/d20.svg";
+  resync();
+  h.world.apply({ type: "User", action: "update", operation: { recursive: false }, result: [{ _id: "gm", hotbar: { 7: "m1", 3: "m1", 4: "x" } }] });
+  h.world.apply({ type: "User", action: "create", operation: {}, result: [{ _id: "pl", name: "Ola", role: 1, hotbar: { 1: "m1" } }] });
+  const [row] = (await call("macro_list")).macros;
+  assert.equal(row.img, "icons/svg/d20.svg");
+  assert.deepEqual(row.hotbar, [{ user: "GM", slot: 3 }, { user: "GM", slot: 7 }]);
+  h.world.apply({ type: "User", action: "update", operation: { recursive: false }, result: [{ _id: "gm", hotbar: {} }] });
+  assert.deepEqual((await call("macro_list")).macros[0].hotbar, []);
+});

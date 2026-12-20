@@ -92,12 +92,16 @@ const preview = (would, next) => ({ would, name: next.name, type: next.type, lin
 const summary = (id, name) => ({ id, uuid: `Macro.${id}`, name });
 const undoStep = (step, id, more) => ({ kind: "macro_undo", step, id, confirm: true, ...more });
 
-async function change(ctx, id, next, verb) {
+/** One dialog for the macro and the hotbar slots that go with it; the caller then assigns the slots. */
+async function change(ctx, id, next, verb, slots = []) {
   const doc = existing(id);
   const before = content(doc);
-  const now = await agreeAbout(ctx, doc, verb, next, before);
-  const img = next.img !== undefined && next.img !== before.img ? { img: next.img } : {};
-  await now.update({ name: next.name, type: next.type, command: next.command, ...img });
+  const now = await agreeAbout(ctx, doc, verb, next, before, slots.map(slotRow).join(""));
+  unmoved(slots);
+  if (!same(before, next)) {
+    const img = next.img !== undefined && next.img !== before.img ? { img: next.img } : {};
+    await now.update({ name: next.name, type: next.type, command: next.command, ...img });
+  }
   return before;
 }
 
@@ -155,6 +159,16 @@ async function assign(changes) {
 
 const hotbarUndo = (id, changes) => undoStep("hotbar", id, { user: game.user.id, slots: changes });
 
+/** What an undo has to write to give the recorded slots back; refuses another user's bar and later edits. */
+function slotsBack(user, slots, force) {
+  if (user !== game.user.id) throw new Error("not undone: that was the hotbar of another Gamemaster; only they can have it restored, from their own tab");
+  const pending = slots.filter((c) => held(c.slot) !== c.before);
+  const moved = pending.filter((c) => held(c.slot) !== c.after);
+  if (!force && moved.length) throw new Error(`not undone, hotbar slot ${moved.map((c) => c.slot).join(", ")} changed since. Pass force: true to overwrite.`);
+  return pending.map((c) => ({ slot: c.slot, before: held(c.slot), after: c.before && find(c.before) ? c.before : null }))
+    .filter((c) => c.before !== c.after);
+}
+
 writes.macro_hotbar = async ({ id, action = "add", slot, replace, dryRun }, ctx) => {
   checkSlot(slot);
   const nothing = (note) => (dryRun ? { note } : { result: { note }, undo: null });
@@ -189,16 +203,9 @@ writes.macro_hotbar = async ({ id, action = "add", slot, replace, dryRun }, ctx)
 };
 
 async function undoHotbar({ user, slots, force, dryRun }, ctx) {
-  if (user !== game.user.id) throw new Error("not undone: that was the hotbar of another Gamemaster; only they can have it restored, from their own tab");
-  const pending = slots.filter((c) => held(c.slot) !== c.before);
-  const nothing = { note: "the hotbar already looks as before" };
-  if (!pending.length) return dryRun ? nothing : { result: nothing, undo: null };
-  const moved = pending.filter((c) => held(c.slot) !== c.after);
-  if (!force && moved.length) throw new Error(`not undone, hotbar slot ${moved.map((c) => c.slot).join(", ")} changed since. Pass force: true to overwrite.`);
-  const changes = pending.map((c) => ({ slot: c.slot, before: held(c.slot), after: c.before && find(c.before) ? c.before : null }))
-    .filter((c) => c.before !== c.after);
+  const changes = slotsBack(user, slots, force);
   if (!changes.length) {
-    const gone = { note: "the macro that was in the slot no longer exists, nothing to restore" };
+    const gone = { note: slots.every((c) => held(c.slot) === c.before) ? "the hotbar already looks as before" : "the macro that was in the slot no longer exists, nothing to restore" };
     return dryRun ? gone : { result: gone, undo: null };
   }
   if (dryRun) return { would: "restore hotbar", slots: changes };
@@ -248,10 +255,34 @@ writes.macro_update = async (data, ctx) => {
     img: data.img !== undefined ? await icon(data.img) : before.img,
   };
   check(next);
-  if (same(before, next)) return data.dryRun ? { note: "nothing needed to change" } : { result: { note: "nothing needed to change" }, undo: null };
-  if (data.dryRun) return preview("update", next);
-  await change(ctx, data.id, next, say("Zmień makro", "Change macro"));
-  return { result: summary(data.id, next.name), undo: undoStep("restore", data.id, { data: before, after: next }) };
+  const plan = data.hotbar ? place(data.id, data.slot, data.replace) : null;
+  const changes = plan && plan.before !== data.id ? [{ ...plan, after: data.id }] : [];
+  const replaced = changes.length && plan.before ? { replaced: occupant(plan.before) } : {};
+  const edited = !same(before, next);
+  const shown = { img: { current: before.img, new: next.img }, ...(plan ? { slot: plan.slot, ...replaced } : {}) };
+  if (!edited && !changes.length) {
+    const note = { note: `nothing needed to change${plan ? `, the macro is already in hotbar slot ${plan.slot}` : ""}` };
+    return data.dryRun ? { ...note, ...shown } : { result: note, undo: null };
+  }
+  if (data.dryRun) return { ...preview("update", next), ...shown };
+  await change(ctx, data.id, next, edited ? say("Zmień makro", "Change macro") : say("Dodaj na pasek makro", "Put on the hotbar macro"), changes);
+  const result = { ...summary(data.id, next.name), ...(plan ? { slot: plan.slot, hotbarOf: game.user.name, ...replaced } : {}) };
+  if (!edited) {
+    await assign(changes);
+    return { result, undo: hotbarUndo(data.id, changes) };
+  }
+  if (changes.length) {
+    // the macro is changed by now: a failure here must not lose its undo
+    try {
+      await assign(changes);
+    } catch (e) {
+      delete result.slot;
+      delete result.hotbarOf;
+      delete result.replaced;
+      result.hotbarError = e.message;
+    }
+  }
+  return { result, undo: undoStep("restore", data.id, { data: before, after: next, ...(changes.length ? { user: game.user.id, slots: changes } : {}) }) };
 };
 
 writes.macro_delete = async (data, ctx) => {
@@ -309,7 +340,10 @@ writes.macro_undo = async ({ step, id, data, after, user, slots, force, dryRun }
     return { result: summary(id, current.name), undo: null };
   }
   check(data);
-  if (dryRun) return preview("update", data);
-  await change(ctx, id, data, `${verb} ${say("przywróć poprzedni kod makra", "restore the previous code of macro")}`);
+  // an update that also used the hotbar: both go back, after one dialog
+  const back = slots ? slotsBack(user, slots, force) : [];
+  if (dryRun) return { ...preview("update", data), img: { current: current.img, new: data.img ?? current.img }, ...(back.length ? { slots: back } : {}) };
+  await change(ctx, id, data, `${verb} ${say("przywróć poprzedni kod makra", "restore the previous code of macro")}`, back);
+  await assign(back);
   return { result: summary(id, data.name), undo: null };
 };
