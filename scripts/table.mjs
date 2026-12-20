@@ -95,14 +95,15 @@ async function linkedDocuments(table, results) {
   const refs = results.flatMap((r) => (r.documentUuid ? [[r.documentUuid, r]] : []));
   for (const source of [table, ...results]) {
     for (const [, kind, ref] of String(source.description ?? "").matchAll(/@(UUID|Embed|Actor|Item|Scene|JournalEntry|Macro|RollTable|Compendium)\[([^\]\s#]+)/g)) {
-      refs.push([kind === "UUID" || kind === "Embed" ? ref : `${kind}.${ref}`, source]);
+      refs.push([kind === "UUID" || kind === "Embed" ? ref : `${kind}.${ref}`, source, kind === "Embed"]);
     }
   }
   const found = new Map();
-  for (const [uuid, relative] of refs) {
+  for (const [uuid, relative, embed] of refs) {
     let doc = null;
     try { doc = await fromUuid(uuid, { relative }); } catch {}
-    found.set(doc?.uuid ?? uuid, { uuid, doc });
+    const key = doc?.uuid ?? uuid;
+    found.set(key, { uuid, doc, embedded: embed || !!found.get(key)?.embedded });
   }
   return [...found.values()];
 }
@@ -139,11 +140,15 @@ writes.table_draw = async (data, ctx) => {
     // the card shows the table, the tables the results come from and whatever is linked
     const may = (doc, u) => (doc.documentName && doc.documentName !== "RollTable" ? sees(doc, u) : doc.testUserPermission(u, "OBSERVER"));
     const sources = new Set([table, ...results.map((r) => r.parent)]);
+    // an @Embed puts the text itself into the card, not only a link
+    const embedded = new Set(linked.flatMap((l) => (l.embedded && l.doc ? [l.doc] : [])));
     const secret = [...new Set([...sources, ...linked.flatMap((l) => l.doc ?? [])])].flatMap((doc) => {
       const without = players.filter((u) => !may(doc, u));
       if (!without.length) return [];
-      return [warning(t(`These players have no permission to "${doc.name}", they will see its name${sources.has(doc) ? " and the result" : ""}: ${names(without)}`,
-        `Ci gracze nie mają uprawnień do „${doc.name}”, a zobaczą jego nazwę${sources.has(doc) ? " i wynik" : ""}: ${names(without)}`))];
+      const also = embedded.has(doc) ? [" and its CONTENTS (embedded in the card)", " i jego TREŚĆ (osadzoną w karcie)"]
+        : sources.has(doc) ? [" and the result", " i wynik"] : ["", ""];
+      return [warning(t(`These players have no permission to "${doc.name}", they will see its name${also[0]}: ${names(without)}`,
+        `Ci gracze nie mają uprawnień do „${doc.name}”, a zobaczą jego nazwę${also[1]}: ${names(without)}`))];
     });
     await confirmed(ctx, t("Claude wants to post a table draw", "Claude chce pokazać losowanie z tabeli"), [
       row(t("Table", "Tabela"), table.name),

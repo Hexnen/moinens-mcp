@@ -22,7 +22,9 @@ let handlers, BaseScene, updates, missing;
 if (installed) {
   await import(pathToFileURL(join(app, "common/server.mjs")).href);
   const base = globalThis.foundry;
-  globalThis.foundry = { ...base, utils: { ...base.utils, srcExists: async (src) => !missing.has(src) } };
+  // the Gamemaster's file browser: every asked file is there, except the missing ones
+  const browse = async (_source, dir) => ({ files: ["a.webp", "b.webp", "a.exe", "nope.webp"].map((f) => `${dir}/${f}`).filter((f) => !missing.has(f)) });
+  globalThis.foundry = { ...base, applications: { apps: { FilePicker: { implementation: { browse } } } } };
   globalThis.logger ??= console;
   globalThis.CONFIG = Object.fromEntries(Object.entries(base.documents).filter(([k]) => k.startsWith("Base"))
     .map(([k, v]) => [k.slice(4), { documentClass: v }]));
@@ -166,6 +168,8 @@ run("bad values are refused before anything happens", async () => {
     [{ "level.background.src": "maps/nope.webp" }, /no file/],
     [{ "level.background.src": "maps/a.exe" }, /extension/],
     [{ active: true }, /not a scene setting/],
+    ...["//x.y/a.webp", "\\\\x\\a.webp", "/ //x.y/a.webp", "https://x.y/a.webp", "maps/%2e%2e/a.webp"]
+      .map((src) => [{ "level.background.src": src }, /only a file path/]),
     [{ "tokens": [] }, /not a scene setting/],
     [{ "flags.off.x": 1 }, /active module/],
     [{ "flags.on.apiKey": "x" }, /cannot be written/],

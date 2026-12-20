@@ -318,6 +318,7 @@ export function createBridge(page) {
 
   async function confirm(data, user) {
     editsOn();
+    admin.assertAllowed(data); // switched off while this waited in the queue: ask nothing
     const asked = JSON.stringify(data.ops); // before prepare, which fills in the ops
     const ops = await prepare(data.ops ?? []);
     const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
@@ -341,7 +342,8 @@ export function createBridge(page) {
     admin.assertAllowed(data);
     let done = 0;
     try {
-      for (const op of ops) { await apply(op); done++; }
+      // the emergency stop also ends a request that is already being written
+      for (const op of ops) { admin.assertAllowed(data); await apply(op); done++; }
     } catch (e) {
       throw new Error(`${e.message} (${done} of ${ops.length} operations were applied)`);
     }
@@ -400,7 +402,7 @@ export function createBridge(page) {
         editsOn();
         const ctx = context(data, user, deadline);
         if (data.dryRun) return extra(data, ctx);
-        inTime(deadline);
+        ctx.inTime(); // the stop or an area may have been switched off while this waited in the queue
         return extra(data, ctx);
       }));
       queue = result.catch(() => {});

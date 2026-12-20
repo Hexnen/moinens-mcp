@@ -296,3 +296,12 @@ test("undo does not start a second track next to one the Gamemaster started", as
   await call("undo", { id: stopped.undoId, force: true });
   assert.deepEqual(sounds.map((s) => s.playing), [true, false]);
 });
+
+test("an embedded hidden document: the Gamemaster is told that its contents get posted", async () => {
+  const { call, state, table, docs, document } = await make();
+  docs["Actor.a2"] = document({ name: "Spy", documentName: "Actor", uuid: "Actor.a2" }, []);
+  table.description = "@Embed[Actor.a2] and @UUID[Actor.a2]";
+  state.answer = false;
+  await call("table_draw", { table: "Loot", chat: "public" });
+  assert.match(state.dialogs[0].rows, /„Spy”, a zobaczą jego nazwę i jego TREŚĆ/);
+});

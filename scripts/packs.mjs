@@ -190,6 +190,10 @@ writes.pack_delete = async (data, ctx) => {
     packLine(pack), undoLine(!!undo), `${say("Wpisy", "Entries")}: ${index.length}`, ...index.map((e) => e.name),
   ], pack);
   if (seen) await unchangedSince(seen, () => pack.getDocuments());
+  // macro compendiums keep no copy: at least nothing may be in them that the dialog did not list
+  else if (list(await pack.getIndex()).some((e) => !index.some((known) => known._id === e._id))) {
+    throw new Error("the documents changed while the dialog was open, nothing was changed");
+  }
   const id = pack.collection;
   // deleteCompendium refuses a locked pack; if it fails, the lock is put back
   await unlocked(pack, () => pack.deleteCompendium());

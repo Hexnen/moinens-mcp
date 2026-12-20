@@ -33,6 +33,7 @@ export class World {
   #dirtyPackFolders = new Set();
   #refreshing = Promise.resolve();
   #dumpRetryMs;
+  #settingKeys = new Map(); // id -> key: the broadcast of a changed setting does not name it
 
   constructor(config, { connect = login, log = () => {}, dumpRetryMs = 1000 } = {}) {
     this.#dumpRetryMs = dumpRetryMs;
@@ -131,6 +132,8 @@ export class World {
 
   #ingest(dump, { userId, status }) {
     this.redactor.learnFromSettings(dump.settings);
+    for (const s of dump.settings ?? []) this.#settingKeys.set(s._id, s.key);
+    this.worldId = dump.world.id; // stays known after a disconnect
     for (const [type, key] of Object.entries(COLLECTIONS)) {
       this.docs.set(type, new Map((dump[key] ?? []).map((d) => [d._id, this.redactor.data(d)])));
     }
@@ -222,8 +225,11 @@ export class World {
     if (type === "User") return this.#applyUsers(action, result);
     // a key saved after we connected must be recognised too
     if (type === "Setting") {
-      this.redactor.learnFromSettings(result.filter((s) => s?.key));
-      return this.#applyModuleSwitches(result);
+      if (action === "delete") return;
+      const settings = result.map((s) => ({ ...s, key: s?.key ?? this.#settingKeys.get(s?._id) })).filter((s) => s.key);
+      for (const s of settings) this.#settingKeys.set(s._id, s.key);
+      this.redactor.learnFromSettings(settings);
+      return this.#applyModuleSwitches(settings);
     }
     if (operation.pack) {
       this.#dirtyPacks.add(operation.pack);

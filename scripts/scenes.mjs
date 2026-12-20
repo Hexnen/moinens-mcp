@@ -3,6 +3,8 @@
 // { result, undo } where undo is the data of a later write that reverses it (or null).
 // ctx: { user, confirm(title, rows, ms) -> boolean, inTime() }; rows are HTML list items, escape them.
 
+import { fileExists, localPath } from "./files.mjs";
+
 const ID = "moinens-mcp";
 
 const under = (prefix, keys) => keys.split(" ").map((k) => `${prefix}.${k}`);
@@ -126,8 +128,10 @@ async function checkReferences(scene, wanted, restoring) {
 
   if (restoring) return;
   for (const [path, src] of wanted) {
-    if (!path.endsWith(".src") || !src || /^(https?:|data:|#)/i.test(src)) continue;
-    if (await foundry.utils.srcExists?.(src) === false) fail(path, `no file at "${src}"`);
+    if (!path.endsWith(".src") || !src) continue;
+    // an outside address would make the browser of everybody on the scene call it
+    const clean = localPath(src) ?? fail(path, "only a file path of this Foundry server, not an address");
+    if (!await fileExists(clean)) fail(path, `no file at "${src}"`);
   }
 }
 

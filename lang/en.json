@@ -32,7 +32,7 @@
   "MOINENSMCP.Admin.Clear": "Clear the log",
   "MOINENSMCP.Admin.SaveFailed": "Could not save",
   "MOINENSMCP.AllowEdits.Name": "Allow Claude to change the world",
-  "MOINENSMCP.AllowEdits.Hint": "Off: read-only. On: the moinens-mcp server may create and edit actors and journals. Deleting always asks a Gamemaster first.",
+  "MOINENSMCP.AllowEdits.Hint": "Off: read-only. On: the moinens-mcp server may change the world (actors, journals, scenes, compendiums, settings, the table; the areas are chosen in the bridge window). Deleting and what players see asks a Gamemaster first.",
   "MOINENSMCP.Accounts.Name": "Accounts allowed to use the bridge",
   "MOINENSMCP.Accounts.Hint": "User names or ids of the MCP server's account, comma separated. Only Assistant GM or Gamemaster accounts count.",
   "MOINENSMCP.Confirm.Title": "Claude wants to delete",

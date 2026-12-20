@@ -32,7 +32,7 @@
   "MOINENSMCP.Admin.Clear": "Wyczyść dziennik",
   "MOINENSMCP.Admin.SaveFailed": "Nie udało się zapisać",
   "MOINENSMCP.AllowEdits.Name": "Pozwól Claude zmieniać świat",
-  "MOINENSMCP.AllowEdits.Hint": "Wyłączone: tylko odczyt. Włączone: serwer moinens-mcp może tworzyć i edytować aktorów i dzienniki. Usuwanie zawsze pyta najpierw MG.",
+  "MOINENSMCP.AllowEdits.Hint": "Wyłączone: tylko odczyt. Włączone: serwer moinens-mcp może zmieniać świat (aktorów, dzienniki, sceny, kompendia, ustawienia, stół; obszary wybierasz w oknie mostka). O usuwanie i o to, co zobaczą gracze, najpierw pyta MG.",
   "MOINENSMCP.Accounts.Name": "Konta, które mogą używać mostka",
   "MOINENSMCP.Accounts.Hint": "Nazwy lub identyfikatory konta serwera MCP, po przecinku. Liczą się tylko konta Asystenta MG i Mistrza Gry.",
   "MOINENSMCP.Confirm.Title": "Claude chce usunąć",

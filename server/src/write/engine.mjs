@@ -27,7 +27,8 @@ export class Writer {
   }
 
   get scope() {
-    return `${this.config.name}--${this.world.info.world.id}`;
+    // the connection can drop while a change is under way, and what became of it still has to be recorded
+    return `${this.config.name}--${this.world.info?.world.id ?? this.world.worldId}`;
   }
 
   async assertAllowed() {
@@ -82,9 +83,17 @@ export class Writer {
       const [type, id] = key.split(".");
       const name = (now ?? old).name;
       if (!old || !now) changes.push({ document: type, id, name, change: old ? "deleted" : "created" });
-      else changes.push({ document: type, id, name, change: "updated", fields: diff(old, now) });
+      else changes.push({ document: type, id, name, change: "updated", fields: diff(old, now).map((f) => ({ path: f.path, before: this.#shown(f.path, f.before), after: this.#shown(f.path, f.after) })) });
     }
     return changes;
+  }
+
+  /** A value of a report, hidden when its path names a credential: the outgoing filter only sees "before", "after"... */
+  #shown(path, value) {
+    const keys = path.split(".").filter(Boolean);
+    let out = this.world.redactor.data(keys.reduceRight((inner, key) => ({ [key]: inner }), value));
+    for (const key of keys) out = out?.[key];
+    return out;
   }
 
   #serial(job) {
@@ -320,7 +329,14 @@ export class Writer {
       error = e;
     }
 
-    const after = await this.#snapshot(refs);
+    let after;
+    try {
+      after = await this.#snapshot(refs);
+    } catch (e) {
+      // sent, but the result cannot be read back: the entry stays without "after", as for a change never answered
+      this.history.save(this.scope, { ...entry, status: "unknown" });
+      throw new WriteError(`${(error ?? e).message}. The change may have been made, check before retrying (undo id ${entry.id}).`);
+    }
     const unknown = error?.code === "no-answer" || error?.code === "unreachable";
     // without an answer the change may still be on its way: leave "after" open, undo then takes what it finds
     if (!unknown) for (const [i, r] of refs.entries()) entry.targets[i].after = after.get(rootKey(r));
@@ -334,7 +350,7 @@ export class Writer {
       if (unknown) throw new WriteError(`${error.message}. Nothing has changed so far, but it may still happen: check before retrying (undo id ${entry.id}).`);
       throw new WriteError(error.message);
     }
-    const differs = differences(ops, after);
+    const differs = differences(ops, after).map((d) => ({ path: d.path, asked: this.#shown(d.path, d.asked), stored: this.#shown(d.path, d.stored) }));
     return {
       ok: !error,
       ...(error ? { error: error.message, warning: "only part may have been applied; see changes" } : {}),

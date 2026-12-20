@@ -210,7 +210,11 @@ async function save(key, value) {
 }
 
 export const setEdits = (on) => save("allowEdits", on);
-export const setArea = (area, on) => (AREAS.includes(area) ? save("areas", { ...areaStates(), [area]: !!on }) : undefined);
+// one save after another: each starts from what the one before stored, or a quick second click would undo the first
+let areaSaves = Promise.resolve();
+export const setArea = (area, on) => (AREAS.includes(area)
+  ? (areaSaves = areaSaves.then(() => save("areas", { ...areaStates(), [area]: !!on })))
+  : undefined);
 
 function windowClass() {
   return class BridgeControl extends foundry.applications.api.ApplicationV2 {

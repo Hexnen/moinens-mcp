@@ -118,7 +118,12 @@ function rootChange(world, type, changes, made) {
   delete next._id;
   if (next.folder !== undefined) {
     const key = fold(next.folder ?? "");
-    if (!made.has(key)) made.set(key, folderTarget(world, type, next.folder, made.create));
+    if (!made.has(key)) {
+      const target = folderTarget(made.world, type, next.folder, made.create);
+      // the next path may share a parent with this one: it must be found, not made again
+      for (const op of target.ops) made.world.docs.get("Folder").set(op.id, { _id: op.id, ...op.data });
+      made.set(key, target);
+    }
     next.folder = made.get(key).id;
   }
   return next;
@@ -264,7 +269,8 @@ export const DOCUMENT_TOOLS = [
         capped(targets, a.type);
         if (new Set(targets.map((t) => t.doc._id)).size !== targets.length) throw new ToolError("a document is listed twice in updates");
       } else targets = selection(world, a.type, a).map((doc) => ({ doc, changes: shared }));
-      const made = Object.assign(new Map(), { create: a.createFolder });
+      const view = { docs: new Map(world.docs).set("Folder", new Map(world.docs.get("Folder"))) };
+      const made = Object.assign(new Map(), { create: a.createFolder, world: view });
       const updates = targets.map(({ doc, changes }) => {
         const next = rootChange(world, a.type, changes, made);
         if (!Object.keys(next).length) throw new ToolError(`no changes for "${doc.name}"`);
