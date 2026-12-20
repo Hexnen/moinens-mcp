@@ -143,3 +143,40 @@ test("bridge_status asks the Gamemaster's tab", async () => {
   assert.equal(value.areas.scenes, false);
   assert.equal(value.areas.chat, true);
 });
+
+test("reads: default on, enforced for bridge requests and dry runs", async () => {
+  const call = guarded();
+  assert.ok(admin.AREAS.every((a) => admin.readAllowed(a)));
+  assert.equal(admin.readAllowed("nonsense"), false);
+  await admin.setRead("settings", false);
+  assert.equal(settings.areas.settings, false);
+  assert.equal(admin.readAllowed("settings"), false);
+  await assert.rejects(call({ kind: "settings" }), /switched off reading in this area: settings/);
+  await assert.rejects(call({ kind: "configure", requestId: "r", dryRun: true }), /reading/);
+  await assert.rejects(call({ kind: "teleport" }), /reading is limited/);
+  await call({ kind: "ping" });
+  await call({ kind: "admin_status" });
+  await call({ kind: "combat_list" });
+  await admin.setArea("settings", true);
+  assert.equal(admin.readAllowed("settings"), true);
+  await admin.setRead("console", false);
+  await assert.rejects(call({ kind: "console_read" }), /console/);
+});
+
+test("presets: applied, recognised, custom otherwise; the stop stays", async () => {
+  admin.registerAdmin();
+  const selected = () => /<option value="(\w+)" selected/.exec(admin.windowHTML())[1];
+  assert.equal(selected(), "standard");
+  settings.allowEdits = false;
+  for (const id of ["off", "readonly", "game", "prep", "full"]) {
+    await admin.applyPreset(id);
+    assert.equal(selected(), id);
+  }
+  assert.equal(settings.allowEdits, false);
+  assert.equal(admin.areaStates().macros, true);
+  await admin.applyPreset("off");
+  assert.equal(admin.readAllowed("actors"), false);
+  await admin.setRead("actors", true);
+  assert.equal(selected(), "custom");
+  assert.doesNotMatch(admin.windowHTML(), /data-area="console"/);
+});

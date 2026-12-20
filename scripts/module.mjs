@@ -1,3 +1,4 @@
+import "./console.mjs"; // first: the console is captured from here on
 import { sync } from "./shared/sync/index.mjs";
 import { createBridge, QUERY } from "./bridge.mjs";
 import { guardCalls, refresh, registerAdmin } from "./admin.mjs";

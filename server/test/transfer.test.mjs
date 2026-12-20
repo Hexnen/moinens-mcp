@@ -67,8 +67,8 @@ test("world_push refuses without the switch, and needs no running world", async 
 test("uploads are refused without the write switch and from outside the files folder", async () => {
   const filesDir = folder();
   mkdirSync(join(filesDir, "a"));
-  const denied = { config: { filesDir }, writer: { assertAllowed: async () => { throw new Error("read-only: nope"); } } };
+  const denied = { setting: async () => undefined, config: { filesDir }, writer: { assertAllowed: async () => { throw new Error("read-only: nope"); } } };
   assert.match(await run("files_upload", denied, { from: "a", to: "worlds/w" }), /read-only/);
-  const allowed = { config: { filesDir }, writer: { assertAllowed: async () => {} } };
+  const allowed = { setting: async () => undefined, config: { filesDir }, writer: { assertAllowed: async () => {} } };
   assert.match(await run("files_upload", allowed, { from: "../config.json", to: "worlds/w" }), /outside the files folder/);
 });

@@ -46,10 +46,21 @@ function describe(s) {
   return out;
 }
 
-/** Without a module or search text: how many settings each module has. */
-export function listSettings({ module, search, offset = 0, limit = 60 } = {}) {
+/** The registered keybindings with their default keys (not the user's own assignments). */
+const keybindingList = () => [...game.keybindings.actions.entries()].map(([id, a]) => ({
+  id, name: text(a.name), editable: plain(a.editable ?? []), uneditable: plain(a.uneditable ?? []), restricted: !!a.restricted,
+}));
+
+/** One broken definition must not hide all the others. */
+const describeOrNot = (s) => {
+  try { return describe(s); } catch (e) { return { module: s.namespace, key: s.key, unreadable: String(e.message ?? e) }; }
+};
+
+/** Without a module or search text: how many settings each module has (with `all`: every setting). */
+export function listSettings({ module, search, offset = 0, limit = 60, all: everything = false, keybindings = false } = {}) {
+  if (keybindings) return { keybindings: keybindingList() };
   const all = [...game.settings.settings.values()];
-  if (!module && !search) {
+  if (!module && !search && !everything) {
     const counts = {};
     for (const s of all) counts[s.namespace] = (counts[s.namespace] ?? 0) + 1;
     return { modules: counts };
@@ -57,7 +68,7 @@ export function listSettings({ module, search, offset = 0, limit = 60 } = {}) {
   const needle = String(search ?? "").toLowerCase();
   const hits = all.filter((s) => (!module || s.namespace === module)
     && (!needle || [s.namespace, s.key, text(s.name), text(s.hint)].join(" ").toLowerCase().includes(needle)));
-  return { total: hits.length, offset, settings: hits.slice(offset, offset + limit).map(describe) };
+  return { total: hits.length, offset, settings: hits.slice(offset, offset + limit).map(describeOrNot) };
 }
 
 function validate(s, value) {

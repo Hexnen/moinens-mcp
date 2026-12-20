@@ -188,9 +188,29 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
 
 ## Panel mostka
 
-Ustawienia modułu → okno mostka: wyłącznik awaryjny, obszary, które Claude może zmieniać, i dziennik
-wywołań. `bridge_status` pokazuje to Claude, ale nie może tego zmienić. Obszary nie obejmują
-wysyłania plików ani `world_push`.
+Ustawienia modułu → okno mostka: wyłącznik awaryjny, tabela obszarów z kolumnami „Odczyt” i „Edycja”,
+presety i dziennik wywołań. Edycja obejmuje odczyt. Domyślnie wszystko można czytać i zmieniać poza
+makrami (ich edycja jest wyłączona). `bridge_status` pokazuje to Claude, ale nie może tego zmienić.
+
+| preset | odczyt | edycja |
+|---|---|---|
+| Wyłączony | nic | nic |
+| Tylko odczyt | wszystko | nic |
+| Prowadzenie gry | wszystko | aktorzy, dzienniki, sceny, czat, walka, stół, akcje modułów |
+| Przygotowanie | wszystko | aktorzy, dzienniki, inne dokumenty, kompendia, sceny, pliki |
+| Domyślny | wszystko | wszystko poza makrami |
+| Pełny dostęp (dev) | wszystko | wszystko, **również makra** |
+
+„Własny” pojawia się, gdy zaznaczenia nie pasują do żadnego presetu. Preset nie zdejmuje zatrzymania
+awaryjnego.
+
+- **Ograniczenia odczytu stosują serwer MCP i mostek, a nie uprawnienia Foundry.** Konto MCP nadal
+  dostaje z Foundry cały świat; limit pilnuje tego, co serwer pokazuje Claude. Nie chroni przed innym
+  programem używającym tego konta.
+- Jeden obszar może pokazywać nazwy lub szczegóły z innego (np. walka pokazuje zdrowie uczestników).
+- `status` i `bridge_status` działają zawsze; `status` i `history` pomijają wyłączone obszary.
+- `world_pull` kopiuje cały świat, więc wymaga odczytu wszystkich obszarów z danymi i plikami.
+  `world_push` działa bez uruchomionego świata, więc tabela go nie obejmuje (tylko `allowWorldPush`).
 
 ## Akcje modułów
 
@@ -215,6 +235,20 @@ kartą MG). Makro to kod, który działa z uprawnieniami klikającego, dlatego:
 Czytaj cały kod, zanim zatwierdzisz. Na przeczytanie jest najwyżej 45 sekund (`confirmSeconds`); po tym
 czasie okno się zamyka i nic się nie zmienia.
 
+## Konsola przeglądarki (dla twórców modułów)
+
+`console_read` czyta konsolę karty MG: `console.error/warn/info/log/debug`, nieobsłużone błędy,
+odrzucone obietnice i pliki, które się nie wczytały. Filtry: poziom, moduł (zgadywany ze stosu), tekst,
+`since`, limit. `mark: true` zwraca znacznik: odtwórz błąd i czytaj od niego przez `since`.
+
+- Zbierane od wczytania mostka w tej karcie; po F5 od nowa. Trzymane w pamięci (do 500 błędów
+  i ostrzeżeń oraz 1000 pozostałych wpisów).
+- Odczyt można wyłączyć w panelu mostka (obszar „Konsola”).
+- Klucze, hasła, ciasteczka, id sesji i adresy `data:` są zasłaniane w przeglądarce i drugi raz
+  w serwerze, ale rozpoznawane po wzorcach: nie loguj sekretów.
+- Narzędzia przeglądarki pokazują `console.mjs` jako miejsce wywołania. Dodaj ten plik do listy
+  ignorowanych (DevTools → Settings → Ignore list), a zobaczysz właściwe.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).
@@ -230,6 +264,22 @@ Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 osta
 - Klucze, tokeny i hasła są filtrowane z odpowiedzi, ale filtr rozpoznaje je po wzorcach.
   Nie trzymaj sekretów w dziennikach.
 - Folder historii zawiera niefiltrowaną treść dokumentów. Nie udostępniaj go.
+
+## Dla twórców modułów: co zmieniło się po aktualizacji
+
+- `devwatch_snapshot`: zapisuje pod nazwą wersje Foundry, systemu i modułów, ich manifesty, definicje
+  i wartości ustawień oraz skróty klawiszowe. Ustawienia wymagają otwartej karty MG; bez niej migawka
+  powstaje bez nich i mówi o tym.
+- `devwatch_compare`: porównuje dwie migawki albo migawkę ze stanem teraz (moduły dodane, usunięte,
+  zaktualizowane, włączone, wyłączone; ustawienia dodane, usunięte, ze zmienioną definicją, wartością
+  domyślną lub wartością).
+- `devwatch_report`: moduły niesprawdzone dla tej wersji Foundry, przekroczone maksimum, brakujące lub
+  przestarzałe wymagane moduły, zły system, konflikty.
+- `devwatch_list`: lista migawek.
+
+Migawki leżą w `~/.moinens-mcp/history/_devwatch/`, bez kluczy i haseł. Gdy któreś z narzędzi
+`devwatch_*` zauważy inne wersje niż w ostatniej migawce, samo zapisuje nową (20 ostatnich
+automatycznych). Ustawienia „dla tej przeglądarki” pochodzą z karty MG, która odpowiedziała.
 
 ## Ograniczenia
 
