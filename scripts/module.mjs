@@ -1,6 +1,6 @@
 import { sync } from "./shared/sync/index.mjs";
 import { createBridge, QUERY } from "./bridge.mjs";
-import { guardCalls, registerAdmin } from "./admin.mjs";
+import { guardCalls, refresh, registerAdmin } from "./admin.mjs";
 
 const ID = "moinens-mcp";
 
@@ -8,7 +8,7 @@ Hooks.once("init", () => {
   const { BooleanField, StringField } = foundry.data.fields;
   game.settings.register(ID, "allowEdits", {
     name: "MOINENSMCP.AllowEdits.Name", hint: "MOINENSMCP.AllowEdits.Hint",
-    scope: "world", config: true, type: new BooleanField({ initial: false }),
+    scope: "world", config: true, type: new BooleanField({ initial: false }), onChange: refresh,
   });
   game.settings.register(ID, "allowedAccounts", {
     name: "MOINENSMCP.Accounts.Name", hint: "MOINENSMCP.Accounts.Hint",
@@ -17,5 +17,5 @@ Hooks.once("init", () => {
   // one executor per user: every tab of the queried user gets the query, only the acting one answers
   const { page } = sync(ID);
   registerAdmin();
-  CONFIG.queries[QUERY] = guardCalls(createBridge(page));
+  CONFIG.queries[QUERY] = guardCalls(createBridge(page), page);
 });

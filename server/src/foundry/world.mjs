@@ -30,6 +30,7 @@ export class World {
   #closed = false;
   #dirty = new Map();       // type -> Set of ids to re-read
   #dirtyPacks = new Set();
+  #dirtyPackFolders = new Set();
   #refreshing = Promise.resolve();
   #dumpRetryMs;
 
@@ -76,6 +77,7 @@ export class World {
       this.#sessionId = session.sessionId;
       this.#dirty.clear();
       this.#dirtyPacks.clear();
+      this.#dirtyPackFolders.clear();
       this.#listen(socket); // before "world", so changes made during the dump are not lost
       const dump = await this.#dump(socket);
       this.#ingest(dump, session);
@@ -133,13 +135,8 @@ export class World {
       this.docs.set(type, new Map((dump[key] ?? []).map((d) => [d._id, this.redactor.data(d)])));
     }
     this.packs = new Map((dump.packs ?? []).map((p) => {
-      const id = p.id ?? `${p.packageName}.${p.name}`;
-      return [id, {
-        id, type: p.type, label: p.label, system: p.system,
-        package: p.packageName, packageType: p.packageType,
-        index: new Map((p.index ?? []).map((e) => [e._id, this.redactor.data(e)])),
-        folders: this.redactor.data(p.folders ?? []),
-      }];
+      const pack = this.#pack(p);
+      return [pack.id, pack];
     }));
     const active = new Set(dump.activeUsers ?? []);
     this.users = new Map((dump.users ?? []).map((u) => [u._id, { id: u._id, name: u.name, role: u.role, active: active.has(u._id) }]));
@@ -159,6 +156,48 @@ export class World {
     };
   }
 
+  /** A compendium as described by the world dump and by the answer to "create compendium". */
+  #pack(p) {
+    return {
+      id: p.id ?? `${p.packageName}.${p.name}`, type: p.type, label: p.label, system: p.system,
+      package: p.packageName, packageType: p.packageType, ownership: p.ownership,
+      index: new Map((p.index ?? []).map((e) => [e._id, this.redactor.data(e)])),
+      folders: this.redactor.data(p.folders ?? []),
+    };
+  }
+
+  /** The broadcast of somebody creating or deleting a compendium (handled without reconnecting:
+   *  a request to the Gamemaster's browser may be waiting for its answer on this socket). */
+  #applyCompendium(response) {
+    const { request: asked, result, error } = response ?? {};
+    if (error) return true;
+    if (asked?.action === "create" && result?.type) {
+      const pack = this.#pack(result);
+      this.packs.set(pack.id, pack);
+    } else if (asked?.action === "delete" && typeof result === "string") this.packRemoved(result);
+    else if (asked?.action !== "migrate") return false;
+    return true;
+  }
+
+  /** Re-read the entries (and folders) of a compendium on the next read. */
+  packChanged(id) {
+    if (!this.packs.has(id)) return;
+    this.#dirtyPacks.add(id);
+    this.#dirtyPackFolders.add(id);
+  }
+
+  /** A compendium we know was made, in case its broadcast was missed. */
+  packCreated(id, type, label) {
+    if (!this.packs.has(id)) this.packs.set(id, this.#pack({ id, type, label, packageName: "world", packageType: "world" }));
+    this.packChanged(id);
+  }
+
+  packRemoved(id) {
+    this.packs.delete(id);
+    this.#dirtyPacks.delete(id);
+    this.#dirtyPackFolders.delete(id);
+  }
+
   #listen(socket) {
     socket.on("disconnect", (reason) => this.#lost(socket, reason));
     socket.on("shutdown", () => this.#lost(socket, "world shut down"));
@@ -166,7 +205,7 @@ export class World {
     socket.on("modifyDocumentBatch", (batch) => batch?.results?.forEach((r) => this.apply(r)));
     // new or removed compendium, or modules changed: reload everything on the next read
     const reload = () => { if (this.#socket === socket && this.info) this.#drop(); };
-    socket.on("manageCompendium", reload);
+    socket.on("manageCompendium", (response) => { if (!this.#applyCompendium(response)) reload(); });
     socket.on("reload", reload);
     socket.on("userActivity", (id, data = {}) => {
       const user = this.users.get(id);
@@ -188,6 +227,7 @@ export class World {
     }
     if (operation.pack) {
       this.#dirtyPacks.add(operation.pack);
+      if (type === "Folder") this.#dirtyPackFolders.add(operation.pack);
       return;
     }
     if (operation.parentUuid) { // embedded: re-read the top-level document
@@ -280,6 +320,17 @@ export class World {
         throw e;
       }
       pack.index = new Map(index.map((e) => [e._id, this.redactor.data(e)]));
+    }
+    for (const packId of [...this.#dirtyPackFolders]) {
+      this.#dirtyPackFolders.delete(packId);
+      const pack = this.packs.get(packId);
+      if (!pack) continue;
+      try {
+        pack.folders = this.redactor.data(await this.#get("Folder", { pack: packId, query: {} }));
+      } catch (e) {
+        this.#dirtyPackFolders.add(packId);
+        throw e;
+      }
     }
   }
 

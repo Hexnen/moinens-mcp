@@ -136,6 +136,22 @@ odpowiada serwerowi.
   `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
   cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
 
+## Pozostałe dokumenty i kompendia
+
+- `doc_create`, `doc_update`, `doc_move`, `doc_duplicate`, `doc_delete`, `bulk_update`, `bulk_delete`
+  (najwyżej 100 naraz): przedmioty, tabele, playlisty, karty, sceny i foldery. MG zatwierdza każde
+  usunięcie, każdą zmianę masową i to, co gracze zobaczą od razu. Nie da się usunąć aktywnej sceny,
+  grającej playlisty ani niepustego folderu.
+- `pack_*`: kompendia świata (tworzenie, dodawanie, import, edycja, usuwanie, zmiana nazwy, blokada).
+  Zmiana nazwy to kopia pod nowym id, więc stare linki przestają działać. Cofnięcie jest zapisywane
+  tylko do 4 MB danych na operację.
+
+## Panel mostka
+
+Ustawienia modułu → okno mostka: wyłącznik awaryjny, obszary, które Claude może zmieniać, i dziennik
+wywołań. `bridge_status` pokazuje to Claude, ale nie może tego zmienić. Obszary nie obejmują
+wysyłania plików ani `world_push`.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).
@@ -154,9 +170,9 @@ Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 osta
 
 ## Ograniczenia
 
-- W działającym świecie zmieniać można tylko aktorów i dzienniki (oraz ich foldery).
+- W działającym świecie nie można tworzyć ani zmieniać makr, użytkowników ani flag uruchamiających kod.
 - Widać wartości zapisane, bez tych, które system wylicza w przeglądarce.
-- Kompendia przeszukiwane są po nazwach i nigdy nie są zapisywane.
+- Kompendia przeszukiwane są po nazwach. Zapisywać można tylko kompendia świata.
 - Strony w Markdown można tylko zastąpić w całości.
 - Strony z czymś, co wygląda na sekret, nie przyjmują zamiany fragmentu, tylko dopisywanie.
 

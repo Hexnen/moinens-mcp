@@ -1,5 +1,5 @@
-// The GM-client executor: actor and journal writes here; settings, scenes, chat and combat in their own files.
-import { isAllowed, checkOp, checkFields, checkTemplate, expand } from "./guard.mjs";
+// The GM-client executor: document writes here; settings, scene settings, chat and combat in their own files.
+import { isAllowed, checkOp, checkFields, checkTemplate, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode } from "./guard.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
 import * as combat from "./combat.mjs";
@@ -37,23 +37,25 @@ function checkSubtype(type, subtype) {
   }
 }
 
+const COLLECTION = { Actor: "actors", Item: "items", JournalEntry: "journal", Folder: "folders", RollTable: "tables", Playlist: "playlists", Cards: "cards", Scene: "scenes" };
+const collectionOf = (type) => game[COLLECTION[type]];
+
 function find(op, pending) {
-  const collection = { Actor: game.actors, JournalEntry: game.journal, Folder: game.folders };
-  if (!op.parent) return collection[op.type].get(op.id) ?? null;
-  const parent = pending.get(op.parent.id) ?? collection[op.parent.type].get(op.parent.id);
+  if (!op.parent) return collectionOf(op.type).get(op.id) ?? null;
+  const parent = pending.get(op.parent.id) ?? collectionOf(op.parent.type).get(op.parent.id);
   if (!parent) throw new Error(`${op.parent.type}.${op.parent.id} does not exist`);
-  const items = op.type === "Item" ? parent.items : parent.pages;
-  return items.get(op.id) ?? null;
+  return parent[CHILDREN[op.type].field].get(op.id) ?? null;
 }
 
 const parentOf = (op, pending) => {
   if (!op.parent) return null;
-  return pending.get(op.parent.id) ?? (op.parent.type === "Actor" ? game.actors : game.journal).get(op.parent.id);
+  return pending.get(op.parent.id) ?? collectionOf(op.parent.type).get(op.parent.id);
 };
 
 /** Items taken from a compendium or the world (actor_import, actor_items add with "from"). */
 async function resolveFrom(op) {
   if (!op.from) return op;
+  if (op.duplicate) return duplicate(op);
   const source = await fromUuid(op.from);
   if (!source || source.documentName !== op.type) throw new Error(`no ${op.type} at "${op.from}"`);
   const collection = op.type === "Actor" ? game.actors : game.items;
@@ -64,10 +66,52 @@ async function resolveFrom(op) {
   return { ...op, from: undefined, restore: true, data: foundry.utils.mergeObject(data, { ...overrides, _id: op.id }) };
 }
 
+/** A full copy of a world document. Nothing in it starts by itself: no active or listed scene, no playing audio. */
+async function duplicate(op) {
+  const source = collectionOf(op.type).get(op.from.split(".")[1]);
+  if (!source || op.from !== `${op.type}.${source.id}`) throw new Error(`no ${op.type} at "${op.from}"`);
+  const data = source.toObject();
+  delete data._id;
+  delete data._stats;
+  if (op.type === "Scene") {
+    if (runsCode(data)) throw new Error(`"${data.name}" has regions that run scripts or macros: duplicate it by hand in Foundry`);
+    Object.assign(data, { active: false, navigation: false });
+  }
+  if (op.type === "Playlist") {
+    data.playing = false;
+    for (const sound of data.sounds) Object.assign(sound, { playing: false, pausedTime: null });
+  }
+  for (const key of Object.keys(op.data ?? {})) {
+    if (!["_id", "name", "folder"].includes(key)) throw new Error(`a copy only takes a name and a folder, not "${key}"`);
+  }
+  return { ...op, from: undefined, duplicate: undefined, copyOf: source.name, restore: true, data: { ...data, ...op.data, _id: op.id } };
+}
+
+/** What cannot be seen from the documents alone: deleting a scene also deletes its combats and explored fog. */
+async function checkDeletion(op, doc, deleted) {
+  if (op.type === "Scene" && !op.parent) {
+    if (game.combats.some((c) => (c.scene?.id ?? c.scene) === op.id)) throw new Error(`"${doc.name}" has a combat: deleting the scene would delete it for good`);
+    const cls = docClass("FogExploration");
+    const fog = await cls.database.get(cls, { query: { scene: op.id } });
+    if (fog.length) throw new Error(`"${doc.name}" has explored fog of war, which deleting would lose for good`);
+  }
+  if (op.type === "Folder" && op.emptyOnly) {
+    const held = folderContents(doc, deleted);
+    if (held.documents || held.folders) throw new Error(`folder "${doc.name}" is not empty (${held.documents} documents, ${held.folders} subfolders)`);
+  }
+}
+
+function folderContents(folder, deleted = new Set()) {
+  const left = (collection) => [...collection].filter((d) => (d.folder?.id ?? d.folder) === folder.id && !deleted.has(d.id)).length;
+  return { documents: left(collectionOf(folder.type)), folders: left(game.folders) };
+}
+
 /** Throws before anything is written. Returns the ops with compendium sources filled in. */
 async function prepare(ops) {
   const prepared = [];
   const pending = new Map(); // documents created earlier in this same request
+  const deleted = new Set(ops.filter((o) => o.action === "delete").map((o) => o.id));
+  if (new Set(ops.map((o) => (o.parent ? o.parent.id : o.id))).size > MAX_BULK * 2) throw new Error(`too many documents in one request (at most ${MAX_BULK})`);
   for (const raw of ops) {
     checkOp(raw);
     const op = await resolveFrom(raw);
@@ -78,7 +122,9 @@ async function prepare(ops) {
     if (op.action === "create") {
       if (doc) throw new Error(`${op.type}.${op.id} already exists`);
       const cls = docClass(op.type);
-      if (op.type !== "Folder" && !op.restore && (op.type === "Actor" || op.type === "Item")) {
+      // a restored playlist never starts to play
+      if (op.type === "Playlist" && op.restore && data.playing) data.playing = op.data.playing = false;
+      if (!op.restore && (op.type === "Actor" || op.type === "Item")) {
         checkSubtype(op.type, data.type);
         checkSystem(op.type, data.type, data.system);
         for (const item of data.items ?? []) {
@@ -91,6 +137,10 @@ async function prepare(ops) {
       pending.set(op.id, temporary);
     } else {
       if (!doc) throw new Error(`${op.type}.${op.id} does not exist`);
+      const root = op.parent ? parentOf(op, pending) : doc;
+      const why = unsafe(op, root?.toObject?.());
+      if (why) throw new Error(why);
+      if (op.action === "delete") await checkDeletion(op, doc, deleted);
       if (op.action === "update") {
         if (!op.restore && (op.type === "Actor" || op.type === "Item")) checkSystem(op.type, doc.type, data.system);
         const clone = doc.clone({}, { keepId: true });
@@ -117,22 +167,78 @@ async function apply(op) {
   else await doc.update(foundry.utils.deepClone(op.data), op.replace ? { recursive: false, diff: false } : {});
 }
 
-async function confirmDeletes(ops, user, ms) {
+/** Which requests the Gamemaster has to agree to, whatever the server says. */
+function needsConfirmation(ops) {
+  if (ops.some((o) => o.action === "delete") || isBulk(ops)) return true;
+  const players = [...game.users].filter((u) => !u.isGM).map((u) => u.id);
   const none = new Map();
-  const esc = foundry.utils.escapeHTML;
-  const rows = ops.filter((o) => o.action === "delete").map((o) => {
-    const doc = find(o, none);
-    if (!doc) throw new Error(`${o.type}.${o.id} does not exist`);
-    const where = o.parent ? ` (${esc(doc.parent.name)})` : "";
-    return `<li><strong>${esc(o.type)}</strong>: ${esc(doc.name)}${where}</li>`;
+  return ops.some((op) => {
+    const type = op.parent?.type ?? op.type;
+    if (!["Item", "RollTable", "Playlist", "Cards", "Scene"].includes(type)) return false;
+    if (op.parent) return playersSee(collectionOf(type).get(op.parent.id)?.toObject(), players);
+    const doc = op.action === "create" ? null : find(op, none);
+    return playersSee(doc?.toObject(), players)
+      || (op.action !== "delete" && playersSee(foundry.utils.mergeObject(doc?.toObject() ?? {}, expand(op.data ?? {}), { inplace: false }), players));
   });
+}
+
+/** One list item per operation, with every value in full. */
+function changeRows(ops) {
+  const none = new Map();
+  const esc = (v) => foundry.utils.escapeHTML(typeof v === "string" ? v : JSON.stringify(v) ?? "");
+  const pl = game.i18n.lang === "pl";
+  const labels = pl ? { create: "Utwórz", update: "Zmień", delete: "Usuń" } : { create: "Create", update: "Change", delete: "Delete" };
+  const names = new Map(ops.filter((o) => !o.parent && o.action === "create").map((o) => [o.id, o.data?.name]));
+  const flat = (data, path, out) => {
+    for (const [key, value] of Object.entries(data)) {
+      const at = path ? `${path}.${key}` : key;
+      if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) flat(value, at, out);
+      else out.push([at, value]);
+    }
+    return out;
+  };
+  const value = (v) => `<span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(v ?? null)}</span>`;
+  return ops.map((op) => {
+    const doc = op.action === "create" ? null : find(op, none);
+    if (op.action !== "create" && !doc) throw new Error(`${op.type}.${op.id} does not exist`);
+    const name = doc?.name ?? op.data?.name ?? op.id;
+    const parent = op.parent ? ` (${esc(collectionOf(op.parent.type).get(op.parent.id)?.name ?? names.get(op.parent.id) ?? op.parent.id)})` : "";
+    const head = `${labels[op.action]} <strong>${esc(op.type)}</strong>: ${esc(name)}${parent}`;
+    let more = "";
+    if (op.action === "delete") {
+      const held = op.type === "Folder" && !op.parent ? folderContents(doc, new Set(ops.map((o) => o.id))) : null;
+      if (held && (held.documents || held.folders)) {
+        more = pl ? ` (zawartość przejdzie poziom wyżej: ${held.documents} dok., ${held.folders} folderów)` : ` (contents move up: ${held.documents} documents, ${held.folders} folders)`;
+      }
+    } else if (op.copyOf !== undefined) {
+      more = pl ? ` (kopia „${esc(op.copyOf)}”)` : ` (copy of "${esc(op.copyOf)}")`;
+    } else {
+      const old = doc?.toObject();
+      const lines = flat(expand(op.data ?? {}), "", []).filter(([path]) => path !== "_id").map(([path, next]) => {
+        const before = old ? `${value(foundry.utils.getProperty(old, path))} → ` : "";
+        return `<li>${esc(path)}: ${before}${value(next)}</li>`;
+      });
+      more = `<ul>${lines.join("")}</ul>`;
+    }
+    return `<li>${head}${more}</li>`;
+  });
+}
+
+async function confirmChanges(ops, user, ms) {
+  const esc = foundry.utils.escapeHTML;
+  const pl = game.i18n.lang === "pl";
   const t = (key, data) => game.i18n.format(`MOINENSMCP.Confirm.${key}`, data);
+  const onlyDeletes = ops.every((o) => o.action === "delete");
+  const count = new Set(ops.map((o) => o.parent?.id ?? o.id)).size;
+  const title = onlyDeletes ? t("Title") : pl ? "Potwierdź zmiany" : "Confirm changes";
+  const text = onlyDeletes ? t("Text", { user: esc(user.name) })
+    : pl ? `${esc(user.name)} chce zmienić świat (dokumentów: ${count}):` : `${esc(user.name)} wants to change the world (${count} documents):`;
   let dialog, timer;
   const answer = await foundry.applications.api.DialogV2.wait({
-    window: { title: t("Title") },
-    content: `<p>${t("Text", { user: esc(user.name) })}</p><ul>${rows.join("")}</ul>`,
+    window: { title },
+    content: `<p>${text}</p><ul style="max-height:50vh;overflow:auto">${changeRows(ops).join("")}</ul>`,
     buttons: [
-      { action: "yes", label: t("Yes"), icon: "fa-solid fa-trash" },
+      { action: "yes", label: onlyDeletes ? t("Yes") : pl ? "Zatwierdź" : "Apply", icon: onlyDeletes ? "fa-solid fa-trash" : "fa-solid fa-check" },
       { action: "no", label: t("No"), icon: "fa-solid fa-xmark", default: true },
     ],
     rejectClose: false,
@@ -215,7 +321,9 @@ export function createBridge(page) {
     const asked = JSON.stringify(data.ops); // before prepare, which fills in the ops
     const ops = await prepare(data.ops ?? []);
     const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
-    if (!await confirmDeletes(ops, user, ms)) throw new Error("deletion was not confirmed by the Gamemaster");
+    if (!await confirmChanges(ops, user, ms)) {
+      throw new Error(`${ops.some((o) => o.action === "delete") ? "deletion" : "the change"} was not confirmed by the Gamemaster`);
+    }
     approved.set(data.requestId, asked);
     return { confirmed: true };
   }
@@ -225,11 +333,12 @@ export function createBridge(page) {
     const asked = JSON.stringify(data.ops);
     const ops = await prepare(data.ops ?? []);
     if (data.dryRun) return { ops };
-    if (ops.some((o) => o.action === "delete")) {
-      if (approved.get(data.requestId) !== asked) throw new Error("deletion was not confirmed by the Gamemaster");
+    if (needsConfirmation(ops)) {
+      if (approved.get(data.requestId) !== asked) throw new Error(`${ops.some((o) => o.action === "delete") ? "deletion" : "the change"} was not confirmed by the Gamemaster`);
       approved.delete(data.requestId);
     }
     inTime(deadline);
+    admin.assertAllowed(data);
     let done = 0;
     try {
       for (const op of ops) { await apply(op); done++; }
@@ -247,6 +356,7 @@ export function createBridge(page) {
     const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
     if (!await confirmConfiguration(plan, user, ms)) throw new Error("the change was not confirmed by the Gamemaster");
     inTime(deadline);
+    admin.assertAllowed(data);
     editsOn();
     // the world may have moved while the dialog was open: apply only what was shown
     const now = planConfiguration(data);
@@ -257,7 +367,10 @@ export function createBridge(page) {
 
   const context = (data, user, deadline) => ({
     user,
-    inTime: () => inTime(deadline),
+    inTime: () => {
+      inTime(deadline);
+      admin.assertAllowed(data);
+    },
     confirm: (title, rows, ms) => confirmDialog(title, rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS)),
   });
 

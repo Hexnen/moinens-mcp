@@ -53,7 +53,7 @@ export function folderTarget(world, type, wanted, make) {
   return { id: parent, ops };
 }
 
-function ownership(world, a) {
+export function ownership(world, a) {
   const out = {};
   if (a.default) out.default = LEVELS[a.default];
   for (const [who, value] of Object.entries(a.users ?? {})) {
@@ -142,7 +142,7 @@ const noRedacted = (a) => {
   if (/… \[\d+ chars total\]/.test(text)) throw new ToolError('the text ends in a "chars total" marker: it was shortened when you read it, writing it back would cut the original. Read the whole value first.');
 };
 
-function writeTool(name, title, description, input, plan, more = {}) {
+export function writeTool(name, title, description, input, plan, more = {}) {
   return {
     name, title, description, input, write: true, ...more,
     async run(world, a) {
@@ -296,8 +296,8 @@ export const WRITE_TOOLS = [
   {
     name: "schema",
     title: "Field schema",
-    description: "The real fields of Actor, Item, JournalEntry or JournalEntryPage from the game system's data models. Without subtype lists the subtypes. Needs a Gamemaster tab.",
-    input: object({ type: { enum: ["Actor", "Item", "JournalEntry", "JournalEntryPage"] }, subtype: str("e.g. npc, power") }, ["type"]),
+    description: "The real fields of a document type (Actor, Item, JournalEntry, RollTable, Playlist, Scene... and their embedded documents) from the data models of Foundry and the game system. Without subtype lists the subtypes. Needs a Gamemaster tab.",
+    input: object({ type: { enum: ["Actor", "Item", "JournalEntry", "JournalEntryPage", "RollTable", "TableResult", "Playlist", "PlaylistSound", "Cards", "Card", "Scene", "Folder"] }, subtype: str("e.g. npc, power") }, ["type"]),
     run: (world, a) => world.writer.schema(a.type, a.subtype),
   },
   {

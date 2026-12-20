@@ -2,6 +2,7 @@
 // Gamemaster's tab through the bridge module), read back, report what really changed.
 import { applyOps, diff, differences, rootKey, rootOf, same, undoOps, randomId } from "./diff.mjs";
 import { isSecretSetting } from "../redact.mjs";
+import { isBulk, playersSee } from "../../../scripts/guard.mjs";
 
 export class WriteError extends Error {}
 
@@ -9,7 +10,9 @@ const MODULE_ID = "moinens-mcp";
 const REDACTED = "[REDACTED]";
 const holdsText = (v) => (typeof v === "string" ? v !== "" : !!v && typeof v === "object" && Object.values(v).some(holdsText));
 const QUERY = `${MODULE_ID}.call`;
-const ROOT_TYPES = ["Folder", "Actor", "JournalEntry"];
+const ROOT_TYPES = ["Folder", "Actor", "JournalEntry", "Item", "RollTable", "Playlist", "Cards", "Scene"];
+// these need the running game (system data models, client-side rules): only a Gamemaster tab writes them
+const TAB_TYPES = ["Actor", "Item", "Cards", "Scene"];
 
 const NO_TAB = "no Gamemaster browser tab with the Moinens MCP Bridge module answered. Open the world as GM (and check the module's \"allowed accounts\" setting)";
 
@@ -114,7 +117,7 @@ export class Writer {
     try {
       return await this.world.query(gm.userId, QUERY, data, timeout);
     } catch (e) {
-      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.4.0 or newer and reload the Gamemaster tab");
+      if (/unknown request/.test(e.message)) throw new WriteError("update the \"Moinens MCP Bridge\" module in this world to version 0.5.0 or newer and reload the Gamemaster tab");
       throw e;
     }
   }
@@ -237,18 +240,26 @@ export class Writer {
     });
   }
 
-  async #run({ tool, title, ops, dryRun = false, extra = {}, undoes }) {
+  async #run({ tool, title, ops, dryRun = false, extra = {}, undoes, confirm = false, watch = false }) {
     await this.assertAllowed();
     if (!ops.length) throw new WriteError("nothing to change");
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
     const deletes = ops.some((op) => op.action === "delete");
+    // Asked in Foundry: deletions, several documents at once, and (watch) what players would notice at once
+    let ask = deletes || confirm || isBulk(ops);
+    if (!ask && watch) {
+      const now = await this.#snapshot(refs);
+      const players = [...this.world.users.values()].filter((u) => !(u.role >= 3)).map((u) => u.id);
+      ask = [now, applyOps(now, ops)].some((docs) => [...docs.values()].some((doc) => playersSee(doc, players)));
+    }
     let gm = null;
-    if (deletes || ops.some((op) => rootOf(op).type === "Actor")) {
+    if (ask || ops.some((op) => TAB_TYPES.includes(rootOf(op).type))) {
       gm = await this.executor();
       if (!gm) {
         throw new WriteError(deletes
           ? `deleting is blocked without a Gamemaster to confirm it: ${NO_TAB}`
-          : `actors can only be changed while the game system is running: ${NO_TAB}`);
+          : ask ? `this change has to be confirmed by a Gamemaster: ${NO_TAB}`
+            : `${[...new Set(refs.map((r) => r.type))].join(", ")} documents can only be changed while the game system is running: ${NO_TAB}`);
       }
       if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
     }
@@ -256,14 +267,27 @@ export class Writer {
     const requestId = this.history.newId();
     const confirmMs = this.config.confirmSeconds * 1000;
     // ask first, look afterwards: whatever others change while the dialog is open is not part of this change
-    if (deletes && !dryRun) {
+    if (ask && !dryRun) {
       try {
         await this.world.query(gm.userId, QUERY, { kind: "confirm", ops, requestId, confirmMs }, confirmMs + 7000);
       } catch (e) {
-        throw new WriteError(`nothing was deleted: ${e.message}`);
+        throw new WriteError(`nothing was ${deletes ? "deleted" : "changed"}: ${e.message}`);
       }
     }
     const before = await this.#snapshot(refs);
+
+    // without a Gamemaster tab the bridge cannot refuse a switched-off area, so the server does
+    if (!gm && !dryRun) {
+      const stored = await this.world.setting(`${MODULE_ID}.areas`);
+      const areas = typeof stored === "string" ? JSON.parse(stored) : stored;
+      const areaOf = (op) => {
+        const root = rootOf(op);
+        const type = root.type === "Folder" ? op.data?.type ?? before.get(rootKey(root))?.type : root.type;
+        return type === "JournalEntry" ? "journals" : type === "Actor" || type === "Item" ? "actors" : "documents";
+      };
+      const off = [...new Set(ops.map(areaOf))].filter((a) => areas?.[a] === false);
+      if (off.length) throw new WriteError(`the Gamemaster has switched off changes in this area: ${off.join(", ")}`);
+    }
 
     if (dryRun) {
       let resolved = ops;
@@ -274,7 +298,7 @@ export class Writer {
 
     const entry = {
       id: requestId, time: new Date().toISOString(), tool, title, status: "pending",
-      ...(undoes ? { undoes } : {}),
+      ...(undoes ? { undoes } : {}), ...(watch ? { watch } : {}), ...(confirm ? { confirm } : {}),
       targets: refs.map((r) => ({ type: r.type, id: r.id, before: before.get(rootKey(r)) })),
     };
     // kept in case the outcome is never seen: undo must not take somebody else's later edit for ours
@@ -283,9 +307,10 @@ export class Writer {
     this.history.save(this.scope, entry);
 
     let error = null;
+    const writeTimeout = Math.max(this.timeouts.write, ops.length * 1000);
     try {
       if (gm) {
-        await this.world.query(gm.userId, QUERY, { kind: "write", ops, requestId: entry.id }, this.timeouts.write);
+        await this.world.query(gm.userId, QUERY, { kind: "write", ops, requestId: entry.id }, writeTimeout);
       } else {
         for (const op of ops) await this.#direct(op, false);
       }
@@ -383,7 +408,7 @@ export class Writer {
     // folders are made first and removed last
     const rank = (op) => (op.type !== "Folder" ? 1 : op.action === "delete" ? 2 : 0);
     ops.sort((a, b) => rank(a) - rank(b));
-    const result = await this.#run({ tool: "undo", title: `undo ${entry.title}`, ops, dryRun, undoes: entry.id });
+    const result = await this.#run({ tool: "undo", title: `undo ${entry.title}`, ops, dryRun, undoes: entry.id, watch: entry.watch, confirm: entry.confirm });
     if (!dryRun && result.ok) {
       entry.undone = true;
       this.history.save(this.scope, entry);

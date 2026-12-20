@@ -9,31 +9,106 @@ export function isAllowed(user, list) {
   return allowed.includes(user.id) || allowed.includes(user.name);
 }
 
-/** (type, parent type) pairs the bridge will touch, with the top-level keys it accepts. */
-export const WRITABLE = {
-  Actor: { parent: null, keys: ["_id", "name", "type", "img", "folder", "system", "ownership", "sort", "items"] },
-  JournalEntry: { parent: null, keys: ["_id", "name", "folder", "ownership", "sort", "pages"] },
-  Folder: { parent: null, keys: ["_id", "name", "type", "folder", "color", "sorting", "sort"] },
-  Item: { parent: "Actor", keys: ["_id", "name", "type", "img", "system", "sort"] },
-  JournalEntryPage: { parent: "JournalEntry", keys: ["_id", "name", "type", "text", "src", "image", "video", "title", "ownership", "sort"] },
+/** Top-level documents the bridge will touch, with the keys it accepts. */
+const ROOT_KEYS = {
+  Actor: ["_id", "name", "type", "img", "folder", "system", "ownership", "sort", "items"],
+  JournalEntry: ["_id", "name", "folder", "ownership", "sort", "pages"],
+  Folder: ["_id", "name", "type", "folder", "color", "sorting", "sort"],
+  Item: ["_id", "name", "type", "img", "folder", "system", "ownership", "sort"],
+  RollTable: ["_id", "name", "img", "description", "formula", "replacement", "displayRoll", "folder", "sort", "ownership", "results"],
+  Playlist: ["_id", "name", "description", "channel", "mode", "fade", "sorting", "seed", "folder", "sort", "ownership", "sounds"],
+  Cards: ["_id", "name", "type", "img", "description", "width", "height", "rotation", "displayCount", "folder", "sort", "ownership", "cards"],
+  // only a blank scene; its settings are changed by scene.update, here it can only be filed
+  Scene: ["_id", "name", "folder", "width", "height", "sort", "navigation", "active"],
+};
+const ROOT_UPDATE_KEYS = { Scene: ["_id", "folder", "sort"] };
+
+/** Embedded documents: the parent's type, the parent's field, the accepted keys. No `playing`: audio is never started here. */
+export const CHILDREN = {
+  Item: { parent: "Actor", field: "items", keys: ["_id", "name", "type", "img", "system", "sort"] },
+  JournalEntryPage: { parent: "JournalEntry", field: "pages", keys: ["_id", "name", "type", "text", "src", "image", "video", "title", "ownership", "sort"] },
+  TableResult: { parent: "RollTable", field: "results", keys: ["_id", "type", "name", "img", "description", "documentUuid", "weight", "range", "drawn"] },
+  PlaylistSound: { parent: "Playlist", field: "sounds", keys: ["_id", "name", "description", "path", "channel", "repeat", "volume", "fade", "sort"] },
+  Card: { parent: "Cards", field: "cards", keys: ["_id", "name", "type", "description", "suit", "value", "back", "faces", "face", "width", "height", "rotation", "sort"] },
 };
 
+export const FOLDER_TYPES = ["Actor", "JournalEntry", "Item", "RollTable", "Playlist", "Cards", "Scene"];
+/** Most documents one request may change or delete. */
+export const MAX_BULK = 100;
+
 export function checkOp(op) {
-  const rule = Object.hasOwn(WRITABLE, op?.type) ? WRITABLE[op.type] : null;
-  if (!rule) throw new Error(`the bridge does not write ${op?.type} documents`);
+  const child = Object.hasOwn(CHILDREN, op?.type) ? CHILDREN[op.type] : null;
+  const root = Object.hasOwn(ROOT_KEYS, op?.type) ? ROOT_KEYS[op.type] : null;
+  if (!root && !child) throw new Error(`the bridge does not write ${op?.type} documents`);
   if (!["create", "update", "delete"].includes(op.action)) throw new Error(`unknown action "${op.action}"`);
-  if ((op.parent?.type ?? null) !== rule.parent) throw new Error(`${op.type} has the wrong parent`);
+  if (op.parent ? op.parent.type !== child?.parent : !root) throw new Error(`${op.type} has the wrong parent`);
   if (!op.id) throw new Error("operation without an id");
   // a restore puts back values read from the real document, whatever keys it has
   if (op.action === "delete" || op.restore) return;
-  for (const key of Object.keys(op.data ?? {})) {
-    if (!rule.keys.includes(key)) throw new Error(`${op.type}: "${key}" cannot be written`);
+  const keys = op.parent ? child.keys : (op.action === "update" && ROOT_UPDATE_KEYS[op.type]) || root;
+  const only = (data, allowed, what) => {
+    for (const key of Object.keys(data ?? {})) {
+      if (!allowed.includes(key)) throw new Error(`${what}: "${key}" cannot be written`);
+    }
+  };
+  only(op.data, keys, op.type);
+  // embedded documents given inside the parent's data obey the same rules
+  for (const [type, rule] of Object.entries(CHILDREN)) {
+    if (rule.parent !== op.type || op.data?.[rule.field] === undefined) continue;
+    if (op.action !== "create" || !Array.isArray(op.data[rule.field])) throw new Error(`${op.type}: "${rule.field}" cannot be replaced as a whole`);
+    for (const entry of op.data[rule.field]) only(entry, rule.keys, type);
   }
-  if (op.type === "Folder" && op.action === "create" && !["Actor", "JournalEntry"].includes(op.data?.type)) {
-    throw new Error("only actor and journal folders");
+  if (op.action === "create" && !op.parent && !op.from && !op.data?.name) throw new Error(`${op.type}: a new document needs a name`);
+  if (op.type === "Folder" && op.action === "create" && !FOLDER_TYPES.includes(op.data?.type)) {
+    throw new Error("only folders of actors, journals, items, roll tables, playlists, cards and scenes");
   }
-  if (op.action === "update" && op.data?.type !== undefined) throw new Error("the document type cannot be changed");
+  if (op.type === "Scene" && op.data?.active) throw new Error("a scene is not activated here");
+  if (op.action === "update" && op.data?.type !== undefined && op.type !== "TableResult") throw new Error("the document type cannot be changed");
 }
+
+/** Would players notice this document (as stored) right away? `players` are the ids of non-GM users. */
+export function playersSee(doc, players) {
+  if (!doc) return false;
+  if (doc.active || doc.playing || doc.sounds?.some?.((s) => s.playing)) return true;
+  const owned = (o) => !!o && ((o.default ?? 0) >= 1 || players.some((id) => (o[id] ?? 0) >= 1));
+  if (doc.navigation !== undefined) return !!doc.navigation && owned(doc.ownership); // a scene
+  return owned(doc.ownership) || (doc.pages ?? []).some((p) => owned(p.ownership));
+}
+
+/** Does the request change or delete more than one existing top-level document? */
+export function isBulk(ops) {
+  const roots = new Set(ops.filter((o) => o.parent || o.action !== "create").map((o) => (o.parent ? `${o.parent.type}.${o.parent.id}` : `${o.type}.${o.id}`)));
+  const created = ops.filter((o) => !o.parent && o.action === "create").map((o) => `${o.type}.${o.id}`);
+  for (const key of created) roots.delete(key);
+  return roots.size > 1;
+}
+
+/** Why an update or deletion cannot be done safely, or null. `root` is the stored top-level document. */
+export function unsafe(op, root) {
+  if (!root || op.action === "create") return null;
+  const child = op.parent ? root[CHILDREN[op.type]?.field]?.find((e) => e._id === op.id) : null;
+  if (root.sounds && (op.parent?.type ?? op.type) === "Playlist") {
+    const playing = op.parent ? child?.playing : root.playing || root.sounds.some((s) => s.playing);
+    if (playing && (op.action === "delete" || op.data?.path !== undefined || op.data?.mode !== undefined)) {
+      return `"${(child ?? root).name}" is playing: stop it in Foundry first (audio is not started or stopped from here)`;
+    }
+  }
+  if (op.action !== "delete") return null;
+  if ((op.parent?.type ?? op.type) === "Cards") {
+    const away = (c) => c.drawn || (c.origin && c.origin !== root._id);
+    if (op.parent ? child && away(child) : root.cards?.some(away)) {
+      return `"${root.name}" has drawn or dealt cards: deleting would move cards between stacks and could not be undone. Recall them in Foundry first.`;
+    }
+  }
+  if (op.type === "Scene" && !op.parent) {
+    if (root.active) return `"${root.name}" is the active scene: activate another one first`;
+    if (runsCode(root)) return `"${root.name}" has regions that run scripts or macros: delete it by hand in Foundry`;
+  }
+  return null;
+}
+
+/** A scene whose region behaviors run code: creating or deleting it would execute them. */
+export const runsCode = (scene) => !!scene?.regions?.some((r) => r.behaviors?.some((b) => /^execute(Script|Macro)$/.test(b.type)));
 
 const isPlain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
