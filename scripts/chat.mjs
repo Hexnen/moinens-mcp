@@ -21,7 +21,7 @@ const esc = (s) => foundry.utils.escapeHTML(String(s));
 const inert = (s) => String(s).replace(/[@[{&]|:(?=\/\/)/g, "$&\u2060");
 
 /** Plain text to chat HTML. */
-const html = (s) => esc(inert(s)).replace(/\r?\n/g, "<br>");
+export const html = (s) => esc(inert(s)).replace(/\r?\n/g, "<br>");
 
 function checkText(value, what, max = MAX_TEXT) {
   if (typeof value !== "string" || !value.trim()) throw new Error(`no ${what} given`);

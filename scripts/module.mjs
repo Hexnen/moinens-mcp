@@ -2,6 +2,8 @@ import "./console.mjs"; // first: the console is captured from here on
 import { sync } from "./shared/sync/index.mjs";
 import { createBridge, QUERY } from "./bridge.mjs";
 import { guardCalls, refresh, registerAdmin } from "./admin.mjs";
+import { installRollButtons } from "./roll-request.mjs";
+import { registerTargetsQuery } from "./play.mjs";
 
 const ID = "moinens-mcp";
 
@@ -18,5 +20,7 @@ Hooks.once("init", () => {
   // one executor per user: every tab of the queried user gets the query, only the acting one answers
   const { page } = sync(ID);
   registerAdmin();
+  installRollButtons();
+  registerTargetsQuery();
   CONFIG.queries[QUERY] = guardCalls(createBridge(page), page);
 });

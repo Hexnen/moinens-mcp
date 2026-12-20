@@ -460,3 +460,6 @@ Object.assign(writes, {
   actor_token_image: tokenImage,
   actor_token_image_revert: revertTokenImage,
 });
+
+// shared with effects.mjs and token-actor.mjs
+export { approve, visible, capped, SEVERAL, findActor };

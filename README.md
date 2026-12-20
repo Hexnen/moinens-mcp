@@ -205,6 +205,23 @@ Narzędzia `table_*` wymagają otwartej karty MG i włączonego obszaru „Stó�
 
 `undo` cofa losowanie, reset, dźwięk i pauzę. Pokazanych rzeczy i znaczników nie da się cofnąć.
 
+### Karty, prośby o rzut, przenoszenie graczy
+
+Obszar „Stół” (karty, sceny) i „Czat” (prośba o rzut); wszystko wymaga karty MG.
+
+- `cards_status`, `cards_move`: talie, ręce i stosy świata. `deal`, `draw`, `pass`, `play`, `shuffle`,
+  `recall` (alias `reset`). MG zatwierdza, gdy gracze mogą to zauważyć (wpis na czacie, widoczny stos)
+  i zawsze przy `recall`. `undo`: rozdanie, dobranie, przekazanie i zagranie wracają do własnej talii,
+  tasowanie przywraca kolejność; `recall` i ruchy między stosami spoza talii pochodzenia nie są odwracalne.
+- `roll_request`: karta na czacie z przyciskiem, którą może kliknąć tylko wskazany gracz (`to` albo
+  `actor`). Przycisk `roll` rzuca formułą gracza w jego przeglądarce, `sheet` otwiera kartę postaci, by
+  rzucić zgodnie z systemem. `visibility`: tylko gracz i MG (domyślnie) albo wszyscy. MG zatwierdza treść;
+  `undo` usuwa kartę. Wynik pojawia się dopiero po kliknięciu.
+- `scene_pull`: przełącza ekrany graczy na scenę bez jej aktywacji (`undo` odsyła ich z powrotem).
+  `scene_preload`: wczytuje scenę z wyprzedzeniem na wszystkich ekranach, nic nie pokazuje.
+- `target_tokens`: ustawia graczowi cele (żetony) na scenie, którą ogląda; działa w jego przeglądarce,
+  więc wymaga, by był online i miał moduł. MG zatwierdza; bez `undo` (użyj `action: "clear"`).
+
 ## Zawartość scen
 
 `scene_contents`, `token_place`, `scene_add`, `scene_change`, `scene_door`, `scene_remove` (wszystkie
@@ -216,9 +233,25 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
   lub oglądana scena).
 - Token nie trafi na region uruchamiający skrypt lub makro (ani z niego nie wyjdzie); inne zachowania
   regionów MG widzi w oknie potwierdzenia.
-- Regionów z zachowaniami nie da się tu zmieniać, a flag i adresów zewnętrznych w grafikach
+- Zachowania regionów zmieniają osobne narzędzia `region_*` (niżej); flag i adresów zewnętrznych w grafikach
   i dźwiękach nie da się zapisać.
 - Usunięcie tokenu usuwa go też z walki; `undo` przywraca token, ale nie udział w walce.
+
+### Zachowania i kształty regionów
+
+`region_behaviors`, `region_behavior_add`, `region_behavior_change`, `region_behavior_enable`,
+`region_behavior_delete`, `region_shapes` (karta MG, obszar „Sceny”; `dryRun` i `undo` działają).
+
+- Typy: `teleportToken` (cele: regiony, które muszą istnieć), `toggleBehavior`, `adjustDarknessLevel`,
+  `changeLevel`, `displayScrollingText`, `modifyMovementCost`, `suppressWeather`, `pauseGame`,
+  `applyActiveEffect`, `defineSurface`. `executeScript` i `executeMacro` uruchamiają kod: nie da się ich
+  dodać, zmienić, włączyć ani usunąć stąd (są tylko wymienione z `runsCode`), a `toggleBehavior` nie
+  może na nie wskazywać.
+- MG zatwierdza każdą zmianę. Okno pokazuje region, zdarzenia (np. „token zostaje przesunięty do
+  regionu”) i efekt zwykłymi słowami; ostrzega, gdy gracze zobaczą to od razu lub region jest ukryty
+  (ukryty region nie działa).
+- `region_shapes`: kilka kształtów naraz, dziury (`hole: true`), przypięcie do tokenu (`attach`) lub
+  odpięcie (`attach: null`). Odmowa dla regionu uruchamiającego kod.
 
 ### Tokeny, statusy i token domyślny
 
@@ -236,6 +269,20 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
 - Obrazy tylko z plików Foundry (bez adresów). Wzorzec `*` (np. `tokeny/ork-*.webp`) tylko w tokenie
   domyślnym z `randomImg: true`, gdy folder istnieje i pasuje do niego co najmniej jeden obraz.
   `dryRun` i `undo` działają.
+
+### Efekty aktywne i dane własne tokenów
+
+- `effect_list`, `effect_create`, `effect_update`, `effect_toggle`, `effect_delete`: Active Effects aktora,
+  jego przedmiotu (`item`) albo tokenu (`scene` + `token`). Efekt: `name`, `img`, `description`, `disabled`,
+  `transfer`, `origin`, `tint`, `showIcon`, `statuses`, `duration` (`value`, `units`, `expiry`) i `changes`
+  (`key`, `type`: add/subtract/multiply/override/upgrade/downgrade/custom, `value`, `phase`, `priority`).
+  `dryRun` mówi, co efekt robi (np. `system.hp.max: +5`) i czy MG zostanie zapytany. MG zatwierdza to, co
+  zobaczą gracze, kilka efektów naraz, usunięcia i efekty zmieniające wartości. `undo` cofa.
+- Token niepowiązany (`actorLink: false`) ma własnego aktora (ActorDelta): jego efekty, przedmioty i wartości
+  zmienia się tylko u niego. Token powiązany to aktor ze świata: odpowiedź to mówi (`linked`, `note`).
+- `token_actor_get` (z `paths`), `token_actor_update` (`set`: `system.*`, `name`, `img`), `token_items`
+  (`add`, `update`, `remove`): dane aktora za tokenem, sprawdzane względem modelu danych systemu.
+  Obszary „Sceny” i „Aktorzy”. Cofnięcie wartości niepowiązanego tokenu zapisuje je jako jego własne.
 
 ## Pozostałe dokumenty i kompendia
 

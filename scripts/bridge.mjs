@@ -1,5 +1,5 @@
 // The GM-client executor: document writes here; settings, scene settings, chat and combat in their own files.
-import { isAllowed, checkOp, checkFields, checkTemplate, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode, externalAddresses } from "./guard.mjs";
+import { isAllowed, checkOp, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode, externalAddresses } from "./guard.mjs";
 import { assertSceneDeletable } from "./deletion.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
@@ -10,43 +10,25 @@ import * as actions from "./actions.mjs";
 import * as macros from "./macros.mjs";
 import * as placeables from "./placeables.mjs";
 import * as table from "./table.mjs";
+import * as play from "./play.mjs";
+import * as rollRequest from "./roll-request.mjs";
 import * as tokens from "./tokens.mjs";
 import * as levels from "./levels.mjs";
+import * as behaviors from "./behaviors.mjs";
+import * as effects from "./effects.mjs";
+import * as tokenActor from "./token-actor.mjs";
 import * as consoleLog from "./console.mjs";
 import * as sheet from "./sheet.mjs";
 import * as view from "./dialog-view.mjs";
 import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
+import { kind, checkSystem, checkSubtype } from "./system-check.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
 const ID = "moinens-mcp";
 export const QUERY = `${ID}.call`;
 const MAX_CONFIRM_MS = 45_000;
 
-const kind = (field) => {
-  for (let c = field.constructor; c?.name; c = Object.getPrototypeOf(c)) {
-    if (Object.hasOwn(foundry.data.fields, c.name)) return c.name;
-  }
-  return field.constructor.name;
-};
-
 const docClass = (type) => getDocumentClass(type);
-
-function checkSystem(type, subtype, system) {
-  if (system === undefined) return;
-  const data = expand(system);
-  const model = CONFIG[type].dataModels?.[subtype];
-  const errors = model
-    ? checkFields(model.schema.fields, data, kind)
-    : checkTemplate(game.model[type]?.[subtype] ?? {}, data);
-  if (errors.length) throw new Error(`invalid ${type} data: ${errors.slice(0, 10).join("; ")}`);
-}
-
-function checkSubtype(type, subtype) {
-  const types = game.documentTypes[type] ?? [];
-  if (!types.includes(subtype) || subtype === "base" && types.length > 1) {
-    throw new Error(`no ${type} type "${subtype}" (available: ${types.filter((t) => t !== "base").join(", ")})`);
-  }
-}
 
 const COLLECTION = { Actor: "actors", Item: "items", JournalEntry: "journal", Folder: "folders", RollTable: "tables", Playlist: "playlists", Cards: "cards", Scene: "scenes", Macro: "macros", Compendium: "packs" };
 const collectionOf = (type) => game[COLLECTION[type]];
@@ -365,7 +347,7 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
-const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, tokens, levels, consoleLog, sheet];
+const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, play, rollRequest, tokens, levels, behaviors, effects, tokenActor, consoleLog, sheet];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
 /** The window of every other request. `meta`: headline flags, see view() in dialog-view.mjs. */

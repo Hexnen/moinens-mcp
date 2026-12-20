@@ -228,7 +228,7 @@ function polygon(scene, points) {
 const distancePixels = (scene) => scene.dimensions.distancePixels;
 
 /** The single shape of a region made or replaced here. */
-function regionShape(scene, input, current) {
+export function regionShape(scene, input, current) {
   const type = input.shape ?? current?.type ?? "rectangle";
   if (!["rectangle", "circle", "ellipse", "cone", "line", "polygon"].includes(type)) fail("shape is rectangle, circle, ellipse, cone, line or polygon");
   const shape = current?.type === type ? { ...current } : { type, rotation: 0 };

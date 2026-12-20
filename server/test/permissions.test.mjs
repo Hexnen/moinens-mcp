@@ -22,9 +22,10 @@ import { TABLE_TOOLS } from "../src/table-tools.mjs";
 import { SHEET_TOOLS } from "../src/sheet-tools.mjs";
 import { CONSOLE_TOOLS } from "../src/console-tools.mjs";
 import { DEVWATCH_TOOLS } from "../src/devwatch-tools.mjs";
+import { EFFECT_TOOLS } from "../src/effects-tools.mjs";
 
 const EVERY = [TOOLS, WRITE_TOOLS, TRANSFER_TOOLS, SETTINGS_TOOLS, SCENE_TOOLS, CHAT_TOOLS, COMBAT_TOOLS, DOCUMENT_TOOLS, PACK_TOOLS,
-  ADMIN_TOOLS, ACTION_TOOLS, MACRO_TOOLS, PLACEABLE_TOOLS, TABLE_TOOLS, SHEET_TOOLS, CONSOLE_TOOLS, DEVWATCH_TOOLS].flat();
+  ADMIN_TOOLS, ACTION_TOOLS, MACRO_TOOLS, PLACEABLE_TOOLS, TABLE_TOOLS, SHEET_TOOLS, CONSOLE_TOOLS, DEVWATCH_TOOLS, EFFECT_TOOLS].flat();
 const tool = (name) => EVERY.find((t) => t.name === name);
 
 /** A world with these areas unreadable (and so not editable either). */
