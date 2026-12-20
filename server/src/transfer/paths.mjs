@@ -9,7 +9,8 @@ export const isPrivate = (path) => path.split("/").some((p) => PRIVATE.test(p));
 
 /** Names Windows would read as something else (8.3 short names, trailing dot or space) or that
  *  Foundry's static server does not show (dot files, so "is it there?" would answer wrongly). */
-const BAD_SEGMENT = /[:*?"<>|\0]|~\d|[. ]$|^\./;
+// a short name is at most eight characters (up to six, "~", a number) and an extension of at most three: "photo~1.png" is a plain name
+const BAD_SEGMENT = /[:*?"<>|\0]|^(?=[^.]{3,8}(?:\.|$))[^~]{1,6}~\d+(?:\.[^.]{0,3})?$|[. ]$|^\./;
 
 /** Segments of a Data path without "." and empty ones; null when any of them is not acceptable. */
 function segments(input) {

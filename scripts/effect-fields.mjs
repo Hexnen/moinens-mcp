@@ -13,7 +13,7 @@ export const EFFECT_HELP = `name, img (file of this server), description (HTML),
 const LEGACY_MODES = ["custom", "multiply", "add", "downgrade", "upgrade", "override"];
 const BAD_PATH = /(^|\.)(__proto__|constructor|prototype)(\.|$)|^(-=|==)|\.(-=|==)/;
 // modules such as Dynamic Active Effects or Midi QOL run macros and scripts from effect keys (macro.execute, onUseMacroName...)
-const CODE_KEY = /macro|onuse|(^|[._-])on(update|create|delete|apply|remove|turn|round)|(^|[._-])(scripts?|execute\w*|eval)([._-]|$)/i;
+const CODE_KEY = /macro|(^|[._-])onuse|(^|[._-])on(update|create|delete|apply|remove|turn|round)|(^|[._-])(scripts?|execute\w*|eval)([._-]|$)/i;
 
 /** One change of an effect: checked, and written the way v14 stores it. */
 export function changeInput(c, at = "changes[]") {

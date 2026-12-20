@@ -1,7 +1,7 @@
 // Bridge settings window, areas, emergency switch and call log.
 // Nothing here can be changed through MCP: settings.mjs refuses every setting of this module, and the log
 // lives in this browser's localStorage, outside Foundry's settings.
-import { isAllowed } from "./guard.mjs";
+import { isAllowed, gmAccounts } from "./guard.mjs";
 import { AREAS, EDIT_AREAS, OPT_IN, PRESETS, areaOfType, editStates, readStates as readsFrom, presetStates, presetOf } from "./areas.mjs";
 import { ID } from "./util.mjs";
 
@@ -184,8 +184,12 @@ export const guardCalls = (handler, page) => async (data, options = {}) => {
 
 /* ---------- reads ---------- */
 
+/** Allowed accounts with the full Gamemaster role (other modules' actions time out with them). */
+export const gmRoleAccounts = () => gmAccounts(game.users?.contents ?? game.users, game.settings.get(ID, "allowedAccounts"));
+
 export const reads = {
   admin_status: () => ({
+    gmAccounts: gmRoleAccounts(),
     version: game.modules.get(ID).version,
     allowEdits: !!game.settings.get(ID, "allowEdits"),
     areas: areaStates(),
@@ -211,6 +215,7 @@ export function windowHTML() {
   const edits = areaStates();
   const reads = readStates();
   const preset = presetOf(reads, edits);
+  const gm = gmRoleAccounts();
   const button = (action, label, icon, style = "") => `<button type="button" data-action="${action}" style="${style}"><i class="fa-solid ${icon}" inert></i> ${esc(label)}</button>`;
   const big = "flex:none;font-size:1.1em;font-weight:bold;height:auto;min-height:2.4em;padding:0.4em;";
   const options = [...Object.keys(PRESETS), ...(preset === "custom" ? ["custom"] : [])]
@@ -225,6 +230,7 @@ export function windowHTML() {
   });
   return `<div class="mmcp-scroll" style="max-height:calc(100vh - 9em);overflow:auto;display:flex;flex-direction:column;gap:0.6em">
 <p style="margin:0"><strong>${esc(t(on ? "On" : "Off"))}</strong></p>
+${gm.length ? `<p class="notification warning" style="margin:0;flex:none"><i class="fa-solid fa-triangle-exclamation" inert></i> ${esc(t("GmRole").replace("{names}", gm.join(", ")))}</p>` : ""}
 ${on
     ? button("stop", t("Stop"), "fa-hand", `${big}background:#8b1a1a;color:#fff`)
     : button("resume", t("Resume"), "fa-play", big)}

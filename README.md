@@ -11,6 +11,22 @@ Składa się z dwóch części:
 
 Protokół, którym serwer rozmawia z Foundry, jest wewnętrzny. Nowa wersja Foundry może go zepsuć.
 
+## Co nowego (wersja w przygotowaniu, po 0.10.0)
+
+Około 60 nowych narzędzi, każde z własnym obszarem w panelu mostka:
+
+- Active Effects i dane własne tokenów: `effect_*`, `token_actor_get`, `token_actor_update`, `token_items`.
+- Zachowania i kształty regionów: `region_behaviors`, `region_behavior_*`, `region_shapes`.
+- Karty w grze, prośba o rzut, przenoszenie graczy na scenę bez aktywacji, targetowanie: `cards_*`,
+  `roll_request`, `scene_pull`, `scene_preload`, `target_tokens`.
+- Czat: `chat_edit`, `chat_delete`, `chat_clear`, `chat_export`, HTML, linki i rzuty w treści.
+- Walka: `combat_goto`, `combat_switch`, `combat_group`, `combat_add_actor`, `combat_edit_combatant`.
+- Czas i kalendarz: `time_get`, `time_set`. Import przygód i makr z kompendiów: `adventure_import`, `macro_import`.
+- Dzienniki: kategorie, opcje stron, edycja fragmentów i Markdown. Poziomy scen, mgła, zmiana aktora tokenu.
+- Rzuty z karty postaci Invincible: `sheet_*`. Konsola i obserwacja modułów: `console_read`, `devwatch_*`.
+- Nowe odmowy: patrz „Okno zatwierdzania i odmowy”. Instalacja modułów i kopie zapasowe celowo nie
+  istnieją (`docs/setup-packages.md`).
+
 ## 1. Instalacja
 
 Potrzebny Node 20 lub nowszy. Folder modułu to `Data/modules/moinens-mcp`.
@@ -330,9 +346,23 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
   (najwyżej 100 naraz): przedmioty, tabele, playlisty, karty, sceny i foldery. MG zatwierdza każde
   usunięcie, każdą zmianę masową i to, co gracze zobaczą od razu. Nie da się usunąć aktywnej sceny,
   grającej playlisty ani niepustego folderu.
-- `pack_*`: kompendia świata (tworzenie, dodawanie, import, edycja, usuwanie, zmiana nazwy, blokada).
+- `pack_info`, `pack_create`, `pack_add`, `pack_import`, `pack_update`, `pack_delete_entries`, `pack_delete`,
+  `pack_rename`, `pack_lock`, `pack_move`, `pack_move_entries`, `pack_folder`: kompendia świata (tworzenie, dodawanie,
+  import, edycja, usuwanie, zmiana nazwy, blokada).
   Zmiana nazwy to kopia pod nowym id, więc stare linki przestają działać. Cofnięcie jest zapisywane
   tylko do 4 MB danych na operację.
+
+## Okno zatwierdzania i odmowy
+
+- Każda zmiana, którą mogą zobaczyć gracze, i każde usunięcie trafia do okna w karcie MG. Okno liczy
+  czas wstecz i czeka najwyżej `confirmSeconds` (3 do 45, domyślnie 45 s); po upływie czasu to odmowa
+  i nic się nie zmienia. Zmiany tylko dla MG idą bez okna.
+- Konto serwera ma rolę **Asystent MG**, nigdy pełnego MG; karta MG (przeglądarka z modułem) jest tym,
+  co wykonuje zmiany i pokazuje okno.
+- Mostek **odmawia** (nie naprawia po cichu): kodu uruchamianego przez efekty (klucze zmian w stylu
+  `macro.*`, `onUse...`, `execute...`) i zachowań regionów `executeScript`/`executeMacro`; aktywnego HTML
+  (skrypty, procedury zdarzeń, adresy `javascript:`) w tekstach, które zapisuje; formuł kości powyżej 100 kości w składniku, 300 łącznie
+  (20, gdy któraś kość się powtarza lub eksploduje) oraz formuł z `[etykietami]` i `@danymi`.
 
 ## Panel mostka
 

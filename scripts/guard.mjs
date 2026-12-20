@@ -10,6 +10,13 @@ export function isAllowed(user, list) {
   return allowed.includes(user.id) || allowed.includes(user.name);
 }
 
+/** Names of the allowed accounts that have the full Gamemaster role: actions of other modules (plus-ultra) wait
+ *  for a Gamemaster other than the one asking, so with such an account they time out. Pure. */
+export function gmAccounts(users, list) {
+  const allowed = String(list ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return [...(users ?? [])].filter((u) => u?.role >= 4 && (allowed.includes(u.id) || allowed.includes(u.name))).map((u) => u.name);
+}
+
 /** Top-level documents the bridge will touch, with the keys it accepts. */
 const ROOT_KEYS = {
   Actor: ["_id", "name", "type", "img", "folder", "system", "ownership", "sort", "items"],
@@ -114,6 +121,7 @@ export function isBulk(ops) {
 }
 
 const ADDRESS_KEY = /^(img|src|path|back|face|thumb|banner|icon)$/i;
+const ADDRESS_LIKE = /^(img|src|path|back|face|thumb|banner|icon|href|url|uri|link|action|poster)$/i;
 const ENTITIES = { colon: ":", sol: "/", bsol: "\\", tab: "", newline: "", quot: '"', apos: "'", amp: "&" };
 export const unentity = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all, hex, dec, name) => {
   if (name) return ENTITIES[name.toLowerCase()] ?? all;
@@ -147,36 +155,75 @@ export function externalAddresses(value, key = "", out = new Set()) {
  *  scripts, event handlers, script addresses, documents inside documents. Foundry does not clean HTML written
  *  through its API, so the bridge refuses it. Returns what was found, or null. Looks at every text in the value. */
 const ACTIVE = [
-  [/<\s*\/?\s*(script|object|embed|base|meta|link|form|applet|portal|template)\b/i, "a <$1> tag"],
-  [/<[a-z][^>]*[\s"'\/]on[a-z]{2,}\s*=/i, "an event handler attribute"],
+  [/<\/?(script|object|embed|base|meta|link|form|applet|portal|template)\b/i, "a <$1> tag"],
   [/\b(?:srcdoc|formaction)\s*=/i, "a srcdoc or formaction attribute"],
-  [/(?:^|[\s"'=(:])(?:javascript|vbscript|livescript)\s*:/i, "a javascript: address"],
+  // only where an address stands (a value, a link target): "<h2>JavaScript: notes</h2>" is a heading
+  [/(?:^|["'=(`]|\]:)\s*(?:javascript|vbscript|livescript)\s*:/i, "a javascript: address"],
   [/(?:href|src|action|data|poster|xlink:href|background|content)\s*=\s*["']?\s*data\s*:\s*(?:text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i, "a data: document address"],
 ];
+/** The attribute names of every tag in the text, read the way a browser's tokenizer reads them (names end at a space,
+ *  "/", ">" or "="; quoted and unquoted values are skipped), so that "online=1" inside a value is not a handler. */
+function handlerAttribute(text) {
+  for (const tag of text.matchAll(/<[a-z][^\s\/>]*/gi)) {
+    let i = tag.index + tag[0].length;
+    for (;;) {
+      while (i < text.length && /[\s\/]/.test(text[i])) i++;
+      if (i >= text.length || text[i] === ">") break;
+      let j = i + 1;
+      while (j < text.length && !/[\s\/>=]/.test(text[j])) j++;
+      const name = text.slice(i, j);
+      i = j;
+      while (i < text.length && /\s/.test(text[i])) i++;
+      if (text[i] !== "=") continue; // an attribute without a value runs nothing
+      if (/^on[a-z]{2,}$/i.test(name)) return true;
+      i++;
+      while (i < text.length && /\s/.test(text[i])) i++;
+      const quote = text[i];
+      if (quote === '"' || quote === "'") {
+        const end = text.indexOf(quote, i + 1);
+        i = end < 0 ? text.length : end + 1;
+      } else {
+        const from = i;
+        while (i < text.length && !/[\s>]/.test(text[i])) i++;
+        // "<img/src=x/onerror=1>": some parsers start the next attribute at the slash
+        if (/\/on[a-z]{2,}\s*=/i.test(text.slice(from, i))) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Entities as a browser reads them inside an address, except those that would make markup (they stay text). */
 const decodeEntities = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (all, hex, dec, name) => {
   let ch = name ? ENTITIES[name.toLowerCase()] : undefined;
   if (!name) { const code = parseInt(hex ?? dec, hex ? 16 : 10); ch = code <= 0x10ffff ? String.fromCodePoint(code) : undefined; }
   return ch === undefined || /[<>&"']/.test(ch) ? all : ch;
 });
-export function activeMarkup(value, depth = 0, budget = { n: 0 }) {
+export function activeMarkup(value, depth = 0, budget = { n: 0 }, key = "") {
   if (typeof value === "string") {
     if (!value.includes("<") && !/script\s*:|data\s*:/i.test(value)) return null;
     // read as a browser reads it: entities decoded, tabs and line breaks inside a word dropped
     const text = decodeEntities(value).replace(/[\t\r\n\0\u00ad\u200b-\u200f\u2060\ufeff]/g, "");
     // a text without markup is only an address when it is nothing but one
     if (!text.includes("<") && /\]\(\s*<?\s*(?:javascript|vbscript|livescript)\s*:|^\s*\[[^\]]*\]:\s*(?:javascript|vbscript|livescript)\s*:/im.test(text)) return "a Markdown link to a script address";
-    if (!text.includes("<")) return /^\s*(?:(?:javascript|vbscript|livescript)\s*:|data\s*:\s*(?:text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml))/i.test(text) ? "a script or document address" : null;
+    // a sentence that starts with "JavaScript: ..." is not an address, unless it stands where an address does
+    if (!text.includes("<")) {
+      const lone = !/\s/.test(text.trim()) || ADDRESS_LIKE.test(key.split(".").at(-1));
+      const script = /^\s*(?:javascript|vbscript|livescript)\s*:/i.test(text);
+      const document = /^\s*data\s*:\s*(?:text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i.test(text);
+      return document || (script && lone) ? "a script or document address" : null;
+    }
     for (const [pattern, what] of ACTIVE) {
       const m = pattern.exec(text);
       if (m) return what.replace("$1", (m[1] ?? "").toLowerCase());
     }
-    return null;
+    // line breaks between a tag name and its attributes are spaces
+    return handlerAttribute(decodeEntities(value).replace(/[\0\u00ad\u200b-\u200f\u2060\ufeff]/g, "")) ? "an event handler attribute" : null;
   }
   if (!value || typeof value !== "object") return null;
   if (depth > 40 || ++budget.n > 100_000) return "data nested too deeply or too large to check";
-  for (const v of Array.isArray(value) ? value : Object.values(value)) {
-    const found = activeMarkup(v, depth + 1, budget);
+  for (const [k, v] of Array.isArray(value) ? value.map((x) => [key, x]) : Object.entries(value)) {
+    const found = activeMarkup(v, depth + 1, budget, k);
     if (found) return found;
   }
   return null;
@@ -216,8 +263,8 @@ export const MAX_CODE = 20_000;
 export const MAX_CODE_LINES = 600;
 export const MAX_MACRO_NAME = 200;
 
-// characters that are not seen, or that reorder what is seen (bidi controls); the emoji selector stays
-const UNSEEN = /(?<![\p{Extended_Pictographic}#*0-9])\uFE0F|(?![\t\n\uFE0F])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+// characters that are not seen, or that reorder what is seen (bidi controls); the emoji selector, the joiner of an emoji sequence and the Persian half-space stay
+const UNSEEN = /(?<![\p{Extended_Pictographic}#*0-9])\uFE0F|(?![\t\n\uFE0F])(?!(?<=[\p{Extended_Pictographic}\uFE0F\u{1F3FB}-\u{1F3FF}])\u200D(?=\p{Extended_Pictographic}))(?!(?<=\p{Script=Arabic})\u200C(?=\p{Script=Arabic}))[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 /** One kind of line break, so that what is shown is what is stored and run. */
 export const normalizeCode = (code) => code.replace(/\r\n?/g, "\n");
