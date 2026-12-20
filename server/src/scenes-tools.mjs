@@ -69,6 +69,8 @@ function linkIds(world, s, changes) {
   if (given("journal")) changes.journal = id(docs(world, "JournalEntry"), "journal", "journal");
   if (given("playlist")) changes.playlist = id(docs(world, "Playlist"), "playlist", "playlist");
   if (given("initialLevel")) changes.initialLevel = id(s.levels ?? [], "initialLevel", "level");
+  const seen = changes["level.visibility.levels"];
+  if (Array.isArray(seen)) changes["level.visibility.levels"] = seen.map((ref) => resolve(s.levels ?? [], ref, "level")._id);
   for (const [child, parent, type, inner] of [["journalEntryPage", "journal", "JournalEntry", "pages"], ["playlistSound", "playlist", "Playlist", "sounds"]]) {
     if (!given(child)) continue;
     const doc = world.docs.get(type).get(parent in changes ? changes[parent] : s[parent]);
@@ -97,10 +99,10 @@ export const SCENE_TOOLS = [
     }),
   tool("scene_set", "Change scene settings", [
     "Change settings of one scene. changes maps a path as shown by scene_get to the new value, e.g. {\"environment.darknessLevel\": 0.6, \"weather\": \"rain\", \"level.background.src\": \"maps/a.webp\"}.",
-    "Writable: name, navigation, navName, navOrder, folder, sort, ownership.default (0 or 2), width, height, padding, shiftX, shiftY, initial.x/y/scale, initialLevel,",
+    "Writable: name, thumb, navigation, navName, navOrder, folder, sort, ownership.default (0 or 2), width, height, padding, shiftX, shiftY, initial.x/y/scale, initialLevel,",
     "grid.type/size/style/thickness/color/alpha/distance/units, tokenVision, fog.mode, fog.colors.explored/unexplored,",
     "environment.darknessLevel/darknessLock/cycle, environment.globalLight.*, environment.base.*, environment.dark.*, transition.type/duration/activeOnly, playlist, playlistSound, journal, journalEntryPage, weather,",
-    "level.background/foreground/fog.src and level.textures.* (of the initial level unless `level` is given), and single values of a module's flags (flags.<module>.<key>).",
+    "level.name, level.sort, level.elevation.bottom/top, level.visibility.levels (list of other levels seen from it), level.background.src/color/tint/alphaThreshold, level.foreground.*, level.fog.src/tint and level.textures.* (of the initial level unless `level` is given), and single values of a module's flags (flags.<module>.<key>).",
     "The Gamemaster confirms in Foundry when players would see the change or placed things are affected. Resizing and grid changes do not move tokens or walls.",
   ].join(" "),
     object({ scene: str("Scene id or name"), changes: { type: "object", description: "Path -> new value" }, level: str("Level id or name, for level.* paths"), dryRun }, ["scene", "changes"]),

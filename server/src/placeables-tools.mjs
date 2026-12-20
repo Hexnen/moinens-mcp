@@ -1,6 +1,7 @@
 // What is placed on a scene. The work (grid maths, checks, confirmation) is in scripts/placeables.mjs.
 import { ToolError, resolve } from "./tools.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
+import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
 
 const str = (description) => ({ type: "string", description });
 const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
@@ -17,7 +18,7 @@ const sceneOf = (world, ref) => resolve(docs(world, "Scene"), ref, "scene");
 
 const PLACE = "Position: square [column, row] ([1,1] is the top left square of the map) or x, y in pixels (top left corner of tokens, drawings and rectangle regions; centre of tiles, lights, sounds, notes).";
 const FIELDS = [
-  "Keys by type. token: name, hidden, rotation, width, height (grid squares), elevation, level, disposition (friendly, neutral, hostile, secret), lockRotation, alpha, locked.",
+  `Keys by type. token: hidden, locked, elevation, level, sort, shape, ${TOKEN_HELP}`,
   "tile: src (image path on the server), size [columns, rows] or width, height (pixels), rotation, alpha, elevation, sort, hidden, locked.",
   "light: bright, dim (distance units), color, alpha, angle, rotation, animation {type, speed, intensity}, walls, vision, negative, darkness {min, max}, hidden.",
   "sound: path (audio file on the server), radius (distance units), volume 0-1, repeat, walls, easing, darkness, hidden.",
@@ -41,15 +42,15 @@ function write(world, name, a, title, data) {
 }
 
 export const PLACEABLE_TOOLS = [
-  tool("scene_contents", "What is on a scene", "Tokens, tiles, lights, sounds, walls and doors, notes, drawings or regions of a scene, with ids and grid squares. Without type: the grid and how many of each. Needs a Gamemaster tab.",
+  tool("scene_contents", "What is on a scene", "Tokens, tiles, lights, sounds, walls and doors, notes, drawings or regions of a scene, with ids and grid squares. Without type: the grid and how many of each. Tokens list their statuses; details: true adds every token setting under the keys scene_change takes. Needs a Gamemaster tab.",
     object({
       scene: sceneArg, type: { enum: TYPES }, name: str("Part of the name (tokens: also the actor's)"),
       hidden: { type: "boolean", description: "Only hidden (true) or only visible (false)" }, doors: { type: "boolean", description: "Walls: only doors" },
-      level: str("Only this scene level"), offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: MAX_BULK },
+      level: str("Only this scene level"), details: { type: "boolean", description: "Tokens: every setting" }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: MAX_BULK },
     }, ["scene"]),
     (world, a) => world.writer.ask({ ...a, kind: "scene_place_list", scene: sceneOf(world, a.scene)._id })),
-  tool("token_place", "Place tokens", `Put tokens of world actors on a scene, as dragging the actor there would. Each entry: actor (id or name) plus position and token keys. ${PLACE} ${ASKS}`,
-    object({ scene: sceneArg, tokens: many("{actor, square | x, y, name, hidden, width, height, rotation, elevation, level, disposition}"), dryRun }, ["scene", "tokens"]),
+  tool("token_place", "Place tokens", `Put tokens of world actors on a scene, as dragging the actor there would. Each entry: actor (id or name) plus position and any token key of scene_change (hidden, elevation, level, name, width, lightDim, sightRange...). ${PLACE} ${ASKS}`,
+    object({ scene: sceneArg, tokens: many("{actor, square | x, y, ...token keys}"), dryRun }, ["scene", "tokens"]),
     (world, a) => {
       const objects = a.tokens.map((t) => {
         if (!t.actor) throw new ToolError("every token needs an actor");

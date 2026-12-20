@@ -275,3 +275,15 @@ run("the accepted values of this world can be listed", async () => {
   assert.equal(options.weather.rain, "Rain");
   assert.equal(options["grid.type"][1], "SQUARE");
 });
+
+run("a level's name and elevation and the thumbnail are settable and undone", async () => {
+  const { set, call, docks } = await make();
+  const done = await set({ "level.name": "Cellar floor", "level.elevation.bottom": -10, "level.elevation.top": 0, thumb: "maps/b.webp" });
+  assert.equal(done.ok, true, done.error);
+  assert.equal(docks.levels.get(LEVEL)._source.name, "Cellar floor");
+  assert.deepEqual(docks.levels.get(LEVEL)._source.elevation, { bottom: -10, top: 0 });
+  assert.equal((await call("undo", { id: done.undoId })).ok, true);
+  assert.deepEqual(docks.levels.get(LEVEL)._source.elevation, { bottom: 0, top: 20 });
+  assert.match((await set({ "level.visibility.levels": ["nope"] })).error, /level/);
+  assert.match((await set({ colour: 1 })).error, /known: name, navigation/);
+});

@@ -11,7 +11,7 @@ const under = (prefix, keys) => keys.split(" ").map((k) => `${prefix}.${k}`);
 
 /** Scene fields that may be written: what the scene configuration window edits. */
 export const SCENE_FIELDS = [
-  ..."name navigation navName navOrder folder sort width height padding shiftX shiftY initialLevel tokenVision playlist playlistSound journal journalEntryPage weather".split(" "),
+  ..."name navigation navName navOrder folder sort width height padding shiftX shiftY initialLevel tokenVision playlist playlistSound journal journalEntryPage weather thumb".split(" "),
   "ownership.default",
   ...under("initial", "x y scale"),
   ...under("grid", "type size style thickness color alpha distance units"),
@@ -25,6 +25,7 @@ export const SCENE_FIELDS = [
 
 /** Fields of a scene level (background, foreground, fog image), written as "level.<path>". */
 export const LEVEL_FIELDS = [
+  "name", "sort", "elevation.bottom", "elevation.top", "visibility.levels",
   ...under("background", "src color tint alphaThreshold"),
   ...under("foreground", "src tint alphaThreshold"),
   ...under("fog", "src tint"),
@@ -126,9 +127,13 @@ async function checkReferences(scene, wanted, restoring) {
     fail("environment.darknessLevel", "the darkness level is locked; set environment.darknessLock to false in the same change");
   }
 
+  for (const id of wanted.get("level.visibility.levels") ?? []) {
+    if (!scene.levels.get(id)) fail("level.visibility.levels", `no level "${id}" in this scene`);
+  }
+
   if (restoring) return;
   for (const [path, src] of wanted) {
-    if (!path.endsWith(".src") || !src) continue;
+    if (!(path.endsWith(".src") || path === "thumb") || !src) continue;
     // an outside address would make the browser of everybody on the scene call it
     const clean = localPath(src) ?? fail(path, "only a file path of this Foundry server, not an address");
     if (!await fileExists(clean)) fail(path, `no file at "${src}"`);
@@ -225,7 +230,9 @@ async function planUpdate({ scene: ref, level: levelRef, changes = {}, unset = [
     }
     const isLevel = path.startsWith("level.");
     const key = isLevel ? path.slice(6) : path;
-    if (!(isLevel ? LEVEL_FIELDS : SCENE_FIELDS).includes(key)) throw new Error(`"${path}" is not a scene setting that can be written`);
+    if (!(isLevel ? LEVEL_FIELDS : SCENE_FIELDS).includes(key)) {
+      throw new Error(`"${path}" is not a scene setting that can be written (known: ${[...SCENE_FIELDS, ...LEVEL_FIELDS.map((f) => `level.${f}`)].join(", ")}, flags.<module>.<key>)`);
+    }
     if (value === "" && (REFERENCES.includes(key) || /\.(src|explored|unexplored)$|color$/.test(key))) value = null;
     const field = isLevel ? getDocumentClass("Level").schema.getField(key) : cls.schema.getField(key);
     // a text that was never set reads as null, but the field only takes ""
@@ -244,7 +251,7 @@ async function planUpdate({ scene: ref, level: levelRef, changes = {}, unset = [
   for (const [path, value] of all) if (!path.startsWith("level.")) wanted.set(path, value);
 
   const planned = [];
-  const add = (path, before, after) => { if (!equal(before ?? null, after)) planned.push({ path, before: before ?? null, after }); };
+  const add = (path, before, after) => { if (!equal(before ?? null, after)) planned.push({ path, before: structuredClone(before ?? null), after }); };
   for (const [path, value] of wanted) add(path, get(scene._source, path), value);
   for (const [path, value] of levelWanted) add(`level.${path}`, get(level._source, path), value);
   for (const [path, value] of flags) {
@@ -292,7 +299,7 @@ function reasons({ scene, changes, move, count }) {
   const touched = changes.map((c) => c.path);
   if (scene.active) out.push(L("To jest aktywna scena: gracze zobaczą zmianę od razu.", "This is the active scene: players see the change at once."));
   else if (viewers(scene).length) out.push(L("Gracze właśnie oglądają tę scenę.", "Players are viewing this scene right now."));
-  const geometry = touched.some((p) => GEOMETRY.includes(p) || p.startsWith("level.textures.") || p === "level.background.src");
+  const geometry = touched.some((p) => GEOMETRY.includes(p) || p.startsWith("level.textures.") || p.startsWith("level.elevation.") || p === "level.background.src");
   if (geometry && count) {
     out.push(move
       ? L(`Umieszczone elementy (${count}) zostaną przesunięte razem z mapą.`, `The ${count} placed objects will be moved along with the map.`)

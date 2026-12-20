@@ -10,6 +10,7 @@ import * as actions from "./actions.mjs";
 import * as macros from "./macros.mjs";
 import * as placeables from "./placeables.mjs";
 import * as table from "./table.mjs";
+import * as tokens from "./tokens.mjs";
 import * as consoleLog from "./console.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
@@ -304,7 +305,7 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
-const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, consoleLog];
+const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, tokens, consoleLog];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
 async function confirmDialog(title, rows, ms) {

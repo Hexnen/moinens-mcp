@@ -143,6 +143,10 @@ odpowiada serwerowi.
   `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
   cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
 
+`scene_set` zmienia też nazwę, miniaturę (`thumb`) i poziomy sceny: nazwę, kolejność, wysokości
+(`level.elevation.bottom/top`), widoczne z niego poziomy (`level.visibility.levels`) oraz tło, pierwszy
+plan i obraz mgły. Poziomów nie dodaje się ani nie usuwa.
+
 ## Prowadzenie gry
 
 Narzędzia `table_*` wymagają otwartej karty MG i włączonego obszaru „Stół”.
@@ -172,9 +176,24 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
   lub oglądana scena).
 - Token nie trafi na region uruchamiający skrypt lub makro (ani z niego nie wyjdzie); inne zachowania
   regionów MG widzi w oknie potwierdzenia.
-- Regionów z zachowaniami nie da się tu zmieniać, a flag, danych aktora i adresów zewnętrznych w
-  grafikach i dźwiękach nie da się zapisać.
+- Regionów z zachowaniami nie da się tu zmieniać, a flag i adresów zewnętrznych w grafikach
+  i dźwiękach nie da się zapisać.
 - Usunięcie tokenu usuwa go też z walki; `undo` przywraca token, ale nie udział w walce.
+
+### Tokeny, statusy i token domyślny
+
+- `scene_change` i `token_place` obejmują wszystkie ustawienia tokenu: nazwę i paski (`displayName`,
+  `bar1`...), nastawienie, `actorLink`, obraz (`src`, `scale`, `tint`, `fit`, `anchorX`...), światło
+  (`lightDim`, `lightColor`, `lightAnimation`...), wzrok i wykrywanie (`sightRange`, `visionMode`,
+  `detectionModes`), dynamiczny pierścień (`ring*`), znacznik tury (`turnMarker*`), `movementAction`.
+  `scene_contents` z `details: true` je odczytuje.
+- `status_list`, `token_status`, `actor_status`: statusy po id albo nazwie (`sleep`, „asleep”, nazwa
+  w języku gry), także jako nakładka (`overlay`). Status zapisuje się na aktorze, więc dla tokenów
+  potrzebne są obszary „Sceny” i „Aktorzy”. MG zatwierdza to, co zobaczą gracze, kilka celów naraz
+  i usunięcie efektów z modyfikatorami. Statusu pochodzącego z przedmiotu nie da się stąd zdjąć.
+- `prototype_token_get`, `prototype_token_change` (obszar „Aktorzy”): token domyślny aktora. Tokeny już
+  stojące na scenach się nie zmieniają.
+- Obrazy tylko z plików Foundry (bez adresów i bez wzorców `*`). `dryRun` i `undo` działają.
 
 ## Pozostałe dokumenty i kompendia
 

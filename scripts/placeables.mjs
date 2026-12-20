@@ -10,8 +10,8 @@
 // - the Gamemaster confirms deletions, changes of several existing objects, and everything players would
 //   see at once (active or viewed scene).
 import { assertArea, readAllowed } from "./admin.mjs";
-import { fileExists, localPath } from "./files.mjs";
 import { MAX_BULK } from "./guard.mjs";
+import { DISPOSITIONS, TOKEN_KEYS, file, nest, tokenRead, tokenValues } from "./token-fields.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -29,7 +29,7 @@ export const TYPES = {
 
 const COMMON = ["square", "x", "y", "by", "elevation", "level", "hidden", "locked"];
 const KEYS = {
-  token: [...COMMON, "name", "rotation", "width", "height", "disposition", "lockRotation", "alpha", "sort"],
+  token: [...COMMON, ...TOKEN_KEYS, "sort"],
   tile: [...COMMON, "name", "src", "size", "width", "height", "rotation", "alpha", "sort"],
   light: [...COMMON, "name", "rotation", "bright", "dim", "color", "alpha", "angle", "animation", "negative", "walls", "vision", "darkness"],
   sound: [...COMMON, "name", "path", "radius", "volume", "repeat", "walls", "easing", "darkness"],
@@ -39,7 +39,6 @@ const KEYS = {
   region: ["name", "color", "shape", "square", "x", "y", "size", "width", "height", "radius", "angle", "length", "rotation", "points", "elevation", "level", "hidden", "locked", "visibility"],
 };
 
-const DISPOSITIONS = { secret: -2, hostile: -1, neutral: 0, friendly: 1 };
 const SENSE = { none: 0, limited: 10, normal: 20, proximity: 30, distance: 40 };
 const MOVE = { none: 0, normal: 20 };
 const DIRECTIONS = { both: 0, left: 1, right: 2 };
@@ -56,7 +55,7 @@ const PRESETS = {
 const VISIBILITY = { layer: "LAYER", gamemaster: "GAMEMASTER", observer: "OBSERVER", always: "ALWAYS", unlocked: "LAYER_UNLOCKED" };
 const CODE = /^execute(Script|Macro)$/;
 const TOKEN_EVENTS = ["tokenEnter", "tokenExit", "tokenMoveIn", "tokenMoveOut", "tokenMoveWithin", "tokenAnimateIn", "tokenAnimateOut"];
-const MOVEMENT = ["x", "y", "elevation", "width", "height", "level"];
+const MOVEMENT = ["x", "y", "elevation", "width", "height", "depth", "shape", "level"];
 
 const say = (pl, en) => (game.i18n.lang === "pl" ? pl : en);
 const esc = (v) => foundry.utils.escapeHTML(String(v ?? ""));
@@ -66,14 +65,6 @@ const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v instanceof Set ? [..
 const json = (v) => JSON.stringify(sorted(v ?? null));
 const equal = (a, b) => (typeof a === "string" && typeof b === "string" && a[0] === "#" ? a.toLowerCase() === b.toLowerCase() : json(a) === json(b));
 const get = (source, path) => path.split(".").reduce((node, k) => node?.[k], source);
-function set(target, path, value) {
-  const keys = path.split(".");
-  let node = target;
-  for (const key of keys.slice(0, -1)) node = node[key] ??= {};
-  node[keys.at(-1)] = value;
-  return target;
-}
-const nest = (flat) => Object.entries(flat).reduce((out, [path, value]) => set(out, path, value), {});
 const fail = (why) => { throw new Error(why); };
 
 const sourceOf = (doc) => doc._source ?? doc.toObject();
@@ -85,7 +76,7 @@ function stored(doc) {
 
 /* ---------- finding ---------- */
 
-function findScene(ref) {
+export function findScene(ref) {
   const scene = game.scenes.get(ref) ?? list(game.scenes).find((s) => s.name === ref);
   return scene ?? fail(`no scene "${ref}"`);
 }
@@ -106,7 +97,7 @@ function labelOf(type, doc) {
   return doc.name ?? "";
 }
 
-function findObject(scene, type, ref) {
+export function findObject(scene, type, ref) {
   const all = list(scene[TYPES[type].coll]);
   const byId = all.find((d) => d.id === ref);
   if (byId) return byId;
@@ -212,14 +203,6 @@ const text = (v, what) => (typeof v === "string" ? v : fail(`${what} must be tex
 const color = (v, what) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : fail(`${what} must be a color like "#aabbcc"`));
 const angle = (v, what) => ((number(v, what) % 360) + 360) % 360;
 
-/** Only files of this Foundry server: an outside address would make every player's browser call it. */
-async function file(path, what) {
-  text(path, what);
-  const clean = localPath(path) ?? fail(`${what}: only a file path of this Foundry server, not an address`);
-  if (!await fileExists(clean)) fail(`${what}: no file at "${path}"`);
-  return clean;
-}
-
 /** Width and height in pixels, from size [columns, rows] or width and height. */
 function pixelSize(scene, input) {
   const { size } = scene.dimensions;
@@ -285,7 +268,7 @@ function regionShape(scene, input, current) {
 }
 
 /** Document paths and values for what was asked. `doc` is the existing document, null for a new one. */
-async function patch(scene, type, input, doc) {
+async function patch(scene, type, input, doc, base = null) {
   if (!isPlain(input)) fail("every object is given as {key: value}");
   for (const [key, value] of Object.entries(input)) {
     if (!KEYS[type].includes(key)) fail(`"${key}" cannot be set on a ${type} (known: ${KEYS[type].join(", ")})`);
@@ -326,12 +309,7 @@ async function patch(scene, type, input, doc) {
   if (type !== "note" && type !== "wall") put("name", "name", text);
 
   if (type === "token") {
-    put("rotation", "rotation", angle);
-    put("width", "width", (v) => number(v, "width", 0.5, 30));
-    put("height", "height", (v) => number(v, "height", 0.5, 30));
-    put("alpha", "alpha", (v) => number(v, "alpha", 0, 1));
-    put("lockRotation", "lockRotation", flag);
-    put("disposition", "disposition", (v) => choose(DISPOSITIONS, v, "disposition"));
+    Object.assign(out, await tokenValues(input, current ?? base, { creating: !doc }));
   } else if (type === "tile") {
     if (input.src !== undefined) out["texture.src"] = await file(input.src, "src");
     Object.assign(out, pixelSize(scene, input));
@@ -456,7 +434,7 @@ async function patch(scene, type, input, doc) {
 async function tokenPatch(scene, input, doc) {
   const out = await patch(scene, "token", input, doc);
   const at = position(scene, "token", input, sourceOf(doc), {
-    doc, width: out.width ?? doc.width, height: out.height ?? doc.height, shape: sourceOf(doc).shape,
+    doc, width: out.width ?? doc.width, height: out.height ?? doc.height, shape: out.shape ?? sourceOf(doc).shape,
   });
   return at ? Object.assign(out, at) : out;
 }
@@ -466,7 +444,7 @@ async function tokenPatch(scene, input, doc) {
 /** Apply to a copy, strictly, and see that the values arrive unchanged. Returns the real changes. */
 function changesOf(doc, data) {
   const source = sourceOf(doc);
-  const changes = Object.entries(data).map(([path, after]) => ({ path, before: get(source, path) ?? null, after }))
+  const changes = Object.entries(data).map(([path, after]) => ({ path, before: structuredClone(get(source, path) ?? null), after }))
     .filter((c) => !equal(c.before, c.after));
   if (!changes.length) return [];
   const clone = doc.clone({}, { keepId: true });
@@ -514,8 +492,8 @@ function regionGuard(doc) {
 
 /* ---------- asking the Gamemaster ---------- */
 
-const viewers = (scene) => [...game.users.values()].filter((u) => u.active && !u.isGM && u.viewedScene === scene.id);
-const onStage = (scene) => !!scene.active || viewers(scene).length > 0;
+export const viewers = (scene) => [...game.users.values()].filter((u) => u.active && !u.isGM && u.viewedScene === scene.id);
+export const onStage = (scene) => !!scene.active || viewers(scene).length > 0;
 const hiddenKind = (type) => !["wall", "note"].includes(type);
 /** Could players notice this object, as it is or as it will be? */
 const seen = (scene, type, ...states) => onStage(scene) && states.some((s) => s && !(hiddenKind(type) && s.hidden));
@@ -532,8 +510,9 @@ const changeRow = (label, c) => (READ_BY_PLAYERS.includes(c.path)
   ? `${label} ${c.path}: ${c.before ?? ""} → ${c.after ?? ""}`
   : `${label} ${c.path}: ${short(c.before)} → ${short(c.after)}`);
 
-function reasons({ scene, deletes, visible, several, triggers, combatants }) {
+function reasons({ scene, deletes, visible, several, triggers, combatants, relinked }) {
   const out = [];
+  if (relinked) out.push(say("Zmienia się powiązanie tokenu z aktorem: własne dane tokenu mogą przepaść.", "The link between token and actor changes: data of the token's own may be lost."));
   if (deletes) out.push(say("Usuwanie obiektów ze sceny.", "Objects are deleted from the scene."));
   if (visible) out.push(scene.active ? say("To jest aktywna scena: gracze zobaczą zmianę od razu.", "This is the active scene: players see the change at once.")
     : say("Gracze właśnie oglądają tę scenę.", "Players are viewing this scene right now."));
@@ -578,9 +557,9 @@ async function tokenData(scene, input, level) {
   const proto = actor.prototypeToken.toObject();
   const cls = getDocumentClass("Token");
   const temporary = new cls({ ...proto, actorId: actor.id }, { parent: scene });
-  const data = await patch(scene, "token", rest, null);
+  const data = await patch(scene, "token", rest, null, proto);
   const at = position(scene, "token", rest, null, {
-    doc: temporary, width: data.width ?? proto.width ?? 1, height: data.height ?? proto.height ?? 1, shape: temporary.shape,
+    doc: temporary, width: data.width ?? proto.width ?? 1, height: data.height ?? proto.height ?? 1, shape: data.shape ?? temporary.shape,
   });
   if (!at) fail("say where the token goes (square or x/y)");
   Object.assign(data, at);
@@ -717,6 +696,7 @@ async function change(ctx, scene, type, wanted, { dryRun, undo = true }) {
   const after = (p) => ({ ...sourceOf(p.doc), ...nest(Object.fromEntries(p.changes.map((c) => [c.path, c.after]))) });
   const why = reasons({
     scene, triggers: triggersNow(), several: planned.length > 1,
+    relinked: type === "token" && planned.some((p) => p.changes.some((c) => c.path === "actorLink")),
     visible: planned.some((p) => seen(scene, type, sourceOf(p.doc), after(p))),
   });
   const preview = {
@@ -876,7 +856,7 @@ const inLevel = (scene, type, source, id) => (type === "token" ? source.level ==
 const named = (table, value) => Object.entries(table).find(([, v]) => v === value)?.[0] ?? value;
 
 /** One object, in the same words the changes are given in. */
-function row(scene, type, doc) {
+function row(scene, type, doc, details = false) {
   const s = sourceOf(doc);
   const levels = list(scene.levels);
   const levelName = (id) => levels.find((l) => l.id === id)?.name ?? id;
@@ -915,6 +895,14 @@ function row(scene, type, doc) {
     width: s.width, height: s.height, rotation: s.rotation, disposition: named(DISPOSITIONS, s.disposition),
     actor: s.actorId ? reference(s.actorId, actorName(s.actorId)) : null, linked: !!s.actorLink,
   });
+  if (type === "token") {
+    // statuses live on the actor, so they are only told where actors may be read
+    const statuses = readAllowed("actors") ? [...(doc.actor?.statuses ?? [])] : [];
+    if (statuses.length) out.statuses = statuses;
+    if (details) {
+      for (const [k, v] of Object.entries(tokenRead(s))) out[k] ??= v;
+    }
+  }
   if (type === "tile") Object.assign(out, { src: s.texture?.src, width: s.width, height: s.height, rotation: s.rotation });
   if (type === "light") Object.assign(out, { bright: s.config?.bright, dim: s.config?.dim, color: s.config?.color, animation: s.config?.animation?.type });
   if (type === "sound") Object.assign(out, { path: s.path, radius: s.radius, volume: s.volume, repeat: s.repeat });
@@ -941,7 +929,7 @@ reads.scene_place_list = (data) => {
       && (data.hidden === undefined || !!s.hidden === data.hidden)
       && (!data.doors || !!s.door)
       && (!level || inLevel(scene, data.type, s, level));
-  }).map((d) => row(scene, data.type, d));
+  }).map((d) => row(scene, data.type, d, !!data.details));
   const offset = Math.max(0, Number(data.offset) || 0);
   const limit = Math.min(MAX_BULK, Math.max(1, Number(data.limit) || 50));
   return { ...info, type: data.type, total: rows.length, items: rows.slice(offset, offset + limit), ...(offset + limit < rows.length ? { nextOffset: offset + limit } : {}) };
