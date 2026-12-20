@@ -1,5 +1,7 @@
 // Module settings and module switching, in the Gamemaster's browser (only it knows the definitions).
 
+import * as view from "./dialog-view.mjs";
+
 const ID = "moinens-mcp";
 
 /** Settings nobody may change from outside: the bridge's own switches and Foundry's permission table. */
@@ -171,29 +173,16 @@ export async function applyConfiguration(plan, check = () => {}) {
 }
 
 export async function confirmConfiguration(plan, user, ms) {
-  const esc = foundry.utils.escapeHTML;
+  const t = (key) => game.i18n.localize(`MOINENSMCP.Configure.${key}`);
+  const { say } = view;
   // the whole value: the Gamemaster must see everything that is approved
-  const show = (v) => esc(JSON.stringify(v, null, 1) ?? "");
-  const t = (key, data) => game.i18n.format(`MOINENSMCP.Configure.${key}`, data);
   const rows = [
-    ...plan.changes.map((c) => `<li><strong>${esc(c.module)}</strong> › ${esc(c.name ?? c.key)} (${esc(c.key)}): <pre style="max-height:12em;overflow:auto;white-space:pre-wrap">${show(c.before)}</pre>→<pre style="max-height:12em;overflow:auto;white-space:pre-wrap">${show(c.after)}</pre></li>`),
-    ...plan.enabled.map((id) => `<li>${t("Enable")}: <strong>${esc(game.modules.get(id).title)}</strong> (${esc(id)})</li>`),
-    ...plan.disabled.map((id) => `<li>${t("Disable")}: <strong>${esc(game.modules.get(id).title)}</strong> (${esc(id)})</li>`),
+    ...plan.changes.map((c) => view.group({
+      type: "Setting", name: `${c.module === "core" ? "Foundry" : game.modules.get(c.module)?.title ?? (c.module === game.system?.id ? game.system.title : c.module)} › ${c.name ?? c.key}`,
+      rows: [view.change(say("Wartość", "Value"), c.before, c.after)], tech: [`${c.module}.${c.key}`],
+    })),
+    ...plan.enabled.map((id) => view.group({ kind: "new", type: "Module", name: game.modules.get(id).title, rows: [view.added(t("Enable"))], tech: [id] })),
+    ...plan.disabled.map((id) => view.group({ kind: "delete", type: "Module", name: game.modules.get(id).title, rows: [view.removed(t("Disable"))], tech: [id] })),
   ];
-  let dialog, timer;
-  const answer = await foundry.applications.api.DialogV2.wait({
-    window: { title: t("Title") },
-    content: `<p>${t("Text", { user: esc(user.name) })}</p><ul style="max-height:50vh;overflow:auto">${rows.join("")}</ul>`,
-    buttons: [
-      { action: "yes", label: t("Yes"), icon: "fa-solid fa-check" },
-      { action: "no", label: t("No"), icon: "fa-solid fa-xmark", default: true },
-    ],
-    rejectClose: false,
-    render: (_event, app) => {
-      dialog = app;
-      timer ??= setTimeout(() => dialog.close(), ms);
-    },
-  });
-  clearTimeout(timer);
-  return answer === "yes";
+  return view.ask({ title: t("Title"), headline: t("Title"), rows, by: user.name, undo: true, ms });
 }

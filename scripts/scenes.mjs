@@ -5,6 +5,7 @@
 
 import { fileExists, localPath } from "./files.mjs";
 import { matchDocs } from "./match.mjs";
+import * as view from "./dialog-view.mjs";
 
 const ID = "moinens-mcp";
 
@@ -317,8 +318,6 @@ function reasons({ scene, changes, move, count }) {
 }
 
 const esc = (v) => foundry.utils.escapeHTML(String(v));
-// in full: the Gamemaster must be able to see everything they agree to
-const show = (v) => `<pre style="max-height:12em;overflow:auto;white-space:pre-wrap;word-break:break-all">${esc(JSON.stringify(v, null, 1) ?? "")}</pre>`;
 const allowed = () => {
   if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
 };
@@ -368,14 +367,20 @@ async function updateScene(data, ctx) {
   }
 
   if (asked) {
-    const rows = planned.filter((p) => p.plan.changes.length).flatMap(({ plan, why }) => [
-      ...(several ? [`<li><strong>${L("Scena", "Scene")}: ${esc(plan.scene.name)}</strong></li>`] : []),
-      ...why.map((r) => `<li><strong>${esc(r)}</strong></li>`),
-      ...plan.changes.map((c) => `<li>${esc(c.path)}: ${show(c.before)} → ${c.removed ? L("usunięte", "removed") : show(c.after)}</li>`),
-    ]);
+    const label = (path) => (path.startsWith("level.")
+      ? `${L("Poziom", "Level")} › ${view.fieldLabel(path.slice(6), "Level")}` : view.fieldLabel(path, "Scene"));
+    const rows = planned.filter((p) => p.plan.changes.length).map(({ plan, why }) => view.group({
+      type: "Scene", name: plan.scene.name, img: plan.scene.thumb,
+      rows: [
+        ...why.map((r) => view.warning(r)),
+        ...plan.changes.map((c) => view.changeHtml(label(c.path), view.value(c.before), c.removed ? L("usunięte", "removed") : view.value(c.after))),
+      ],
+      tech: [`Scene.${plan.scene.id}`, ...plan.changes.map((c) => c.path)],
+    }));
     const names = planned.map((p) => p.plan.scene.name).join(", ");
-    const title = `${several ? L("Claude chce zmienić sceny", "Claude wants to change the scenes") : L("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${names} (${ctx.user.name})`;
-    if (!await ctx.confirm(title, rows)) throw new Error("the change was not confirmed by the Gamemaster");
+    const title = `${several ? L("Claude chce zmienić sceny", "Claude wants to change the scenes") : L("Claude chce zmienić scenę", "Claude wants to change the scene")}: ${names}`;
+    const players = planned.some((p) => p.plan.changes.length && (p.plan.scene.active || viewers(p.plan.scene).length));
+    if (!await ctx.confirm(title, rows, undefined, { players, undo: true })) throw new Error("the change was not confirmed by the Gamemaster");
   }
   ctx.inTime();
   allowed();
@@ -458,13 +463,13 @@ async function activateScene(data, ctx) {
   if (nothing) return { result: { note: "nothing needed to change", ...summary, activeAfter: summary.activeBefore }, undo: null };
 
   const rows = [
-    `<li><strong>${off ? L("Wyłączyć scenę", "Deactivate") : L("Aktywować scenę", "Activate")}: ${esc(scene.name)}</strong></li>`,
-    `<li>${L("Teraz aktywna", "Active now")}: ${esc(before?.name ?? "—")}</li>`,
-    ...(off ? [] : [`<li>${L("Wszyscy gracze zostaną na nią przeniesieni.", "All players are moved to it.")}</li>`]),
+    view.field(L("Teraz aktywna", "Active now"), before?.name ?? "—"),
+    ...(off ? [] : [view.note(L("Wszyscy gracze zostaną na nią przeniesieni.", "All players are moved to it."))]),
   ];
   const playlist = !off && scene.playlist;
-  if (playlist) rows.push(`<li>${L("Uruchomi się playlista", "Starts the playlist")}: ${esc(playlist.name)}</li>`);
-  if (!await ctx.confirm(`${L("Claude chce przełączyć scenę", "Claude wants to switch the scene")} (${ctx.user.name})`, rows)) {
+  if (playlist) rows.push(view.field(L("Uruchomi się playlista", "Starts the playlist"), playlist.name));
+  const headline = `${off ? L("Claude chce wyłączyć scenę", "Claude wants to deactivate the scene") : L("Claude chce aktywować scenę", "Claude wants to activate the scene")}: ${scene.name}`;
+  if (!await ctx.confirm(headline, rows, undefined, { players: true, undo: true })) {
     throw new Error("the change was not confirmed by the Gamemaster");
   }
   ctx.inTime();

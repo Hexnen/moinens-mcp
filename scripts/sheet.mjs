@@ -5,6 +5,7 @@
 // Pools, damage, cards, push, stunts and damage are the system's own code: its sheet handlers and item
 // automations build the roll dialog, which is taken before it is shown (its dialogs are answered here)
 // and submitted as a click would. Macros attached to an automation (postExecution) are never run.
+import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { fold, matchDocs, uuidTail } from "./match.mjs";
 import { sheetInfo, vitals } from "./sheet-info.mjs";
@@ -34,7 +35,7 @@ export const system = {
 
 const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const esc = (s) => foundry.utils.escapeHTML(String(s));
-const row = (label, value) => `<li><strong>${esc(label)}:</strong> <span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(value)}</span></li>`;
+const row = view.field;
 const list = (collection) => [...(collection?.contents ?? collection ?? [])];
 const tell = (docs) => docs.slice(0, 15).map((d) => `${d.name} [${d.id}]`).join("; ");
 
@@ -322,9 +323,9 @@ async function outcome(message) {
   return out;
 }
 
-async function approve(ctx, title, rows, replan) {
+async function approve(ctx, title, rows, replan, meta) {
   const before = JSON.stringify(await replan());
-  if (!await ctx.confirm(title, [row(t("Asked by", "Prosi"), ctx.user.name), ...rows])) throw new Error("not confirmed by the Gamemaster, nothing was done");
+  if (!await ctx.confirm(title, rows, undefined, meta)) throw new Error("not confirmed by the Gamemaster, nothing was done");
   ctx.inTime();
   if (JSON.stringify(await replan()) !== before) throw new Error("something changed while the dialog was open, nothing was done");
 }
@@ -364,7 +365,7 @@ writes.chatSheetRoll = async (data, ctx) => {
       ...(preview.stressCost ? [row(t("Stress cost", "Koszt stresu"), preview.stressCost)] : []),
       ...(preview.singleUse ? [row(t("Item", "Przedmiot"), t("is deleted after the roll", "zostanie usunięty po rzucie"))] : []),
       row(t("Seen by", "Widzą"), seenBy(mode)),
-    ], async () => (current = await plan()).preview);
+    ], async () => (current = await plan()).preview, { players: mode === "public", undo: false, danger: !!preview.singleUse });
     if (preview.stressCost || preview.singleUse) assertArea("actors");
   }
   ctx.inTime();
@@ -467,7 +468,7 @@ writes.chatSheetFollow = async (data, ctx) => {
       row(t("Character", "Postać"), preview.speaker ?? "-"),
       row(t("Roll", "Rzut"), `${preview.flavor ?? ""} (${t("successes", "sukcesy")}: ${preview.successes})`),
       ...(data.stunts ? [row(t("Stunts", "Sztuczki"), Object.entries(data.stunts).map(([k, v]) => `${k} ×${v}`).join(", "))] : []),
-    ], plan);
+    ], plan, { players: !gmOnlyMessage(rollMessage(data.message).message), undo: false });
     if (action !== "stunts") assertArea("actors");
   }
   ctx.inTime();
@@ -544,8 +545,8 @@ writes.actorSheetDamage = async (data, ctx) => {
   await approve(ctx, t("Claude wants to apply damage", "Claude chce zadać obrażenia"), [
     row(t("Damage", "Obrażenia"), preview.damage),
     ...preview.targets.map((x) => row(x.name, `${t("health", "zdrowie")} ${x.health}, ${t("after armor", "po pancerzu")} ${x.damageAfterArmor}`)),
-    `<li>${esc(t("Players see the report; this cannot be undone.", "Gracze zobaczą raport; tego nie da się cofnąć."))}</li>`,
-  ], () => plan().preview);
+    view.warning(t("Players see the report; this cannot be undone.", "Gracze zobaczą raport; tego nie da się cofnąć.")),
+  ], () => plan().preview, { players: true, undo: false, danger: true });
   assertArea("chat");
   const { message, roll, targets } = plan();
   const { applyTargetDamage } = await system.load();

@@ -12,6 +12,8 @@ export const LIMITS = {
   args: 20_000, result: 20_000, undo: 20_000, message: 500, planMs: 10_000,
 };
 
+import * as view from "./dialog-view.mjs";
+
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FORBIDDEN_KEYS = ["__proto__", "constructor", "prototype"];
 const TYPES = ["object", "array", "string", "number", "integer", "boolean", "null"];
@@ -280,18 +282,18 @@ async function planOf(action, args, ctx) {
   return plain(out, LIMITS.result);
 }
 
-async function approve(ctx, title, action, lines) {
+async function approve(ctx, title, action, lines, undo) {
   const effects = [
     ...(action.effects.visible ? [say("widoczne dla graczy", "visible to players")] : []),
     ...(action.effects.destructive ? [say("może nieodwracalnie usunąć lub nadpisać dane", "may delete or overwrite data")] : []),
   ].join(", ");
-  const full = (v) => `<span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(v)}</span>`;
   const rows = [
-    `<li><strong>${esc(action.title)}</strong> (<code>${esc(action.name)}</code>), ${esc(say("moduł", "module"))} ${esc(game.modules.get(action.module)?.title ?? action.module)}</li>`,
-    `<li>${esc(say("Skutki", "Effects"))}: ${esc(effects)}</li>`,
-    ...lines.map(([label, value]) => `<li>${esc(label)}: ${full(value)}</li>`),
+    `<li><strong>${esc(action.title)}</strong> <small>(<code>${esc(action.name)}</code>)</small>, ${esc(say("moduł", "module"))} ${esc(game.modules.get(action.module)?.title ?? action.module)}</li>`,
+    view[action.effects.destructive ? "warning" : "note"](`${say("Skutki", "Effects")}: ${effects || say("brak", "none")}`),
+    ...lines.map(([label, value]) => view.field(label, value)),
   ];
-  if (!await ctx.confirm(title, rows)) throw new Error("the action was not confirmed by the Gamemaster");
+  const meta = { players: !!action.effects.visible, danger: !!action.effects.destructive, undo };
+  if (!await ctx.confirm(title, rows, undefined, meta)) throw new Error("the action was not confirmed by the Gamemaster");
   // the dialog may have been open for a while: what was shown has to still be what runs
   const now = usable(action.name);
   if (JSON.stringify(summary(now)) !== JSON.stringify(summary(action)) || JSON.stringify(now.input) !== JSON.stringify(action.input)) {
@@ -356,7 +358,7 @@ export const writes = {
         [say("Opis od modułu", "The module says"), action.description],
         [say("Parametry", "Parameters"), JSON.stringify(args, null, 1)],
         ...(plan === null ? [] : [[say("Plan", "Plan"), cut(JSON.stringify(plan, null, 1), 4000)]]),
-      ]);
+      ], action.undo ? true : action.effects.destructive ? false : undefined);
     }
     const { out, error } = await perform(action, (c) => action.run.call(action.source, args, c), ctx);
     let undoData = null, warning;

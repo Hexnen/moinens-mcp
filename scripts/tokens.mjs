@@ -5,6 +5,7 @@
 // - statuses are only those of CONFIG.statusEffects, switched with the system's own toggleStatusEffect;
 // - undo puts back exactly the effects that call added, removed or changed;
 // - the Gamemaster confirms what players would see, several targets and the loss of effects with modifiers.
+import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { MAX_BULK } from "./guard.mjs";
 import { findObject, findScene, onStage } from "./placeables.mjs";
@@ -31,11 +32,11 @@ const capped = (items, what) => {
 };
 
 /** Ask if there is a reason to, and make sure what was shown is still true afterwards. */
-async function approve(ctx, title, why, rows, state) {
+async function approve(ctx, title, why, rows, state, meta) {
   if (why.length) {
     const before = json(state());
-    const items = [...why.map((r) => `<li><strong>${esc(r)}</strong></li>`), ...rows.map((r) => `<li style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r)}</li>`)];
-    if (!await ctx.confirm(`${title} (${ctx.user?.name})`, items)) fail("the change was not confirmed by the Gamemaster");
+    const items = [...why.map((r) => view.note(r)), ...(typeof rows === "function" ? rows() : rows).map((r) => (typeof r === "string" ? view.line(r) : r.li))];
+    if (!await ctx.confirm(title, items, undefined, meta)) fail("the change was not confirmed by the Gamemaster");
     ctx.inTime();
     if (json(state()) !== before) fail("something changed while the dialog was open, nothing was changed");
   }
@@ -43,6 +44,12 @@ async function approve(ctx, title, why, rows, state) {
 }
 
 const SEVERAL = () => say("Zmiana u kilku naraz.", "Several are changed at once.");
+
+/** The name a person knows a status by. */
+function statusName(id) {
+  const found = Object.values(globalThis.CONFIG?.statusEffects ?? {}).find((s) => s.id === id);
+  return found?.name ? game.i18n.localize?.(found.name) ?? found.name : id;
+}
 
 /* ---------- which statuses exist ---------- */
 
@@ -182,7 +189,7 @@ async function changeStatuses(data, ctx) {
   if (plan.length > 1) why.push(SEVERAL());
   const lost = plan.flatMap((p) => p.modifiers);
   if (lost.length) why.push(say(`Znikną efekty z modyfikatorami: ${lost.join(", ")}.`, `Effects with modifiers are removed: ${lost.join(", ")}.`));
-  const rows = plan.map((p) => `${p.name}: ${p.before.join(", ") || "-"} → ${p.after.join(", ") || "-"}`);
+  const rows = () => plan.map((p) => ({ li: view.change(p.name, p.before.map(statusName).join(", ") || "-", p.after.map(statusName).join(", ") || "-") }));
   const preview = {
     targets: plan.map((p) => ({ name: p.name, before: p.before, after: p.after })),
     ...(why.length ? { gamemasterConfirms: why } : {}),
@@ -191,7 +198,8 @@ async function changeStatuses(data, ctx) {
   if (data.dryRun) return preview;
   if (!plan.length) return { result: { note: "nothing needed to change" }, undo: null };
   await approve(ctx, say("Claude chce zmienić statusy", "Claude wants to change statuses"), why, rows,
-    () => plan.map((p) => [activeOf(p.actor), list(p.actor.effects).map((e) => e.id).sort(), visible(p)]));
+    () => plan.map((p) => [activeOf(p.actor), list(p.actor.effects).map((e) => e.id).sort(), visible(p)]),
+    { players: plan.some(visible), undo: true });
 
   const done = [];
   const entries = [];
@@ -240,7 +248,7 @@ async function restoreStatuses(data, ctx) {
   if (data.dryRun) return { restore: found.map((e) => e.name), ...(why.length ? { gamemasterConfirms: why } : {}) };
   if (!found.length) return { result: { note: "nothing to restore" }, undo: null };
   await approve(ctx, say("Claude chce cofnąć zmianę statusów", "Claude wants to undo a status change"), why, found.map((e) => e.name),
-    () => [found.map((e) => activeOf(e.actor))]);
+    () => [found.map((e) => activeOf(e.actor))], { players: found.some(visible), undo: false });
   for (const { actor, created, removed, changed } of found) {
     const have = new Set(list(actor.effects).map((x) => x.id));
     const gone = created.filter((id) => have.has(id));
@@ -282,9 +290,12 @@ async function writePrototypes(ctx, plan, { dryRun, undo }) {
   };
   if (dryRun) return preview;
   if (!plan.length) return { result: { note: "nothing needed to change" }, undo: null };
-  const rows = plan.flatMap((p) => p.changes.map((c) => `${p.actor.name} ${c.path}: ${json(c.before)} → ${json(c.after)}`));
+  const rows = () => plan.map((p) => ({ li: view.group({
+    type: "Actor", name: p.actor.name, img: p.actor.img, tech: [p.actor.id, ...p.changes.map((c) => c.path)],
+    rows: p.changes.map((c) => view.change(view.fieldLabel(c.path, "Token"), c.before, c.after)),
+  }) }));
   await approve(ctx, say("Claude chce zmienić domyślne tokeny", "Claude wants to change default tokens"), why, rows,
-    () => plan.map((p) => protoSource(p.actor)));
+    () => plan.map((p) => protoSource(p.actor)), { undo: true });
 
   const done = [];
   let error;
@@ -352,14 +363,15 @@ const placedOf = (actor, src) => list(game.scenes).flatMap((scene) => list(scene
   .map((token) => ({ scene, token, before: token._source?.texture?.src ?? token.texture?.src ?? null })));
 
 /** Ask when players have the actor or see its tokens, or when tokens on scenes are changed. */
-async function approveImages(ctx, actor, placed, rows) {
+async function approveImages(ctx, actor, placed, rows, undo = true) {
   const why = [];
   if (placed.length) why.push(say(`Zmienią się obrazy tokenów na scenach (${placed.length}).`, `The pictures of ${placed.length} token(s) on scenes change.`));
   const players = [...game.users.values()].filter((u) => !u.isGM);
   const own = actor.ownership ?? actor._source?.ownership ?? {};
   if (players.some((u) => (own[u.id] ?? own.default ?? 0) >= 1)) why.push(say("Gracze widzą tego aktora.", "Players see this actor."));
+  const seen = why.length > (placed.length ? 1 : 0) || placed.some((p) => !p.token.hidden);
   await approve(ctx, say("Claude chce zmienić obraz aktora", "Claude wants to change the actor's picture"), why, rows,
-    () => [actor.img, protoSource(actor).texture?.src, placed.map((p) => p.token._source?.texture?.src ?? p.token.texture?.src)]);
+    () => [actor.img, protoSource(actor).texture?.src, placed.map((p) => p.token._source?.texture?.src ?? p.token.texture?.src)], { players: seen, undo });
   return why.length > 0;
 }
 
@@ -373,9 +385,9 @@ async function tokenImage(data, ctx) {
   const changes = Object.entries(next).map(([path, after]) => ({ path, before: read(path), after })).filter((c) => !equal(c.before, c.after));
   const placed = data.updatePlaced ? placedOf(actor, src) : [];
   if (placed.length > MAX_BULK) fail(`${placed.length} tokens on scenes, at most ${MAX_BULK} in one request`);
-  const rows = [
-    ...changes.map((c) => `${actor.name} ${c.path}: ${c.before ?? "-"} → ${c.after}`),
-    ...placed.map((p) => `${p.scene.name} / ${p.token.name}: ${p.before ?? "-"} → ${src}`),
+  const rows = () => [
+    ...changes.map((c) => ({ li: view.change(`${actor.name}: ${view.fieldLabel(c.path, "Actor")}`, c.before ?? "-", c.after) })),
+    ...placed.map((p) => ({ li: view.change(`${p.scene.name} / ${p.token.name}`, p.before ?? "-", src) })),
   ];
   if (data.dryRun) return { actor: actor.name, changes, ...(data.updatePlaced ? { placedTokens: placed.map((p) => ({ scene: p.scene.name, token: p.token.name, id: p.token.id })) } : {}) };
   if (!changes.length && !placed.length) return { result: { note: "nothing needed to change" }, undo: null };
@@ -416,8 +428,8 @@ async function revertTokenImage(data, ctx) {
     fail("not undone, somebody changed it since. Pass force: true to overwrite.");
   }
   if (data.dryRun) return { actor: actor.name, changes, placedTokens: placed.length };
-  const rows = [...changes.map((c) => `${actor.name} ${c.path}: ${c.after} → ${c.before ?? "-"}`), ...placed.map((p) => `${p.scene.name} / ${p.token.name}: ${now(p)} → ${p.before ?? "-"}`)];
-  await approveImages(ctx, actor, placed, rows);
+  const rows = () => [...changes.map((c) => ({ li: view.change(`${actor.name}: ${view.fieldLabel(c.path, "Actor")}`, c.after, c.before ?? "-") })), ...placed.map((p) => ({ li: view.change(`${p.scene.name} / ${p.token.name}`, now(p), p.before ?? "-") }))];
+  await approveImages(ctx, actor, placed, rows, false);
   if (changes.length) await actor.update(nest(Object.fromEntries(changes.map((c) => [c.path, c.before]))));
   for (const p of placed) await p.token.update({ texture: { src: p.before } });
   return { result: { restored: actor.name, placedTokens: placed.length }, undo: null };

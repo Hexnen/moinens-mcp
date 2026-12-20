@@ -179,7 +179,7 @@ async function deleteLevel(data, ctx) {
     ...plan.trimmed.map(({ type, doc }) => `${say("zostaje na innych poziomach", "stays on its other levels")}: ${type} ${nameOf(doc)} [${doc.id}]`),
   ];
   const before = planState(scene, level, plan);
-  await approve(ctx, scene, why, rows, () => planState(scene, level, contentOf(scene, level.id)));
+  await approve(ctx, scene, why, rows, () => planState(scene, level, contentOf(scene, level.id)), { danger: true, undo: true });
   // fog, combat and behaviors may have appeared while the dialog was open
   const now = await planDelete(scene, level);
   if (planState(scene, level, now) !== before) fail("the scene changed while the dialog was open, nothing was changed");
@@ -355,7 +355,7 @@ async function resetFog(data, ctx) {
   const summary = { ...head(scene), explorations: found.length, users: users.map((id) => game.users.get(id)?.name ?? id), notUndoable: true };
   if (data.dryRun) return { ...summary, gamemasterConfirms: why };
   if (!found.length && !onStage(scene)) return { result: { ...summary, note: "nothing is explored, nothing to reset" }, undo: null };
-  await approve(ctx, scene, why, [`${scene.name}: ${found.length}`, ...summary.users], () => !!scene.active);
+  await approve(ctx, scene, why, [`${scene.name}: ${found.length}`, ...summary.users], () => !!scene.active, { danger: true, undo: false });
   // the request the fog manager sends, for this scene whether or not the Gamemaster is viewing it
   game.socket.emit("resetFog", scene.id);
   let left = found.length;

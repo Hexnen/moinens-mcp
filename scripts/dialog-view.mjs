@@ -1,0 +1,164 @@
+// How an approval dialog looks: one window for every request, and the pieces its list is built from.
+// Every piece is one <li> (or part of one) with all world text escaped; nothing is ever cut, long values only fold.
+
+export const say = (pl, en) => (globalThis.game?.i18n?.lang === "pl" ? pl : en);
+export const esc = (v) => foundry.utils.escapeHTML(String(v));
+
+const json = (v) => JSON.stringify(v, null, 1) ?? "";
+const LONG = 240;
+const LINES = 4;
+const PREVIEW = 100;
+
+/** A text in full; a long one behind "show all". */
+export function text(s) {
+  s = String(s);
+  if (s.length <= LONG && s.split("\n").length <= LINES) return esc(s);
+  return `<details class="mm-long"><summary><span>${esc(s.slice(0, PREVIEW))}…</span> <em>${say(`pokaż całość (${s.length} znaków)`, `show all (${s.length} characters)`)}</em></summary><div class="mm-full">${esc(s)}</div></details>`;
+}
+
+const none = (label) => `<em class="mm-none">${label}</em>`;
+
+const IMAGE = /\.(?:png|jpe?g|webp|gif|svg|avif)$/i;
+
+/** A stored value as a person reads it. */
+export function value(v) {
+  if (v === undefined || v === null) return none(say("brak", "none"));
+  if (v === "") return none(say("puste", "empty"));
+  if (typeof v === "boolean") return v ? say("tak", "yes") : say("nie", "no");
+  if (Array.isArray(v) && !v.length) return none(say("pusta lista", "empty list"));
+  if (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object")) return text(v.join(", "));
+  // embedded documents: each by name, its data behind it
+  if (Array.isArray(v) && v.every((x) => x?.name)) {
+    return `<ul>${v.map((x) => `<li><strong>${esc(x.name)}</strong> <details class="mm-long"><summary><em>${say("szczegóły", "details")}</em></summary><div class="mm-full">${esc(json(x))}</div></details></li>`).join("")}</ul>`;
+  }
+  if (typeof v === "object") return Object.keys(v).length ? text(json(v)) : none(say("puste", "empty"));
+  if (typeof v === "string" && IMAGE.test(v) && local(v)) return `<img class="mm-thumb" src="${esc(v)}" alt=""> ${text(v)}`;
+  return text(v);
+}
+
+/** A text players will read: never folded. */
+export const whole = (label, v) => `<li class="mm-field"><strong class="mm-label">${esc(label)}:</strong> <span class="mm-v">${esc(v)}</span></li>`;
+
+/** "label: value" */
+export const field = (label, v) => `<li class="mm-field"><strong class="mm-label">${esc(label)}:</strong> <span class="mm-v">${value(v)}</span></li>`;
+
+/** "label: before → after"; before/after are HTML already (see value). No before: something new. */
+export const changeHtml = (label, before, after) => `<li class="mm-change"><span class="mm-label">${esc(label)}: </span>${before === null ? "" : `<span class="mm-before">${before}</span> → `}<span class="mm-after">${after}</span></li>`;
+export const change = (label, before, after) => changeHtml(label, value(before), value(after));
+
+export const note = (content) => `<li class="mm-note">${esc(content)}</li>`;
+export const warning = (content) => `<li class="mm-warn"><i class="fa-solid fa-triangle-exclamation" inert></i> <strong>${esc(content)}</strong></li>`;
+const tagged = (kind, tag, content) => `<li class="mm-${kind}"><span class="mm-tag">${tag}</span> ${content}</li>`;
+export const added = (content) => tagged("add", say("Dodane", "Added"), esc(content));
+export const removed = (content) => tagged("remove", say("Usuwane", "Removed"), esc(content));
+
+/** A plain line of a list; "+ x" and "- x" are shown as additions and removals. */
+export function line(content) {
+  const s = String(content);
+  if (s.startsWith("+ ")) return added(s.slice(2));
+  if (s.startsWith("- ")) return removed(s.slice(2));
+  return `<li class="mm-field">${text(s)}</li>`;
+}
+
+const ICONS = {
+  Actor: "fa-user", Item: "fa-suitcase", JournalEntry: "fa-book-open", JournalEntryPage: "fa-file-lines", Scene: "fa-map",
+  RollTable: "fa-table-list", TableResult: "fa-dice", Playlist: "fa-music", PlaylistSound: "fa-volume-high", Cards: "fa-clone",
+  Card: "fa-clone", Folder: "fa-folder", Macro: "fa-code", Combat: "fa-swords", Token: "fa-circle-user", ActiveEffect: "fa-bolt",
+  Compendium: "fa-box-archive", Module: "fa-puzzle-piece", Setting: "fa-gear", Level: "fa-layer-group",
+};
+
+export const typeName = (type) => {
+  const key = `DOCUMENT.${type}`;
+  return globalThis.game?.i18n?.has?.(key) ? game.i18n.localize(key) : String(type);
+};
+
+/** Only pictures of this server: showing another server's address would already call it. */
+const local = (src) => typeof src === "string" && src && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|\\\\)/i.test(src) && !/\.(?:webm|mp4|m4v|ogv)$/i.test(src);
+
+export const picture = (type, img) => (local(img)
+  ? `<img class="mm-img" src="${esc(img)}" alt="">`
+  : `<i class="mm-img fa-solid ${ICONS[type] ?? "fa-file"}" inert></i>`);
+
+/** One document with what happens to it. kind: "new" | "edit" | "delete". `name`, `head`, `rows`, `tech` are HTML
+ *  apart from `name`. */
+export function group({ kind = "edit", type, name, img, head = "", rows = [], tech = [] }) {
+  const badge = { new: say("Nowe", "New"), edit: say("Zmiana", "Change"), delete: say("Usunięcie", "Deletion") }[kind];
+  return `<li class="mm-doc mm-doc-${kind}"><div class="mm-head">${picture(type, img)}<span class="mm-name"><strong>${esc(name)}</strong> <small>${esc(typeName(type))}</small></span><span class="mm-badge">${badge}</span></div>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}${tech.length
+    ? `<details class="mm-tech"><summary>${say("Szczegóły techniczne", "Technical details")}</summary><ul>${tech.map((t) => `<li><code>${esc(t)}</code></li>`).join("")}</ul></details>` : ""}</li>`;
+}
+
+/* ---------- names of fields ---------- */
+
+const COMMON = {
+  name: ["Name", "Nazwa"], img: ["Picture", "Obraz"], folder: ["Folder", "Folder"], sort: ["Order", "Kolejność"],
+  type: ["Type", "Typ"], description: ["Description", "Opis"], biography: ["Biography", "Biografia"], value: ["value", "wartość"],
+  max: ["maximum", "maksimum"], min: ["minimum", "minimum"], bonus: ["bonus", "premia"], text: ["Text", "Tekst"],
+  content: ["content", "treść"], pages: ["Pages", "Strony"], items: ["Items", "Przedmioty"], ownership: ["Permissions", "Uprawnienia"],
+  flags: ["Module data", "Dane modułów"], active: ["Active", "Aktywne"], navigation: ["In the navigation", "Na pasku nawigacji"],
+  width: ["Width", "Szerokość"], height: ["Height", "Wysokość"], x: ["X", "X"], y: ["Y", "Y"], hidden: ["Hidden", "Ukryte"],
+  prototypeToken: ["Default token", "Domyślny token"], disposition: ["Disposition", "Nastawienie"], volume: ["Volume", "Głośność"],
+  quantity: ["Quantity", "Ilość"], effects: ["Effects", "Efekty"], sounds: ["Sounds", "Utwory"], results: ["Results", "Wyniki"],
+};
+const humanise = (s) => (COMMON[s] ? say(COMMON[s][1], COMMON[s][0]) : s.replace(/([a-z])([A-Z])/g, "$1 $2"));
+
+/** The label a schema gives each step of the path, else a readable form of its name. */
+export function fieldLabel(path, type, subtype) {
+  const parts = String(path).split(".");
+  const system = parts[0] === "system" && parts.length > 1;
+  let fields = system
+    ? globalThis.CONFIG?.[type]?.dataModels?.[subtype]?.schema?.fields
+    : globalThis.CONFIG?.[type]?.documentClass?.schema?.fields;
+  const out = [];
+  for (const part of system ? parts.slice(1) : parts) {
+    const schema = fields && Object.hasOwn(fields, part) ? fields[part] : null;
+    const label = (schema?.label ? game.i18n.localize?.(schema.label) ?? schema.label : "") || humanise(part);
+    // "derived" only says how the system stores it, and "health › Health" says one thing twice
+    if (part !== "derived") {
+      if (out.length && label.toLowerCase().startsWith(out.at(-1).toLowerCase())) out.pop();
+      out.push(label);
+    }
+    fields = schema?.fields ?? schema?.model?.schema?.fields ?? null;
+  }
+  return out.join(" › ");
+}
+
+/* ---------- the window ---------- */
+
+const chip = (kind, icon, label) => `<span class="mm-chip mm-chip-${kind}"><i class="fa-solid ${icon}" inert></i> ${label}</span>`;
+
+/** The content of the window. `undo`: true it can be taken back, false it cannot, undefined unknown. */
+export function view({ headline, rows, danger, players, undo, by, ms }) {
+  const chips = [
+    ...(undo === false ? [chip("bad", "fa-ban", say("Nie da się cofnąć", "Cannot be undone"))] : []),
+    ...(players ? [chip("eye", "fa-eye", say("Gracze to zobaczą", "Players will see it"))] : []),
+    ...(undo === true ? [chip("ok", "fa-rotate-left", say("Można cofnąć", "Can be undone"))] : []),
+  ];
+  const foot = [
+    ...(by ? [`${say("Prosi", "Asked by")}: ${esc(by)}`] : []),
+    ...(ms ? [say(`Brak odpowiedzi przez ${Math.round(ms / 1000)} s oznacza odmowę`, `No answer within ${Math.round(ms / 1000)} s means no`)] : []),
+  ].join(" · ");
+  return `<div class="mm-view${danger ? " mm-danger" : ""}"><header><h3>${esc(headline)}</h3>${chips.length ? `<div class="mm-chips">${chips.join("")}</div>` : ""}</header><div class="mm-body" tabindex="0"><ul class="mm-rows">${rows.join("")}</ul></div>${foot ? `<p class="mm-foot">${foot}</p>` : ""}</div>`;
+}
+
+/** Show it and wait. Closing, "no" and the time running out all mean no. `yes`: "delete" for a pure deletion. */
+export async function ask({ title, yes, noLabel, yesLabel, ms, ...content }) {
+  let dialog, timer;
+  const deleting = yes === "delete";
+  const answer = await foundry.applications.api.DialogV2.wait({
+    window: { title: title ?? say("Claude prosi o zgodę", "Claude asks for approval"), resizable: true },
+    classes: ["moinens-mcp-dialog"],
+    position: { width: 640 },
+    content: view({ ms, danger: deleting, ...content }),
+    buttons: [
+      { action: "yes", label: yesLabel ?? (deleting ? say("Usuń", "Delete") : say("Zatwierdź", "Approve")), icon: deleting ? "fa-solid fa-trash" : "fa-solid fa-check", class: content.danger || deleting ? "mm-yes mm-yes-danger" : "mm-yes" },
+      { action: "no", label: noLabel ?? say("Odmów", "Refuse"), icon: "fa-solid fa-xmark", default: true, class: "mm-no" },
+    ],
+    rejectClose: false,
+    render: (_event, app) => {
+      dialog = app;
+      timer ??= setTimeout(() => dialog.close(), ms);
+    },
+  });
+  clearTimeout(timer);
+  return answer === "yes";
+}

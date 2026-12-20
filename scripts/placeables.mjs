@@ -9,6 +9,7 @@
 //   that switches behaviors on and off; regions with other behaviors are named to the Gamemaster first;
 // - the Gamemaster confirms deletions, changes of several existing objects, and everything players would
 //   see at once (active or viewed scene).
+import * as view from "./dialog-view.mjs";
 import { assertArea, readAllowed } from "./admin.mjs";
 import { MAX_BULK } from "./guard.mjs";
 import { matchDocs, uuidTail } from "./match.mjs";
@@ -501,13 +502,6 @@ const short = (v) => {
   return s.length > 300 ? `${s.slice(0, 300)}… (${s.length})` : s;
 };
 
-/** What players will read, never cut. */
-const READ_BY_PLAYERS = ["name", "text"];
-const fullRows = (label, data) => READ_BY_PLAYERS.filter((k) => data[k]).map((k) => `${label} ${k}: ${data[k]}`);
-const changeRow = (label, c) => (READ_BY_PLAYERS.includes(c.path)
-  ? `${label} ${c.path}: ${c.before ?? ""} → ${c.after ?? ""}`
-  : `${label} ${c.path}: ${short(c.before)} → ${short(c.after)}`);
-
 function reasons({ scene, deletes, visible, several, triggers, combatants, relinked }) {
   const out = [];
   if (relinked) out.push(say("Zmienia się powiązanie tokenu z aktorem: własne dane tokenu mogą przepaść.", "The link between token and actor changes: data of the token's own may be lost."));
@@ -521,12 +515,12 @@ function reasons({ scene, deletes, visible, several, triggers, combatants, relin
 }
 
 /** Ask if there is a reason to, and make sure what was shown is still true afterwards. */
-export async function approve(ctx, scene, why, rows, state) {
+export async function approve(ctx, scene, why, rows, state, meta) {
   if (why.length) {
     const before = json(state());
-    const title = `${say("Claude chce zmienić zawartość sceny", "Claude wants to change what is on the scene")}: ${scene.name} (${ctx.user?.name})`;
-    const items = [...why.map((r) => `<li><strong>${esc(r)}</strong></li>`), ...rows.map((r) => `<li style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r)}</li>`)];
-    if (!await ctx.confirm(title, items)) fail("the change was not confirmed by the Gamemaster");
+    const title = `${say("Claude chce zmienić zawartość sceny", "Claude wants to change what is on the scene")}: ${scene.name}`;
+    const items = [...why.map((r) => view.note(r)), ...(typeof rows === "function" ? rows() : rows).map((r) => (typeof r === "string" ? view.line(r) : r.li))];
+    if (!await ctx.confirm(title, items, undefined, { players: !!scene.active || viewers(scene).length > 0, ...meta })) fail("the change was not confirmed by the Gamemaster");
     ctx.inTime();
     if (json(state()) !== before) fail("the scene changed while the dialog was open, nothing was changed");
   }
@@ -543,7 +537,11 @@ const capped = (items, what) => {
 };
 
 const head = (scene, type) => ({ scene: scene.name, sceneId: scene.id, type });
-const describeNew = (type, data) => `${type} ${data.name ?? data.text ?? ""} ${short(data)}`;
+/** A new (or restored) object with all its data. */
+const newBlock = (type, data) => ({ li: view.group({
+  kind: "new", type: TYPES[type].doc, name: data.name || data.text || TYPES[type].doc,
+  rows: Object.entries(data).filter(([key]) => !["_id", "_stats"].includes(key)).map(([key, v]) => view.field(view.fieldLabel(key, TYPES[type].doc), v)),
+}) });
 const failed = (e) => ({ ok: false, error: e.message, warning: "only part may have been applied" });
 
 /* ---------- creating ---------- */
@@ -599,10 +597,7 @@ async function createObjects(data, ctx) {
     }
   }
   const visible = planned.some((p) => seen(scene, type, p));
-  const rows = planned.flatMap((p) => {
-    const made = type === "token" ? { name: p.name, ...p.data } : p.data;
-    return [`+ ${describeNew(type, made)}`, ...fullRows("+", made)];
-  });
+  const rows = () => planned.map((p) => newBlock(type, type === "token" ? { name: p.name, ...p.data } : p.data));
   const why = reasons({ scene, visible, triggers: triggersNow() });
   if (data.dryRun) return { ...head(scene, type), add: planned.map((p) => (p.name ? { name: p.name, ...p.data } : p.data)), ...(why.length ? { gamemasterConfirms: why } : {}), gamemasterAsked: why.length > 0 };
   await approve(ctx, scene, why, rows, () => [sceneState(scene, type, []), triggersNow()]);
@@ -725,7 +720,10 @@ async function change(ctx, scene, type, wanted, { dryRun, undo = true, animate =
   if (dryRun) return preview;
   if (!planned.length) return { result: { ...head(scene, type), note: "nothing needed to change" }, undo: null };
 
-  const rows = planned.flatMap((p) => p.changes.map((c) => changeRow(`${labelOf(type, p.doc) || type} [${p.doc.id}]`, c)));
+  const rows = () => planned.map((p) => ({ li: view.group({
+    type: TYPES[type].doc, name: labelOf(type, p.doc) || type, tech: [p.doc.id, ...p.changes.map((c) => c.path)],
+    rows: p.changes.map((c) => view.change(view.fieldLabel(c.path, TYPES[type].doc), c.before, c.after)),
+  }) }));
   await approve(ctx, scene, why, rows, () => [sceneState(scene, type, planned.map((p) => p.doc.id)), triggersNow()]);
   const { done, error } = await writeChanges(scene, type, planned);
   return {
@@ -794,7 +792,7 @@ async function remove(ctx, scene, type, docs, { dryRun, undo = true }) {
   if (!docs.length) return { result: { ...head(scene, type), note: "nothing to remove" }, undo: null };
 
   await approve(ctx, scene, why, docs.map((d) => `- ${labelOf(type, d) || type} [${d.id}] ${type === "wall" ? short(sourceOf(d).c) : `${sourceOf(d).x ?? ""}, ${sourceOf(d).y ?? ""}`}`),
-    () => [sceneState(scene, type, docs.map((d) => d.id)), triggersNow(), combatantsNow()]);
+    () => [sceneState(scene, type, docs.map((d) => d.id)), triggersNow(), combatantsNow()], { danger: true, undo: true });
   if (combatants.length) assertArea("combat");
   const kept = docs.map(stored);
   let error;
@@ -860,7 +858,7 @@ async function undoDelete(data, ctx) {
   const names = missing.map((d) => d.name ?? d.text ?? d._id);
   if (data.dryRun) return { ...head(scene, type), restore: names, ...(why.length ? { gamemasterConfirms: why } : {}) };
   if (!missing.length) return { result: { ...head(scene, type), note: "nothing to restore" }, undo: null };
-  await approve(ctx, scene, why, missing.flatMap((d) => [`+ ${d.name ?? d.text ?? d._id}`, ...fullRows("+", d)]),
+  await approve(ctx, scene, why, () => missing.map((d) => newBlock(type, d)),
     () => [sceneState(scene, type, missing.map((d) => d._id)), triggersNow()]);
   await scene.createEmbeddedDocuments(docName, structuredClone(missing), { keepId: true });
   const restored = missing.filter((d) => scene[coll].get(d._id)).length;

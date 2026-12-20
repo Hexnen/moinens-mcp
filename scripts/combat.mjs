@@ -10,6 +10,7 @@
 //
 // Whatever players can see is confirmed by the Gamemaster first, with the exact change listed. A change
 // that fails halfway is returned with its undo data (ok: false), or rolled back.
+import * as view from "./dialog-view.mjs";
 import { readAllowed } from "./admin.mjs";
 import { checkFormula } from "./chat.mjs";
 import { matchDocs as matches, uuidTail } from "./match.mjs";
@@ -38,10 +39,10 @@ const systemOf = (combat) => (isTactics(combat) ? "tactics" : cardsModule() ? "c
 const snapshot = (combat) => JSON.stringify([combat.round, combat.turn ?? null, tacticsRaw(combat),
   list(combat.combatants).map((c) => [c.id, !!c.hidden, !!c.defeated, c.initiative ?? null])]);
 
-async function approve(ctx, title, rows, combat) {
+async function approve(ctx, title, rows, combat, meta) {
   const seen = combat && snapshot(combat);
-  const items = rows.map((row) => `<li>${esc(row)}</li>`);
-  if (!await ctx.confirm(`${ctx.user?.name}: ${title}`, items)) throw new Error("the change was not confirmed by the Gamemaster");
+  const items = rows.map((row) => (typeof row === "string" ? view.line(row) : row.li));
+  if (!await ctx.confirm(`Claude: ${title}`, items, undefined, meta)) throw new Error("the change was not confirmed by the Gamemaster");
   ctx.inTime();
   if (combat && (!game.combats.get(combat.id) || snapshot(combat) !== seen)) throw new Error("the combat changed while the dialog was open, nothing was changed");
 }
@@ -181,7 +182,7 @@ writes.combat_create = async (data, ctx) => {
     `${say("Uczestnicy", "Combatants")}: ${add.map((t) => named(t)).join(", ") || "-"}`,
     ...(initiative ? [`${say("Rzut na inicjatywę (na czat)", "Roll initiative (posts to chat)")}: ${rolls.map((t) => named(t)).join(", ") || "-"}`] : []),
     ...(start ? [say("Rozpocznij walkę (runda 1)", "Start the combat (round 1)")] : []),
-  ]);
+  ], undefined, { undo: true });
   const previous = list(game.combats).find((c) => c.active && c.scene?.id === scene.id)?.id ?? null;
   const combat = await getDocumentClass("Combat").create({ scene: scene.id, active: activate });
   if (!combat) throw new Error("Foundry or a module refused to create the combat");
@@ -233,7 +234,7 @@ writes.combat_add = async (data, ctx) => {
   if (!add.length) return { result: { note: "nothing to add", ...skipped }, undo: null };
   const hidden = add.map((t) => combatantData(t, data.hidden).hidden);
   if (!unseen(combat, hidden)) {
-    await approve(ctx, say("dodać do walki?", "add to the combat?"), [where(combat), ...add.map((t, i) => `+ ${named(t, hidden[i])}`)], combat);
+    await approve(ctx, say("dodać do walki?", "add to the combat?"), [where(combat), ...add.map((t, i) => `+ ${named(t, hidden[i])}`)], combat, { undo: true });
   }
   let made, error;
   try {
@@ -256,7 +257,7 @@ writes.combat_remove = async (data, ctx) => {
   if (data.dryRun) return { preview: { combat: combat.id, remove: gone.map((c) => ({ id: c.id, name: c.name })) }, gamemasterAsked: gone.length > 0 && !unseen(combat, gone.map((c) => c.hidden)) };
   if (!gone.length) return { result: { note: "nothing to remove" }, undo: null };
   if (!unseen(combat, gone.map((c) => c.hidden))) {
-    await approve(ctx, say("usunąć z walki?", "remove from the combat?"), [where(combat), ...gone.map((c) => `- ${named(c)}`)], combat);
+    await approve(ctx, say("usunąć z walki?", "remove from the combat?"), [where(combat), ...gone.map((c) => `- ${named(c)}`)], combat, { undo: true });
   }
   const kept = gone.map((c) => c.toObject());
   const names = gone.map((c) => c.name);
@@ -280,7 +281,7 @@ writes.combat_restore_combatants = async (data, ctx) => {
   if (!unseen(combat, missing.map((d) => d.hidden))) {
     const scenes = list(game.scenes);
     const nameOf = (d) => d.name || list(scenes.find((s) => s.id === d.sceneId)?.tokens).find((t) => t.id === d.tokenId)?.name || d._id;
-    await approve(ctx, say("przywrócić do walki?", "put back into the combat?"), [where(combat), ...missing.map((d) => `+ ${named({ name: nameOf(d) }, d.hidden)}`)], combat);
+    await approve(ctx, say("przywrócić do walki?", "put back into the combat?"), [where(combat), ...missing.map((d) => `+ ${named({ name: nameOf(d) }, d.hidden)}`)], combat, { undo: false });
   }
   if (missing.length) await combat.createEmbeddedDocuments("Combatant", missing, { keepId: true });
   const restored = missing.filter((d) => list(combat.combatants).some((c) => c.id === d._id)).length;
@@ -308,7 +309,7 @@ writes.combat_initiative = async (data, ctx) => {
     for (const v of values) if (v.value !== null && !Number.isFinite(v.value)) throw new Error("initiative is a number or null");
     if (data.dryRun) return { preview: values.map((v) => ({ id: v.doc.id, name: v.doc.name, from: v.doc.initiative ?? null, to: v.value })), gamemasterAsked: !unseen(combat, values.map((v) => v.doc.hidden)) };
     if (!unseen(combat, values.map((v) => v.doc.hidden))) {
-      await approve(ctx, say("ustawić inicjatywę?", "set initiative?"), [where(combat), ...values.map((v) => `${named(v.doc)}: ${v.doc.initiative ?? "-"} → ${v.value ?? "-"}`)], combat);
+      await approve(ctx, say("ustawić inicjatywę?", "set initiative?"), [where(combat), ...values.map((v) => ({ li: view.change(named(v.doc), v.doc.initiative ?? "-", v.value ?? "-") }))], combat, { undo: true });
     }
     let error;
     try {
@@ -336,7 +337,7 @@ writes.combat_initiative = async (data, ctx) => {
       where(combat),
       ...(formula ? [`${say("Formuła", "Formula")}: ${formula}`] : []),
       ...chosen.map((c) => named(c)),
-    ], combat);
+    ], combat, { undo: true, players: true });
     try {
       await combat.rollInitiative(chosen.map((c) => c.id), formula ? { formula } : {});
     } catch (e) {
@@ -359,7 +360,7 @@ writes.combat_initiative_restore = async (data, ctx) => {
   const values = data.values.filter((v) => get(v.id));
   if (data.dryRun) return { preview: values };
   if (!unseen(combat, values.map((v) => get(v.id).hidden))) {
-    await approve(ctx, say("przywrócić inicjatywę?", "restore initiative?"), [where(combat), ...values.map((v) => `${named(get(v.id))}: ${get(v.id).initiative ?? "-"} → ${v.initiative ?? "-"}`)], combat);
+    await approve(ctx, say("przywrócić inicjatywę?", "restore initiative?"), [where(combat), ...values.map((v) => ({ li: view.change(named(get(v.id)), get(v.id).initiative ?? "-", v.initiative ?? "-") }))], combat, { undo: false });
   }
   const before = values.map((v) => ({ id: v.id, initiative: get(v.id).initiative ?? null }));
   try {
@@ -398,7 +399,7 @@ writes.combat_turn = async (data, ctx) => {
     where(combat),
     `${say("Teraz", "Now")}: ${say("runda", "round")} ${combat.round}, ${position(combat).current?.name ?? "-"}`,
     ...(data.tactical ? [say("Walka taktyczna (karty)", "Tactical combat (cards)")] : []),
-  ], combat);
+  ], combat, { undo: !data.tactical && !isTactics(combat) });
 
   const before = position(combat);
   const flag = tacticsRaw(combat);
@@ -449,7 +450,7 @@ writes.combat_restore = async (data, ctx) => {
   await approve(ctx, say("cofnąć turę?", "move the combat back?"), [
     where(combat),
     `${say("Runda", "Round")}: ${combat.round} → ${to.round}, ${say("tura", "turn")}: ${combat.turn ?? "-"} → ${to.turn ?? "-"}`,
-  ], combat);
+  ], combat, { undo: false });
   const from = { round: combat.round, turn: combat.turn ?? null };
   const direction = to.round < combat.round || (to.round === combat.round && (to.turn ?? -1) < (combat.turn ?? -1)) ? -1 : 1;
   // card initiative keeps the cards of each round: its own round methods bring them back
@@ -513,7 +514,7 @@ writes.combat_flags = async (data, ctx) => {
     await approve(ctx, say("zmienić uczestników walki?", "change combatants?"), [
       where(combat),
       ...edits.filter((e) => e.fields.length).map((e) => `${e.doc.name}: ${e.fields.map((k) => `${label[k]}: ${yesNo(e.now[k])} → ${yesNo(e.change[k])}`).join(", ")}`),
-    ], combat);
+    ], combat, { undo: true });
   }
   const before = found.map((f) => state(f.doc));
   let error;
@@ -544,14 +545,15 @@ writes.combat_end = async (data, ctx) => {
   const summary = { combat: combat.id, scene: combat.scene?.name ?? null, round: combat.round, combatants: list(combat.combatants).map((c) => c.name) };
   if (data.dryRun) return { preview: summary, gamemasterAsked: true };
   const rows = [
-    `<li>${say("Scena", "Scene")}: <strong>${esc(summary.scene ?? "-")}</strong>, ${say("runda", "round")} ${esc(combat.round)}</li>`,
-    `<li>${say("Uczestnicy", "Combatants")}: ${summary.combatants.map(esc).join(", ") || "-"}</li>`,
-    `<li>${say("Walka zostanie usunięta, nie da się tego cofnąć.", "The combat will be deleted, this cannot be undone.")}</li>`,
-    ...(data.reactivate ? [`<li>${say("Poprzednia walka znów stanie się aktywna.", "The previous combat becomes active again.")}</li>`] : []),
-    ...(tactics ? [`<li>${say("Walka taktyczna: procedura końca sceny (odpoczynek) zostanie pominięta.", "Tactical combat: the end-of-scene procedure (recovery) is skipped.")}</li>`] : []),
+    view.field(say("Scena", "Scene"), summary.scene ?? "-"),
+    view.field(say("Runda", "Round"), combat.round),
+    view.field(say("Uczestnicy", "Combatants"), summary.combatants.join(", ") || "-"),
+    view.warning(say("Walka zostanie usunięta, nie da się tego cofnąć.", "The combat will be deleted, this cannot be undone.")),
+    ...(data.reactivate ? [view.note(say("Poprzednia walka znów stanie się aktywna.", "The previous combat becomes active again."))] : []),
+    ...(tactics ? [view.note(say("Walka taktyczna: procedura końca sceny (odpoczynek) zostanie pominięta.", "Tactical combat: the end-of-scene procedure (recovery) is skipped."))] : []),
   ];
-  const title = say(`${ctx.user?.name}: zakończyć walkę?`, `${ctx.user?.name}: end the combat?`);
-  if (!await ctx.confirm(title, rows)) throw new Error("ending the combat was not confirmed by the Gamemaster");
+  const title = say("Claude: zakończyć walkę?", "Claude: end the combat?");
+  if (!await ctx.confirm(title, rows, undefined, { danger: true, undo: false })) throw new Error("ending the combat was not confirmed by the Gamemaster");
   ctx.inTime();
   if (!game.combats.get(combat.id)) throw new Error("the combat was already ended");
   check();

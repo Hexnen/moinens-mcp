@@ -1,5 +1,6 @@
 // Running the table: roll tables, audio, showing journals and images, pause, pings. Core Foundry only.
 // Same contract as combat.mjs: reads[kind](data, ctx), writes[kind](data, ctx) -> { result, undo }.
+import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea, readAllowed } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
 import { decoded, fileExists, localPath } from "./files.mjs";
@@ -13,16 +14,15 @@ const MAX_LISTED = 40;
 
 const t = (en, pl) => (game.i18n.lang === "pl" ? pl : en);
 const esc = (s) => foundry.utils.escapeHTML(String(s));
-const row = (label, value) => `<li><strong>${esc(label)}:</strong> <span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(value)}</span></li>`;
-const warning = (text) => `<li><strong style="color:#c02020">⚠ ${esc(text)}</strong></li>`;
-const asked = (ctx) => row(t("Asked by", "Prosi"), ctx.user.name);
+const row = view.field;
+const { warning } = view;
 const plain = (html) => String(html ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** Ask, then make sure that what was shown is still what would happen. */
-async function confirmed(ctx, title, rows, replan) {
+async function confirmed(ctx, title, rows, replan, meta) {
   const before = JSON.stringify(replan());
-  if (!await ctx.confirm(title, [asked(ctx), ...rows])) throw new Error("not confirmed by the Gamemaster, nothing was done");
+  if (!await ctx.confirm(title, rows, undefined, meta)) throw new Error("not confirmed by the Gamemaster, nothing was done");
   ctx.inTime(); // also refuses when edits or the area were switched off meanwhile
   if (JSON.stringify(replan()) !== before) throw new Error("something changed while the dialog was open, nothing was done");
 }
@@ -164,7 +164,7 @@ writes.table_draw = async (data, ctx) => {
       ...linked.map(({ uuid, doc }) => row(t("Linked document", "Podlinkowany dokument"), doc ? `${doc.name} (${uuid})` : uuid)),
       row(t("Recipients", "Odbiorcy"), t("everyone (public)", "wszyscy (publicznie)")),
       ...secret,
-    ], state);
+    ], state, { players: true, undo: false });
   }
   ctx.inTime();
   if (chat !== "none") assertArea("chat"); // may have been switched off while the dialog was open
@@ -432,7 +432,7 @@ writes.table_show_journal = async (data, ctx) => {
       ...(hidden.length && force ? [warning(t(`HIDDEN from these users by its permissions, they will see it anyway: ${names(hidden)}`,
         `UKRYTE przed nimi przez uprawnienia, a mimo to zobaczą: ${names(hidden)}`))] : []),
       ...(hidden.length && !force && !grant ? [row(t("Left out (no permission)", "Pominięci (brak uprawnień)"), names(hidden))] : []),
-    ], () => { const p = plan(); return [p.journal.name, p.page?.name, p.pages.map((x) => [x.id, x.name]), p.shown.map((u) => u.id), p.hidden.map((u) => u.id), p.grants.map((g) => [g.doc.id, g.user.id, g.level])]; });
+    ], () => { const p = plan(); return [p.journal.name, p.page?.name, p.pages.map((x) => [x.id, x.name]), p.shown.map((u) => u.id), p.hidden.map((u) => u.id), p.grants.map((g) => [g.doc.id, g.user.id, g.level])]; }, { players: true, undo: false });
   }
   ctx.inTime();
   // never with an empty list: the server would take it as "everybody"
@@ -462,7 +462,7 @@ writes.table_revoke_journal = async (data, ctx) => {
   if (data.dryRun) return { journal: journal.name, restores: found.map((r) => r.doc.name), gamemasterAsked: true };
   await confirmed(ctx, t("Claude wants to take a permission back", "Claude chce cofnąć uprawnienia"),
     [row(t("Journal", "Dziennik"), journal.name), row(t("Restored", "Przywracane"), found.map((r) => r.doc.name).join(", "))],
-    () => found.map((r) => r.doc._source.ownership));
+    () => found.map((r) => r.doc._source.ownership), { undo: false });
   for (const r of found) await r.doc.update({ ownership: r.ownership }, { recursive: false, diff: false });
   return { result: { journal: journal.name, restored: found.map((r) => r.doc.name) }, undo: null };
 };
@@ -533,14 +533,14 @@ writes.table_show_image = async (data, ctx) => {
   if (needsConfirmation) {
     const video = Object.hasOwn(CONST.VIDEO_FILE_EXTENSIONS, src.split(".").pop().toLowerCase());
     await confirmed(ctx, t("Claude wants to show players a picture", "Claude chce pokazać graczom obraz"), [
-      `<li><${video ? "video muted controls" : "img"} src="${esc(src)}" style="max-height:14em;max-width:100%">${video ? "</video>" : ""}</li>`,
+      `<li><${video ? "video muted controls" : "img"} class="mm-shown" src="${esc(src)}">${video ? "</video>" : ""}</li>`,
       row(t("File", "Plik"), src),
       ...(title ? [row(t("Title", "Tytuł"), title)] : []),
       ...(caption ? [row(t("Caption", "Podpis"), caption)] : []),
       row(t("Recipients", "Odbiorcy"), names(now.online)),
       ...(now.hidden.length ? [warning(t(`It belongs to "${now.of}", HIDDEN from these users by its permissions: ${names(now.hidden)}`,
         `Należy do „${now.of}”, co uprawnienia UKRYWAJĄ przed: ${names(now.hidden)}`))] : []),
-    ], () => { const p = plan(); return [p.online.map((u) => u.id), p.hidden.map((u) => u.id), p.of]; });
+    ], () => { const p = plan(); return [p.online.map((u) => u.id), p.hidden.map((u) => u.id), p.of]; }, { players: true, undo: false });
   }
   ctx.inTime();
   // no uuid: it would give players the document's name. Never an empty user list: that means everybody.
@@ -558,7 +558,7 @@ writes.table_pause = async (data, ctx) => {
   // pausing shows nothing secret and only stops movement; letting the game run again is the Gamemaster's call
   if (!data.paused) {
     await confirmed(ctx, t("Claude wants to unpause the game", "Claude chce wznowić grę"),
-      [row(t("Effect", "Skutek"), t("Players will be able to move again.", "Gracze znów będą mogli się ruszać."))], () => game.paused);
+      [row(t("Effect", "Skutek"), t("Players will be able to move again.", "Gracze znów będą mogli się ruszać."))], () => game.paused, { players: true, undo: true });
   }
   ctx.inTime();
   game.togglePause(data.paused, { broadcast: true });

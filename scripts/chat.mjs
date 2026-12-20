@@ -5,6 +5,8 @@
 export const reads = {};
 export const writes = {};
 
+import * as view from "./dialog-view.mjs";
+
 const ID = "moinens-mcp";
 const MAX_TEXT = 4000;
 const MAX_DICE = 100;
@@ -98,17 +100,15 @@ function preview(plan) {
   };
 }
 
-function rows(plan, user) {
+function rows(plan) {
   const t = (en, polish) => (pl() ? polish : en);
-  const row = (label, value) => `<li><strong>${label}:</strong> <span style="white-space:pre-wrap">${esc(value)}</span></li>`;
   return [
-    row(t("Asked by", "Prosi"), user.name),
-    row(t("Recipients", "Odbiorcy"), plan.names ? plan.names.join(", ") : t("everyone (public)", "wszyscy (publicznie)")),
-    row(t("Speaker", "Mówi"), plan.alias),
+    view.field(t("Recipients", "Odbiorcy"), plan.names ? plan.names.join(", ") : t("everyone (public)", "wszyscy (publicznie)")),
+    view.field(t("Speaker", "Mówi"), plan.alias),
     ...(plan.roll
-      ? [row(t("Dice roll", "Rzut"), plan.formula), ...(plan.shown ? [row(t("Description", "Opis"), plan.shown)] : [])]
-      : [row(t("Text", "Treść"), plan.shown)]),
-    `<li>${t("Players will see this; it cannot be unseen.", "Gracze to zobaczą; nie da się tego cofnąć z ich pamięci.")}</li>`,
+      ? [view.field(t("Dice roll", "Rzut"), plan.formula), ...(plan.shown ? [view.whole(t("Description", "Opis"), plan.shown)] : [])]
+      : [view.whole(t("Text", "Treść"), plan.shown)]),
+    view.note(t("Players will see this; it cannot be unseen.", "Gracze to zobaczą; nie da się tego cofnąć z ich pamięci.")),
   ];
 }
 
@@ -118,7 +118,7 @@ writes.chatSend = async (data, ctx) => {
 
   if (!plan.gmOnly) {
     const title = pl() ? "Claude chce napisać na czacie" : "Claude wants to post in chat";
-    if (!await ctx.confirm(title, rows(plan, ctx.user))) throw new Error("the message was not confirmed by the Gamemaster");
+    if (!await ctx.confirm(title, rows(plan), undefined, { players: true, undo: false })) throw new Error("the message was not confirmed by the Gamemaster");
     if (!game.settings.get(ID, "allowEdits")) throw new Error("edits are switched off in this world (module setting)");
     // the world may have moved while the dialog was open: send only what was shown
     if (JSON.stringify(planMessage(data, ctx.user)) !== JSON.stringify(plan)) {

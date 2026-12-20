@@ -68,13 +68,7 @@
   "MOINENSMCP.Accounts.Name": "Accounts allowed to use the bridge",
   "MOINENSMCP.Accounts.Hint": "User names or ids of the MCP server's account, comma separated. Only Assistant GM or Gamemaster accounts count.",
   "MOINENSMCP.Confirm.Title": "Claude wants to delete",
-  "MOINENSMCP.Confirm.Text": "{user} asks to permanently delete:",
-  "MOINENSMCP.Confirm.Yes": "Delete",
-  "MOINENSMCP.Confirm.No": "Refuse",
   "MOINENSMCP.Configure.Title": "Claude wants to change settings",
-  "MOINENSMCP.Configure.Text": "{user} asks to change:",
   "MOINENSMCP.Configure.Enable": "Enable module",
-  "MOINENSMCP.Configure.Disable": "Disable module",
-  "MOINENSMCP.Configure.Yes": "Apply",
-  "MOINENSMCP.Configure.No": "Refuse"
+  "MOINENSMCP.Configure.Disable": "Disable module"
 }

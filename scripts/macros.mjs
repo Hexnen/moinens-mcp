@@ -3,6 +3,7 @@
 // is owned by no player, and nothing here runs a macro. A hotbar is changed only for the Gamemaster whose
 // tab executes the request, never for another user.
 // Same contract as combat.mjs: writes[kind](data, ctx) -> { result, undo }.
+import * as view from "./dialog-view.mjs";
 import { MACRO_TYPES, codeProblem, nameProblem, normalizeCode } from "./guard.mjs";
 import { file, IMAGE } from "./token-fields.mjs";
 
@@ -123,7 +124,7 @@ async function makeFolders({ planned }) {
 /* ---------- the dialog ---------- */
 
 // the newline after <pre> is eaten by the HTML parser, so a leading one of the code survives
-const box = (code) => `<pre style="max-height:40vh;width:min(680px,80vw);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;text-align:left;border:1px solid;padding:0.5em">\n${esc(code)}</pre>`;
+const box = (code) => `<pre style="max-height:40vh;overflow:auto" class="mm-code">\n${esc(code)}</pre>`;
 
 const size = (code) => say(`wierszy: ${code.split("\n").length}, znaków: ${code.length}`, `${code.split("\n").length} lines, ${code.length} characters`);
 
@@ -137,27 +138,29 @@ function reach(source) {
     + (flags.length ? `<p>${say("Flagi modułów (mogą zmieniać sposób uruchamiania, np. jako MG)", "Module flags (they may change how it runs, e.g. as GM)")}: <strong>${esc(flags.join(", "))}</strong></p>` : "");
 }
 
-async function agree(ctx, verb, next, source, previous, note = "") {
+async function agree(ctx, verb, next, source, previous, note = "", meta = {}) {
   const title = say("Claude chce zmienić makro (kod)", "Claude wants to change a macro (code)");
   const warning = next.type === "script"
     ? say("To skrypt: po uruchomieniu może zrobić w Foundry wszystko, co może klikający. Przeczytaj cały kod.", "This is a script: when run it can do in Foundry anything the person clicking can. Read all of the code.")
     : say("Makro czatu: po uruchomieniu wysyła ten tekst jako polecenie czatu.", "A chat macro: when run it sends this text as a chat command.");
-  let row = `<li><p>${verb} <strong>${esc(next.name)}</strong> (${esc(next.type)}), ${size(next.command)}</p>`;
+  let row = `<p>${verb} <strong>${esc(next.name)}</strong> (${esc(next.type)}), ${size(next.command)}</p>`;
   if (previous && previous.name !== next.name) row += `<p>${say("Poprzednia nazwa", "Previous name")}: ${esc(previous.name)}</p>`;
   if (previous && previous.type !== next.type) row += `<p>${say("Poprzedni typ", "Previous type")}: ${esc(previous.type)}</p>`;
   if (next.img !== undefined && next.img !== (previous ? previous.img : null)) {
     row += `<p>${say("Ikona", "Icon")}: ${esc(next.img)}${previous ? ` (${say("poprzednio", "previously")}: ${esc(previous.img)})` : ""}</p>`;
   }
-  row += `${note}<p><strong>${warning}</strong></p>${reach(source)}${box(next.command)}`;
-  if (previous && previous.command !== next.command) row += `<p>${say("Poprzedni kod", "Previous code")} (${size(previous.command)}):</p>${box(previous.command)}`;
-  if (!await ctx.confirm(title, [`${row}</li>`])) throw new Error("the change of the macro was not confirmed by the Gamemaster");
+  row += `${note}<p class="mm-warn"><strong>${warning}</strong></p>${reach(source)}${box(next.command)}`;
+  if (previous && previous.command !== next.command) row += `<details><summary>${say("Poprzedni kod", "Previous code")} (${size(previous.command)})</summary>${box(previous.command)}</details>`;
+  const block = view.group({ kind: meta.kind ?? (previous ? "edit" : "new"), type: "Macro", name: next.name, head: row });
+  const players = [...game.users].some((u) => !u.isGM && ((source?.ownership?.[u.id] ?? source?.ownership?.default ?? 0) >= 1));
+  if (!await ctx.confirm(title, [block], undefined, { players, undo: true, danger: meta.kind === "delete" })) throw new Error("the change of the macro was not confirmed by the Gamemaster");
   ctx.inTime();
 }
 
 /** The dialog was about this state of the macro: refuse if it moved while the Gamemaster was reading. */
-async function agreeAbout(ctx, doc, verb, next, previous, note) {
+async function agreeAbout(ctx, doc, verb, next, previous, note, meta) {
   const shown = JSON.stringify(doc.toObject());
-  await agree(ctx, verb, next, doc.toObject(), previous, note);
+  await agree(ctx, verb, next, doc.toObject(), previous, note, meta);
   const now = find(doc.id);
   if (!now || JSON.stringify(now.toObject()) !== shown) throw new Error("the macro changed while the dialog was open, nothing was done");
   return now;
@@ -219,12 +222,12 @@ function place(id, slot, replace) {
 
 const slotRow = ({ slot, before, after }) => {
   const label = (id) => (id ? esc(find(id)?.name ?? `Macro.${id}`) : say("pusto", "empty"));
-  return `<p>${say("Pasek makr, slot", "Hotbar, slot")} <strong>${slot}</strong>: ${label(before)} → ${label(after)}</p>`;
+  return `<p class="mm-change">${say("Pasek makr, slot", "Hotbar, slot")} <strong>${slot}</strong>: ${label(before)} → ${label(after)}</p>`;
 };
 
 async function agreeSlots(ctx, verb, changes) {
   const title = say("Claude chce zmienić twój pasek makr", "Claude wants to change your hotbar");
-  if (!await ctx.confirm(title, [`<li><p>${verb}</p>${changes.map(slotRow).join("")}</li>`])) {
+  if (!await ctx.confirm(title, [`<li><p>${verb}</p>${changes.map(slotRow).join("")}</li>`], undefined, { undo: true })) {
     throw new Error("the change of the hotbar was not confirmed by the Gamemaster");
   }
   ctx.inTime();
@@ -317,10 +320,10 @@ function movable(id) {
 /** One dialog for a list of moves: names and folders only, no code is changed. */
 async function agreeMoves(ctx, verb, moves, note, planned = []) {
   const title = say("Claude chce przenieść makra", "Claude wants to move macros");
-  const rows = moves.map(({ id, to }) => `<p><strong>${esc(find(id).name)}</strong>: ${shownPath(pathOf(folderOf(find(id))))} → ${shownPath(pathOf(to, planned))}</p>`);
+  const rows = moves.map(({ id, to }) => `<p class="mm-change"><strong>${esc(find(id).name)}</strong>: ${shownPath(pathOf(folderOf(find(id))))} → ${shownPath(pathOf(to, planned))}</p>`);
   const shown = () => JSON.stringify(moves.map(({ id }) => find(id)?.toObject() ?? null));
   const before = shown();
-  if (!await ctx.confirm(title, [`<li><p>${verb}</p>${rows.join("")}${note}</li>`])) throw new Error("the move of the macros was not confirmed by the Gamemaster");
+  if (!await ctx.confirm(title, [`<li><p>${verb}</p>${rows.join("")}${note}</li>`], undefined, { undo: true })) throw new Error("the move of the macros was not confirmed by the Gamemaster");
   ctx.inTime();
   if (shown() !== before) throw new Error("a macro changed while the dialog was open, nothing was done");
 }
@@ -473,7 +476,7 @@ writes.macro_delete = async (data, ctx) => {
   const before = content(doc);
   if (data.dryRun) return preview("delete", before);
   const source = doc.toObject();
-  const now = await agreeAbout(ctx, doc, say("USUŃ makro", "DELETE macro"), before);
+  const now = await agreeAbout(ctx, doc, say("USUŃ makro", "DELETE macro"), before, undefined, undefined, { kind: "delete" });
   await now.delete();
   return { result: summary(data.id, before.name), undo: undoStep("recreate", data.id, { data: source }) };
 };
@@ -517,7 +520,7 @@ writes.macro_undo = async ({ step, id, data, after, user, slots, moves, folders 
   if (!force && !same(current, after)) throw new Error(`not undone, somebody changed the macro "${doc.name}" since. Pass force: true to overwrite.`);
   if (step === "delete") {
     if (dryRun) return preview("delete", current);
-    const now = await agreeAbout(ctx, doc, `${verb} ${say("usuń utworzone makro", "delete the created macro")}`, current, undefined, removalNote(folders) + taken.map(slotRow).join(""));
+    const now = await agreeAbout(ctx, doc, `${verb} ${say("usuń utworzone makro", "delete the created macro")}`, current, undefined, removalNote(folders) + taken.map(slotRow).join(""), { kind: "delete" });
     unmoved(taken);
     await assign(taken);
     await now.delete();

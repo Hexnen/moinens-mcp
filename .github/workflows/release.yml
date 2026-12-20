@@ -14,7 +14,7 @@ permissions:
 env:
   # What goes into module.zip (paths from the repo root, module files land at the zip root).
   # Everything the module needs at runtime is listed; dev-only material (dev/, tools/, tests) stays out.
-  ZIP_INCLUDE: "module.json README.md scripts lang"
+  ZIP_INCLUDE: "module.json README.md scripts styles lang"
   # zip -x patterns (a * also matches across folders).
   ZIP_EXCLUDE: ""
 

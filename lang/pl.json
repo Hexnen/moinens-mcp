@@ -68,13 +68,7 @@
   "MOINENSMCP.Accounts.Name": "Konta, które mogą używać mostka",
   "MOINENSMCP.Accounts.Hint": "Nazwy lub identyfikatory konta serwera MCP, po przecinku. Liczą się tylko konta Asystenta MG i Mistrza Gry.",
   "MOINENSMCP.Confirm.Title": "Claude chce usunąć",
-  "MOINENSMCP.Confirm.Text": "{user} prosi o trwałe usunięcie:",
-  "MOINENSMCP.Confirm.Yes": "Usuń",
-  "MOINENSMCP.Confirm.No": "Odmów",
   "MOINENSMCP.Configure.Title": "Claude chce zmienić ustawienia",
-  "MOINENSMCP.Configure.Text": "{user} prosi o zmianę:",
   "MOINENSMCP.Configure.Enable": "Włączyć moduł",
-  "MOINENSMCP.Configure.Disable": "Wyłączyć moduł",
-  "MOINENSMCP.Configure.Yes": "Zastosuj",
-  "MOINENSMCP.Configure.No": "Odmów"
+  "MOINENSMCP.Configure.Disable": "Wyłączyć moduł"
 }

@@ -14,6 +14,7 @@ import * as tokens from "./tokens.mjs";
 import * as levels from "./levels.mjs";
 import * as consoleLog from "./console.mjs";
 import * as sheet from "./sheet.mjs";
+import * as view from "./dialog-view.mjs";
 import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
@@ -201,13 +202,11 @@ function needsConfirmation(ops) {
   });
 }
 
-/** One list item per operation, with every value in full. */
+/** One block per document with everything that happens to it, values in full; and what the headline needs. */
 function changeRows(ops) {
   const none = new Map();
-  const esc = (v) => foundry.utils.escapeHTML(typeof v === "string" ? v : JSON.stringify(v) ?? "");
   const pl = game.i18n.lang === "pl";
-  const labels = pl ? { create: "Utwórz", update: "Zmień", delete: "Usuń" } : { create: "Create", update: "Change", delete: "Delete" };
-  const names = new Map(ops.filter((o) => !o.parent && o.action === "create").map((o) => [o.id, o.data?.name]));
+  const made = new Map(ops.filter((o) => !o.parent && o.action === "create").map((o) => [o.id, o]));
   const flat = (data, path, out) => {
     for (const [key, value] of Object.entries(data)) {
       const at = path ? `${path}.${key}` : key;
@@ -216,13 +215,19 @@ function changeRows(ops) {
     }
     return out;
   };
-  const value = (v) => `<span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(v ?? null)}</span>`;
   const users = [...(game.users ?? [])];
   const players = users.filter((u) => !u.isGM).map((u) => u.id);
   // "ownership.<id>: 0 -> 2" says nothing to a person: name who and what
   const LEVEL = pl ? ["brak", "ograniczony", "obserwator", "właściciel"] : ["none", "limited", "observer", "owner"];
   const level = (v) => (v === undefined || v === null || v === -1 ? (pl ? "domyślne" : "default") : LEVEL[v] ?? v);
   const who = (id) => (id === "default" ? (pl ? "wszyscy gracze" : "all players") : users.find((u) => u.id === id)?.name ?? id);
+  // an id of another document is shown with its name
+  const LINKS = { folder: "folders", playlist: "playlists", journal: "journal" };
+  const named = (path, v) => {
+    const found = typeof v === "string" ? game[LINKS[path.split(".").pop()]]?.get?.(v) : null;
+    return found ? view.value(found.name) : view.value(v);
+  };
+  let playersAffected = false;
   const warnings = (op, doc) => {
     const type = op.parent?.type ?? op.type;
     const root = op.parent ? collectionOf(type).get(op.parent.id) : doc;
@@ -230,71 +235,99 @@ function changeRows(ops) {
     const after = op.parent || op.action === "delete" ? null : foundry.utils.mergeObject(before ?? {}, expand(op.data ?? {}), { inplace: false });
     let out = "";
     if (players.length && type !== "Folder" && (playersSee(before, players) || playersSee(after, players))) {
-      out += ` <strong>(${pl ? "gracze to widzą" : "players see this"})</strong>`;
+      playersAffected = true;
+      out += `<p class="mm-note"><i class="fa-solid fa-eye" inert></i> ${pl ? "gracze to widzą" : "players see this"}</p>`;
     }
     const known = new Set(externalAddresses(doc?.toObject?.()));
     const fresh = externalAddresses(op.data).filter((a) => !known.has(a));
     if (fresh.length) {
-      out += `<p style="overflow-wrap:anywhere"><strong>⚠ ${pl ? "Adres obcego serwera, przeglądarka połączy się z nim przy wyświetleniu" : "Address of another server, browsers call it when this is shown"}: ${fresh.map(esc).join(", ")}</strong></p>`;
+      out += `<p class="mm-warn"><strong>⚠ ${pl ? "Adres obcego serwera, przeglądarka połączy się z nim przy wyświetleniu" : "Address of another server, browsers call it when this is shown"}: ${fresh.map(view.esc).join(", ")}</strong></p>`;
     }
     return out;
   };
-  return ops.map((op) => {
+  /** What disappears together with a deleted document. */
+  const goesWith = (doc) => {
+    const data = doc.toObject?.() ?? {};
+    return ["items", "pages", "effects", "results", "sounds", "cards", "tokens"].flatMap((key) => (Array.isArray(data[key]) && data[key].length
+      ? [view.removed(`${view.fieldLabel(key)} (${data[key].length}): ${data[key].map((d) => d.name || d.text || d._id).join(", ")}`)] : []));
+  };
+
+  const groups = new Map();
+  for (const op of ops) {
     const doc = op.action === "create" ? null : find(op, none);
     if (op.action !== "create" && !doc) throw new Error(`${op.type}.${op.id} does not exist`);
-    const name = doc?.name ?? op.data?.name ?? op.id;
-    const parent = op.parent ? ` (${esc(collectionOf(op.parent.type).get(op.parent.id)?.name ?? names.get(op.parent.id) ?? op.parent.id)})` : "";
-    const head = `${labels[op.action]} <strong>${esc(op.type)}</strong>: ${esc(name)}${parent}`;
-    let more = "";
+    const id = op.parent?.id ?? op.id;
+    const type = op.parent?.type ?? op.type;
+    let group = groups.get(`${type}.${id}`);
+    if (!group) {
+      const root = op.parent ? collectionOf(type).get(id) : doc;
+      const data = op.parent ? made.get(id)?.data : op.data;
+      group = {
+        kind: "edit", type, name: root?.name ?? data?.name ?? id, img: root?.thumb ?? root?.img,
+        head: "", rows: [], tech: [`${type}.${id}`],
+      };
+      groups.set(`${type}.${id}`, group);
+    }
+    if (!op.parent && op.action !== "update") group.kind = op.action === "create" ? "new" : "delete";
+
+    const rows = [];
+    let extra = "";
     if (op.action === "delete") {
       const held = op.type === "Folder" && !op.parent ? folderContents(doc, new Set(ops.map((o) => o.id))) : null;
       if (held && (held.documents || held.folders)) {
-        more = pl ? ` (zawartość przejdzie poziom wyżej: ${held.documents} dok., ${held.folders} folderów)` : ` (contents move up: ${held.documents} documents, ${held.folders} folders)`;
+        rows.push(view.note(pl ? `Zawartość przejdzie poziom wyżej: ${held.documents} dok., ${held.folders} folderów` : `Contents move up: ${held.documents} documents, ${held.folders} folders`));
       }
+      rows.push(...goesWith(doc));
     } else if (op.copyOf !== undefined) {
-      more = pl ? ` (kopia „${esc(op.copyOf)}”)` : ` (copy of "${esc(op.copyOf)}")`;
+      rows.push(view.note(pl ? `Kopia „${op.copyOf}”` : `Copy of "${op.copyOf}"`));
     } else {
       const old = doc?.toObject();
-      const lines = flat(expand(op.data ?? {}), "", []).filter(([path]) => path !== "_id").map(([path, next]) => {
+      const subtype = doc?.type ?? op.data?.type;
+      if (op.replace) rows.push(view.note(pl ? "Cała zawartość zostaje zastąpiona: pola spoza tej listy wracają do domyślnych." : "The whole content is replaced: fields not listed go back to their defaults."));
+      for (const [path, next] of flat(expand(op.data ?? {}), "", [])) {
+        // the name of something new is the title of its block
+        if (path === "_id" || (!old && !op.parent && path === "name")) continue;
         const owner = /^ownership\.([^.]+)$/.exec(path)?.[1];
-        const shown = (v) => value(owner ? level(v) : v);
-        const before = old ? `${shown(foundry.utils.getProperty(old, path))} → ` : "";
-        return `<li>${owner ? `${pl ? "Uprawnienia" : "Permission"}: ${esc(who(owner))}` : esc(path)}: ${before}${shown(next)}</li>`;
-      });
-      more = `<ul>${lines.join("")}</ul>`;
+        const shown = (v) => (owner ? view.value(level(v)) : named(path, v));
+        const label = owner ? `${pl ? "Uprawnienia" : "Permission"}: ${who(owner)}` : view.fieldLabel(path, op.type, subtype);
+        rows.push(view.changeHtml(label, old ? shown(foundry.utils.getProperty(old, path)) : null, shown(next)));
+        group.tech.push(`${op.parent ? `${op.type}.${op.id}: ` : ""}${path}`);
+      }
     }
     if (op.activate) {
-      more = `<p><strong>${pl ? "Scena zostanie aktywowana: wszyscy gracze zostaną na nią przeniesieni. Teraz aktywna" : "The scene is activated: all players are moved to it. Active now"}: ${esc(game.scenes.active?.name ?? "—")}</strong></p>${more}`;
+      extra = `<p class="mm-warn"><strong>${pl ? "Scena zostanie aktywowana: wszyscy gracze zostaną na nią przeniesieni. Teraz aktywna" : "The scene is activated: all players are moved to it. Active now"}: ${view.esc(game.scenes.active?.name ?? "—")}</strong></p>`;
+      playersAffected ||= players.length > 0;
     }
-    return `<li>${head}${warnings(op, doc)}${more}</li>`;
-  });
+    const head = warnings(op, doc) + extra;
+    if (!op.parent) {
+      group.head += head;
+      group.rows.push(...rows);
+    } else {
+      const tag = { create: ["add", pl ? "Dodane" : "Added"], update: ["field", pl ? "Zmiana w" : "Change in"], delete: ["remove", pl ? "Usuwane" : "Removed"] }[op.action];
+      const name = doc?.name ?? op.data?.name ?? op.id;
+      group.rows.push(`<li class="mm-${tag[0]}"><span class="mm-tag">${tag[1]}</span> ${view.esc(view.typeName(op.type))}: <strong>${view.esc(name)}</strong>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}</li>`);
+    }
+  }
+  const list = [...groups.values()];
+  return { rows: list.map(view.group), names: list.map((g) => g.name), kinds: new Set(list.map((g) => g.kind)), players: playersAffected };
 }
 
 async function confirmChanges(ops, user, ms) {
-  const esc = foundry.utils.escapeHTML;
   const pl = game.i18n.lang === "pl";
-  const t = (key, data) => game.i18n.format(`MOINENSMCP.Confirm.${key}`, data);
   const onlyDeletes = ops.every((o) => o.action === "delete");
-  const count = new Set(ops.map((o) => o.parent?.id ?? o.id)).size;
-  const title = onlyDeletes ? t("Title") : pl ? "Potwierdź zmiany" : "Confirm changes";
-  const text = onlyDeletes ? t("Text", { user: esc(user.name) })
-    : pl ? `${esc(user.name)} chce zmienić świat (dokumentów: ${count}):` : `${esc(user.name)} wants to change the world (${count} documents):`;
-  let dialog, timer;
-  const answer = await foundry.applications.api.DialogV2.wait({
-    window: { title },
-    content: `<p>${text}</p><ul style="max-height:50vh;overflow:auto">${changeRows(ops).join("")}</ul>`,
-    buttons: [
-      { action: "yes", label: onlyDeletes ? t("Yes") : pl ? "Zatwierdź" : "Apply", icon: onlyDeletes ? "fa-solid fa-trash" : "fa-solid fa-check" },
-      { action: "no", label: t("No"), icon: "fa-solid fa-xmark", default: true },
-    ],
-    rejectClose: false,
-    render: (_event, app) => {
-      dialog = app;
-      timer ??= setTimeout(() => dialog.close(), ms);
-    },
+  const { rows, names, kinds, players } = changeRows(ops);
+  const kind = kinds.size === 1 ? [...kinds][0] : null;
+  const verb = kind === "delete" ? (pl ? "usunąć" : "delete") : kind === "new" ? (pl ? "utworzyć" : "create") : pl ? "zmienić" : "change";
+  const what = names.length > 4 ? (pl ? `dokumentów: ${names.length}` : `${names.length} documents`) : names.join(", ");
+  return view.ask({
+    title: onlyDeletes ? game.i18n.localize("MOINENSMCP.Confirm.Title") : pl ? "Potwierdź zmiany" : "Confirm changes",
+    headline: `${pl ? "Claude chce" : "Claude wants to"} ${verb}: ${what}${ops.some((o) => o.activate) ? (pl ? " (i aktywować scenę)" : " (and activate the scene)") : ""}`,
+    rows, by: user.name, players, ms,
+    // the server keeps what was there before and can put it back
+    undo: true,
+    danger: ops.some((o) => o.action === "delete"),
+    yes: onlyDeletes ? "delete" : undefined,
   });
-  clearTimeout(timer);
-  return answer === "yes";
 }
 
 function describe(type, subtype) {
@@ -328,25 +361,8 @@ function describe(type, subtype) {
 const EXTENSIONS = [scenes, chat, combat, packs, admin, actions, macros, placeables, table, tokens, levels, consoleLog, sheet];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
-async function confirmDialog(title, rows, ms) {
-  const t = (key) => game.i18n.localize(`MOINENSMCP.Configure.${key}`);
-  let dialog, timer;
-  const answer = await foundry.applications.api.DialogV2.wait({
-    window: { title },
-    content: `<ul style="max-height:50vh;overflow:auto">${rows.join("")}</ul>`,
-    buttons: [
-      { action: "yes", label: t("Yes"), icon: "fa-solid fa-check" },
-      { action: "no", label: t("No"), icon: "fa-solid fa-xmark", default: true },
-    ],
-    rejectClose: false,
-    render: (_event, app) => {
-      dialog = app;
-      timer ??= setTimeout(() => dialog.close(), ms);
-    },
-  });
-  clearTimeout(timer);
-  return answer === "yes";
-}
+/** The window of every other request. `meta`: headline flags, see view() in dialog-view.mjs. */
+const confirmDialog = (title, rows, ms, meta) => view.ask({ headline: title, rows, ...meta, ms });
 
 export function createBridge(page) {
   const seen = new Map();   // requestId -> result, so a repeated request never writes twice
@@ -423,7 +439,7 @@ export function createBridge(page) {
       inTime(deadline);
       admin.assertAllowed(data);
     },
-    confirm: (title, rows, ms) => confirmDialog(title, rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS)),
+    confirm: (title, rows, ms, meta) => confirmDialog(title, rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS), { by: user?.name, ...meta }),
   });
 
   return async function bridge(data, { user, timeout } = {}) {

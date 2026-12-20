@@ -16,6 +16,9 @@
   "esmodules": [
     "scripts/module.mjs"
   ],
+  "styles": [
+    "styles/dialog.css"
+  ],
   "languages": [
     {
       "lang": "en",

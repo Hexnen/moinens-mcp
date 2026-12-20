@@ -4,6 +4,7 @@
 // Only packs of the world are written: module and system packs are replaced when their package is updated.
 // Macro contents are never written (code). A locked pack is unlocked only after the Gamemaster agreed,
 // and locked again afterwards.
+import * as view from "./dialog-view.mjs";
 import { assertSceneDeletable } from "./deletion.mjs";
 import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
 import { assertArea } from "./admin.mjs";
@@ -81,14 +82,15 @@ async function unlocked(pack, job) {
   }
 }
 
-/** Ask the Gamemaster, then make sure the request is still wanted. A line is plain text, or {html}. */
-async function approve(ctx, title, lines, pack) {
+/** Ask the Gamemaster, then make sure the request is still wanted. A line is plain text, {html} inside an item, or {li}. */
+async function approve(ctx, title, lines, pack, meta) {
   const rows = [...lines];
   if (pack?.locked) {
     rows.unshift(say("Kompendium jest zablokowane: zostanie odblokowane na czas zmiany i zablokowane ponownie.",
       "The compendium is locked: it is unlocked for this change and locked again."));
   }
-  if (!await ctx.confirm(`${title} (${ctx.user?.name})`, rows.map((r) => `<li>${r.html ?? esc(r)}</li>`))) {
+  const items = rows.map((r) => r.li ?? (r.html ? `<li class="mm-add">${r.html}</li>` : view.line(r)));
+  if (!await ctx.confirm(title, items, undefined, meta)) {
     throw new Error("the change was not confirmed by the Gamemaster");
   }
   ctx.inTime();
@@ -116,7 +118,7 @@ function contentLines(documents) {
     if (max < 200) return `+ ${name} (${say(`treść niepokazana, ${text.length} znaków`, `contents not shown, ${text.length} characters`)})`;
     const cut = text.length - max;
     return {
-      html: `+ <strong>${esc(name)}</strong><pre style="max-height:10em;overflow:auto;white-space:pre-wrap">${esc(text.slice(0, max))}</pre>`
+      html: `<span class="mm-tag">${say("Dodane", "Added")}</span> <strong>${esc(name)}</strong><pre>${esc(text.slice(0, max))}</pre>`
         + (cut > 0 ? `<em>${say(`Nie pokazano jeszcze ${cut} znaków; gracze dostaną całość.`, `${cut} more characters are not shown; players get all of it.`)}</em>` : ""),
     };
   });
@@ -384,7 +386,7 @@ writes.pack_create = async (data, ctx) => {
   const plan = data.folder ? planSidebar(data.folder, data.newFolders) : null;
   const preview = { pack: `world.${name}`, label, type: data.type, visibleToPlayers: visible, ...(plan ? { folder: sidebarPath(plan.id, plan.newFolders) } : {}) };
   if (data.dryRun) return preview;
-  if (visible) await approve(ctx, say("Utworzyć kompendium widoczne dla graczy?", "Create a compendium players can see?"), [`${label} (${data.type})`]);
+  if (visible) await approve(ctx, say("Utworzyć kompendium widoczne dla graczy?", "Create a compendium players can see?"), [`${label} (${data.type})`], undefined, { players: true, undo: true });
   ctx.inTime();
   const ownership = visible ? VISIBLE : HIDDEN;
   const pack = await createPack({ label, name, type: data.type, ownership });
@@ -441,8 +443,8 @@ writes.pack_delete = async (data, ctx) => {
   if (data.dryRun) return preview;
   const seen = docs && prints(docs);
   await approve(ctx, say("Claude chce USUNĄĆ kompendium", "Claude wants to DELETE a compendium"), [
-    packLine(pack), undoLine(!!undo), `${say("Wpisy", "Entries")}: ${index.length}`, ...index.map((e) => e.name),
-  ], pack);
+    packLine(pack), undoLine(!!undo), `${say("Wpisy", "Entries")}: ${index.length}`, ...index.map((e) => `- ${e.name}`),
+  ], pack, { danger: true, undo: !!undo });
   if (seen) await unchangedSince(seen, () => pack.getDocuments());
   // macro compendiums keep no copy: at least nothing may be in them that the dialog did not list
   else if (list(await pack.getIndex()).some((e) => !index.some((known) => known._id === e._id))) {
@@ -464,7 +466,7 @@ writes.pack_restore_pack = async (data, ctx) => {
   if (data.dryRun) return { pack: id, entries: documents.length };
   const ownership = config.ownership ?? HIDDEN;
   await approve(ctx, say("Przywrócić usunięte kompendium?", "Restore the deleted compendium?"),
-    [`${metadata.label} (${id})`, ...(seenByPlayers(ownership) ? [playersLine()] : []), ...documents.map((d) => d.name)]);
+    [`${metadata.label} (${id})`, ...(seenByPlayers(ownership) ? [playersLine()] : []), ...documents.map((d) => `+ ${d.name}`)], undefined, { players: seenByPlayers(ownership), undo: false });
   const pack = await createPack(clone(metadata));
   if (pack.collection !== id) throw new Error(`Foundry created "${pack.collection}" instead of "${id}"`);
   let done = 0;
@@ -610,7 +612,7 @@ writes.pack_delete_entries = async (data, ctx) => {
   if (!ids.length) return { result: { note: "nothing to delete", ...preview }, undo: null };
   const seen = prints(docs);
   await approve(ctx, say("Claude chce USUNĄĆ wpisy z kompendium", "Claude wants to DELETE compendium entries"),
-    [packLine(pack), undoLine(!!undo), ...docs.map((d) => `- ${d.name}`)], pack);
+    [packLine(pack), undoLine(!!undo), ...docs.map((d) => `- ${d.name}`)], pack, { danger: true, undo: !!undo });
   await unchangedSince(seen, () => loadEntries(pack, ids, { missing: "skip" }));
   await unlocked(pack, async () => {
     await classOf(pack.documentName).deleteDocuments(ids, { pack: pack.collection });
@@ -693,9 +695,6 @@ function leaves(data, prefix = "", out = []) {
 }
 
 const loose = (a, b) => JSON.stringify(a) === JSON.stringify(b) || (a !== null && typeof a !== "object" && String(a) === String(b));
-/** A value in full, escaped, in its own scrollable block. */
-const show = (v) => `<pre style="max-height:12em;overflow:auto;white-space:pre-wrap;word-break:break-all">${esc(JSON.stringify(v, null, 1) ?? "—")}</pre>`;
-
 /** Validate on a copy of every entry; nothing is written. */
 async function planUpdate(pack, updates) {
   if (!Array.isArray(updates) || !updates.length) throw new Error("give updates");
@@ -740,8 +739,14 @@ writes.pack_update = async (data, ctx) => {
   const seen = prints(before);
   await approve(ctx, say("Claude chce zmienić wpisy kompendium", "Claude wants to change compendium entries"), [
     packLine(pack), ...(visibleToPlayers(pack) ? [playersLine()] : []), undoLine(!!undo),
-    ...plan.flatMap((p) => p.fields.map((f) => ({ html: `${esc(p.name)} — ${esc(f.path)}: ${show(f.before)} → ${show(f.after)}` }))),
-  ], pack);
+    ...plan.map((p) => {
+      const doc = docs.find((d) => d.id === p.id);
+      return { li: view.group({
+        type: pack.documentName, name: p.name, img: doc?.img, tech: [p.id, ...p.fields.map((f) => f.path)],
+        rows: p.fields.map((f) => view.change(view.fieldLabel(f.path, pack.documentName, doc?.type), f.before, f.after)),
+      }) };
+    }),
+  ], pack, { players: visibleToPlayers(pack), undo: !!undo });
   await unchangedSince(seen, () => loadEntries(pack, ids, { missing: "skip" }));
   await unlocked(pack, () => classOf(pack.documentName).updateDocuments(plan.map((p) => ({ ...clone(p.data), _id: p.id })), { pack: pack.collection }));
   const after = await loadEntries(pack, ids);
@@ -848,7 +853,7 @@ writes.pack_unimport = async (data, ctx) => {
   if (data.dryRun) return { delete: docs.map((d) => ({ id: d.id, name: d.name })) };
   if (docs.length) {
     const seen = prints(docs);
-    await approve(ctx, say("Claude chce cofnąć import (usunie ze świata)", "Claude wants to undo an import (deletes from the world)"), docs.map((d) => `- ${type}: ${d.name}`));
+    await approve(ctx, say("Claude chce cofnąć import (usunie ze świata)", "Claude wants to undo an import (deletes from the world)"), docs.map((d) => `- ${type}: ${d.name}`), undefined, { danger: true, undo: false });
     areaOn(type);
     await unchangedSince(seen, async () => current());
     await assertDeletable(type, current());
