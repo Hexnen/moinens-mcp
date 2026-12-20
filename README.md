@@ -129,12 +129,45 @@ odpowiada serwerowi.
 
 - **Sceny:** `scene_list`, `scene_get` (bez karty MG), `scene_set`, `scene_activate`. To, co gracze zobaczą
   od razu (aktywna lub oglądana scena, aktywacja), oraz zmiany geometrii i tła pod ustawionymi obiektami
-  MG zatwierdza w Foundry. Tworzenie scen oraz edycja tokenów, ścian i świateł nie są obsługiwane.
+  MG zatwierdza w Foundry. Zawartość scen: zob. „Zawartość scen”.
 - **Czat:** `chat_read` (bez karty MG), `chat_send`, `chat_roll`. Wszystko, co dostałby gracz, MG
   zatwierdza w Foundry; wiadomości tylko do MG idą od razu. Cudze szepty i ukryte rzuty nie są widoczne.
 - **Walka:** `combat_list`, `combat_get`, `combat_create`, `combat_add`, `combat_remove`,
   `combat_initiative`, `combat_turn`, `combat_combatant`, `combat_end`. Zakończenia walki nie da się
   cofnąć. W walce taktycznej z Invincible Plus Ultra tury idą przez jej silnik.
+
+## Prowadzenie gry
+
+Narzędzia `table_*` wymagają otwartej karty MG i włączonego obszaru „Stół”.
+
+- `table_status`: pauza, grające dźwięki, aktywna scena i kto na niej jest.
+- `table_draw`, `table_reset`: losowanie z tabeli świata (domyślnie bez czatu, `chat: "gm"` lub
+  `"public"`) i zwrot wylosowanych wyników. Publiczne losowanie MG zatwierdza, widząc już wynik.
+- `table_sound`: playlisty i utwory (`play`, `stop`, `next`, `previous`, `volume` 0–100). MG zatwierdza
+  włączenie, przełączenie utworu i pogłośnienie; zatrzymanie i ściszenie działają od razu.
+- `table_show_journal`, `table_show_image`: pokazanie dziennika lub obrazu (tylko pliki z Foundry, bez
+  adresów URL) wybranym albo wszystkim obecnym graczom, po zatwierdzeniu. Dziennik ukryty przed kimś
+  przez uprawnienia wymaga `force: true`, a okno MG mówi o tym wprost. Przy obrazie okno ostrzega.
+- `table_pause`: pauza od razu, wznowienie po zatwierdzeniu.
+- `table_ping`: znacznik na aktywnej scenie, z `pull: true` także przesunięcie widoku graczy. MG musi
+  oglądać tę scenę i zatwierdza.
+
+`undo` cofa losowanie, reset, dźwięk i pauzę. Pokazanych rzeczy i znaczników nie da się cofnąć.
+
+## Zawartość scen
+
+`scene_contents`, `token_place`, `scene_add`, `scene_change`, `scene_door`, `scene_remove` (wszystkie
+wymagają karty MG; obszar „Sceny” w panelu mostka): tokeny, kafle, światła, dźwięki, ściany i drzwi,
+notatki na mapie, rysunki i regiony. Pozycja to kratka `[kolumna, wiersz]` (`[1, 1]` to lewy górny róg
+mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` działają.
+
+- MG zatwierdza każde usunięcie, zmianę kilku obiektów naraz i to, co gracze zobaczą od razu (aktywna
+  lub oglądana scena).
+- Token nie trafi na region uruchamiający skrypt lub makro (ani z niego nie wyjdzie); inne zachowania
+  regionów MG widzi w oknie potwierdzenia.
+- Regionów z zachowaniami nie da się tu zmieniać, a flag, danych aktora i adresów zewnętrznych w
+  grafikach i dźwiękach nie da się zapisać.
+- Usunięcie tokenu usuwa go też z walki; `undo` przywraca token, ale nie udział w walce.
 
 ## Pozostałe dokumenty i kompendia
 
