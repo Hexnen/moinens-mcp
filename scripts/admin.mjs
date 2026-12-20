@@ -17,6 +17,11 @@ export function areaStates() {
   return Object.fromEntries(AREAS.map((a) => [a, OPT_IN.includes(a) ? stored[a] === true : stored[a] !== false]));
 }
 
+/** For a write that also touches an area its request kind does not belong to. */
+export function assertArea(area) {
+  if (!areaStates()[area]) throw new Error(`the Gamemaster has switched off changes in this area: ${area} (Moinens MCP Bridge window in the module settings)`);
+}
+
 const TYPE_AREA = {
   Actor: "actors", Item: "actors", JournalEntry: "journals", JournalEntryPage: "journals",
   Scene: "scenes", ChatMessage: "chat", Combat: "combat", Combatant: "combat", Compendium: "compendiums", Macro: "macros",

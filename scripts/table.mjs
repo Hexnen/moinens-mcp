@@ -1,5 +1,8 @@
 // Running the table: roll tables, audio, showing journals and images, pause, pings. Core Foundry only.
 // Same contract as combat.mjs: reads[kind](data, ctx), writes[kind](data, ctx) -> { result, undo }.
+import { assertArea } from "./admin.mjs";
+import { decoded, fileExists, localPath } from "./files.mjs";
+
 export const reads = {};
 export const writes = {};
 
@@ -74,14 +77,42 @@ const resultInfo = (r) => ({
   text: cut(plain(r.description), 500) || undefined, document: r.documentUuid || undefined,
 });
 
-const hiddenFrom = (doc, users, level) => users.filter((u) => !doc.testUserPermission(u, level));
+/** table.roll() follows results into other tables, and writes into any of them that has no formula. */
+async function assertRollable(table, seen = new Set()) {
+  if (seen.has(table)) return;
+  seen.add(table);
+  // without a formula Foundry would rewrite the whole table before rolling
+  if (!table.formula) throw new Error(`table "${table.name}" has no formula: set one first (doc_update)`);
+  for (const r of table.results) {
+    if (r.type !== "document" || foundry.utils.parseUuid(r.documentUuid)?.type !== "RollTable") continue;
+    const inner = await fromUuid(r.documentUuid);
+    if (inner) await assertRollable(inner, seen);
+  }
+}
+
+/** Documents a chat card names: those the results are, and those linked or embedded in the texts. */
+async function linkedDocuments(table, results) {
+  const refs = results.flatMap((r) => (r.documentUuid ? [[r.documentUuid, r]] : []));
+  for (const source of [table, ...results]) {
+    for (const [, kind, ref] of String(source.description ?? "").matchAll(/@(UUID|Embed|Actor|Item|Scene|JournalEntry|Macro|RollTable|Compendium)\[([^\]\s#]+)/g)) {
+      refs.push([kind === "UUID" || kind === "Embed" ? ref : `${kind}.${ref}`, source]);
+    }
+  }
+  const found = new Map();
+  for (const [uuid, relative] of refs) {
+    let doc = null;
+    try { doc = await fromUuid(uuid, { relative }); } catch {}
+    found.set(doc?.uuid ?? uuid, { uuid, doc });
+  }
+  return [...found.values()];
+}
 
 writes.table_draw = async (data, ctx) => {
   const table = get(game.tables, data.table, "roll table");
   const chat = data.chat ?? "none";
   if (!["none", "public", "gm"].includes(chat)) throw new Error(`chat is "none", "public" or "gm"`);
-  // without a formula Foundry would rewrite the whole table before rolling
-  if (!table.formula) throw new Error(`table "${table.name}" has no formula: set one first (doc_update)`);
+  if (chat !== "none" && !data.dryRun) assertArea("chat");
+  await assertRollable(table);
   const left = [...table.results].filter((r) => !r.drawn);
   if (!left.length) throw new Error(`every result of "${table.name}" is drawn already (table_reset returns them)`);
   if (data.dryRun) {
@@ -96,23 +127,36 @@ writes.table_draw = async (data, ctx) => {
   if (!results.length) throw new Error(`nothing can be drawn from "${table.name}" with ${table.formula}`);
   const state = () => ({
     name: table.name,
+    description: table.description,
     top: table.getResultsForRoll(roll.total).map((r) => r.id),
     results: results.map((r) => ({ ...resultInfo(r), drawn: r.drawn })),
   });
 
   if (chat === "public") {
     const players = [...game.users].filter((u) => !u.isGM);
-    const hidden = hiddenFrom(table, players, "OBSERVER");
+    const linked = await linkedDocuments(table, results);
+    const description = plain(table.description);
+    // the card shows the table, the tables the results come from and whatever is linked
+    const may = (doc, u) => (doc.documentName && doc.documentName !== "RollTable" ? sees(doc, u) : doc.testUserPermission(u, "OBSERVER"));
+    const sources = new Set([table, ...results.map((r) => r.parent)]);
+    const secret = [...new Set([...sources, ...linked.flatMap((l) => l.doc ?? [])])].flatMap((doc) => {
+      const without = players.filter((u) => !may(doc, u));
+      if (!without.length) return [];
+      return [warning(t(`These players have no permission to "${doc.name}", they will see its name${sources.has(doc) ? " and the result" : ""}: ${names(without)}`,
+        `Ci gracze nie mają uprawnień do „${doc.name}”, a zobaczą jego nazwę${sources.has(doc) ? " i wynik" : ""}: ${names(without)}`))];
+    });
     await confirmed(ctx, t("Claude wants to post a table draw", "Claude chce pokazać losowanie z tabeli"), [
       row(t("Table", "Tabela"), table.name),
+      ...(description ? [row(t("Table description", "Opis tabeli"), description)] : []),
       row(t("Roll", "Rzut"), `${table.formula} = ${roll.total}`),
-      ...results.map((r) => row(t("Result", "Wynik"), cut([r.name, plain(r.description)].filter(Boolean).join(": ") || r.documentUuid || r.id, 600))),
+      ...results.map((r) => row(t("Result", "Wynik"), [r.parent === table ? "" : `(${r.parent.name})`, [r.name, plain(r.description)].filter(Boolean).join(": ") || r.documentUuid || r.id].filter(Boolean).join(" "))),
+      ...linked.map(({ uuid, doc }) => row(t("Linked document", "Podlinkowany dokument"), doc ? `${doc.name} (${uuid})` : uuid)),
       row(t("Recipients", "Odbiorcy"), t("everyone (public)", "wszyscy (publicznie)")),
-      ...(hidden.length ? [warning(t(`These players have no permission to the table, they will see its name and the result: ${names(hidden)}`,
-        `Ci gracze nie mają uprawnień do tabeli, a zobaczą jej nazwę i wynik: ${names(hidden)}`))] : []),
+      ...secret,
     ], state);
   }
   ctx.inTime();
+  if (chat !== "none") assertArea("chat"); // may have been switched off while the dialog was open
 
   // what this draw may mark, to put exactly that back
   const candidates = new Set([...left, ...results.filter((r) => !r.drawn)]);
@@ -153,6 +197,7 @@ async function setDrawn(tableId, ids, drawn) {
 writes.table_undraw = async (data, ctx) => {
   if (data.dryRun) return { wouldReturn: data.marks, wouldDelete: data.messageId };
   ctx.inTime();
+  if (data.messageId && game.messages.get(data.messageId)) assertArea("chat");
   let returned = 0;
   for (const [id, ids] of Object.entries(data.marks ?? {})) returned += await setDrawn(id, ids, false);
   const message = data.messageId && game.messages.get(data.messageId);
@@ -281,6 +326,18 @@ writes.table_audio = async (data, ctx) => {
   const found = plan();
   const moved = found.filter((c) => c.sound.playing !== c.after.playing || c.sound.volume !== c.after.volume).map((c) => c.sound.name);
   if (moved.length && !data.force) throw new Error(`not undone, somebody changed it since: ${moved.join(", ")}. Pass force: true to overwrite.`);
+  // one track at a time: tracks started since in such a playlist, next to which one would be started again
+  const inTheWay = () => {
+    const now = plan();
+    const M = CONST.PLAYLIST_MODES;
+    return [...new Set(now.filter((c) => c.before.playing && !c.sound.playing && [M.SEQUENTIAL, M.SHUFFLE].includes(c.doc.mode)).map((c) => c.doc))]
+      .flatMap((doc) => [...doc.sounds].filter((s) => s.playing && !now.some((c) => c.doc === doc && c.id === s.id)).map((sound) => ({ doc, sound })));
+  };
+  const assertFree = () => {
+    const others = data.force ? [] : inTheWay();
+    if (others.length) throw new Error(`not undone, another track was started since: ${others.map((o) => o.sound.name).join(", ")}. Pass force: true to replace it.`);
+  };
+  assertFree();
   if (data.dryRun) return { wouldRestore: found.map((c) => ({ playlist: c.doc.name, sound: c.sound.name, playing: c.before.playing, volume: percent(c.before.volume) })) };
   const louder = found.filter((c) => c.before.playing && (!c.sound.playing || c.before.volume > c.sound.volume));
   if (louder.length) {
@@ -289,8 +346,11 @@ writes.table_audio = async (data, ctx) => {
       () => plan().map((c) => [c.id, c.sound.name, c.sound.playing, c.sound.volume]));
   }
   ctx.inTime();
+  assertFree();
+  const replaced = inTheWay();
   for (const playlist of new Set(found.map((c) => c.doc))) {
-    const sounds = found.filter((c) => c.doc === playlist).map((c) => ({ _id: c.id, ...c.before }));
+    const sounds = [...found.filter((c) => c.doc === playlist).map((c) => ({ _id: c.id, ...c.before })),
+      ...replaced.filter((o) => o.doc === playlist).map((o) => ({ _id: o.sound.id, playing: false, pausedTime: null }))];
     const changes = new Map(sounds.map((s) => [s._id, s.playing]));
     const playing = [...playlist.sounds].some((s) => changes.get(s.id) ?? s.playing);
     await playlist.update({ playing, sounds });
@@ -348,33 +408,13 @@ const extensionOk = (path) => {
   return Object.hasOwn(CONST.IMAGE_FILE_EXTENSIONS, ext) || Object.hasOwn(CONST.VIDEO_FILE_EXTENSIONS, ext);
 };
 
-const decoded = (path) => {
-  try { return decodeURIComponent(path); } catch { return path; }
-};
-
 /** A file of this Foundry (user data or core), never a URL. Returns the path as stored. */
 function checkPath(path) {
   if (typeof path !== "string" || !path.trim()) throw new Error("no image path");
-  const clean = path.trim().replace(/^\/(?!\/)/, "");
-  const real = decoded(clean);
-  if (/^[a-z][a-z0-9+.-]*:/i.test(real) || /^[\\/]/.test(real) || /[\\?#\u0000-\u001f]/.test(real) || real.split("/").includes("..")) {
-    throw new Error(`only files stored in Foundry can be shown, not "${cut(path, 200)}"`);
-  }
+  const clean = localPath(path);
+  if (!clean) throw new Error(`only files stored in Foundry can be shown, not "${cut(path, 200)}"`);
   if (!extensionOk(clean)) throw new Error(`"${cut(path, 200)}" is not an image or video file`);
   return clean;
-}
-
-async function assertFileExists(path) {
-  const Picker = foundry.applications.apps.FilePicker.implementation;
-  const real = decoded(path);
-  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-  for (const source of ["data", "public"]) {
-    try {
-      const found = await Picker.browse(source, dir);
-      if (found.files?.some((f) => decoded(f) === real)) return;
-    } catch {}
-  }
-  throw new Error(`no file "${path}" in Foundry's data`);
 }
 
 /** World documents that use this file as their picture. */
@@ -405,7 +445,7 @@ async function imageSource(data) {
 
 writes.table_show_image = async (data, ctx) => {
   const { src, docs } = await imageSource(data);
-  await assertFileExists(src);
+  if (!await fileExists(src)) throw new Error(`no file "${src}" in Foundry's data`);
   const title = String(data.title ?? "").slice(0, 200);
   const caption = String(data.caption ?? "").slice(0, 500);
   const plan = () => {

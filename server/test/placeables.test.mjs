@@ -39,6 +39,8 @@ function document(data) {
 function foundryWorld({ active = false } = {}) {
   let next = 0;
   const calls = [];
+  const browsed = [];
+  const settings = { areas: {} };
   const collection = () => new Map();
   const scene = {
     id: "s1", name: "Dock", active,
@@ -82,14 +84,17 @@ function foundryWorld({ active = false } = {}) {
   };
   const users = new Map([["p", { id: "p", isGM: false, active: true, viewedScene: null }]]);
   globalThis.game = {
-    i18n: { lang: "pl" }, users,
+    i18n: { lang: "pl" }, users, settings: { get: () => settings.areas },
     scenes: new Map([["s1", scene]]), actors: new Map([["a1", actor]]), journal: new Map(), combats: new Map(),
   };
   globalThis.getDocumentClass = () => function (data) { return document({ rotation: 0, elevation: 0, ...data }); };
   globalThis.CONST = { DRAWING_FILL_TYPES: { NONE: 0, SOLID: 1 }, REGION_VISIBILITY: { LAYER_UNLOCKED: 0 } };
   globalThis.CONFIG = { Canvas: { lightAnimations: { torch: {} } }, Wall: { doorSounds: { woodBasic: {} } } };
-  globalThis.foundry = { utils: { escapeHTML: (s) => String(s).replaceAll("<", "&lt;"), srcExists: async (p) => !p.includes("missing") } };
-  return { scene, calls, users };
+  globalThis.foundry = { utils: { escapeHTML: (s) => String(s).replaceAll("<", "&lt;"), }, applications: { apps: { FilePicker: { implementation: { async browse(source, dir) {
+    browsed.push([source, dir]);
+    return { files: ["tiles/rug.webp"] };
+  } } } } } };
+  return { scene, calls, users, browsed, settings };
 }
 
 function direct(options) {
@@ -295,4 +300,61 @@ test("through the tools: names are resolved, the change is recorded and undone",
   await call("undo", { id: placed.undoId });
   assert.equal(fake.scene.tokens.size, 0);
   assert.match((await call("scene_change", { scene: "Dock", type: "token" })).error, /updates, or objects/);
+});
+
+test("an outside address in any spelling is refused before anything is looked up", async () => {
+  const h = direct();
+  const bad = ["\\\\evil\\a.png", "/\\evil/a.png", "/\t/evil/a.png", "ht\ttps://evil/a.png", "\u0001https://evil/a.png", "/ //evil/a.png",
+    "%2F%2Fevil/a.png", "%68ttps://evil/a.png", "%5C%5Cevil/a.png", "tiles/%2e%2e/a.png", "tiles/%2e%2e/%zz.png", "data:image/png;base64,AA"];
+  for (const src of bad) {
+    await assert.rejects(h.run("scene_place_create", { type: "tile", objects: [{ square: [1, 1], size: [1, 1], src }], dryRun: true }), /not an address/, JSON.stringify(src));
+  }
+  assert.equal(h.browsed.length, 0);
+});
+
+test("a region that toggles behaviors is refused, also when it appears while the dialog is open", async () => {
+  const h = direct();
+  const [{ id }] = (await h.add("token", { actor: "a1", square: [1, 1] })).result.added;
+  const toggle = region("lever", ["toggleBehavior"], (x) => x === 500);
+  toggle.behaviors.push({ type: "executeScript", disabled: true });
+  h.scene.regions.set("lever", toggle);
+  await assert.rejects(h.run("scene_place_update", { type: "token", updates: [{ ref: id, square: [4, 1] }] }), /switches behaviors/);
+  toggle.behaviors[0].disabled = true;
+  await assert.rejects(h.add("token", { actor: "a1", square: [4, 1] }), /switches behaviors/);
+
+  h.scene.regions.clear();
+  h.scene.active = true;
+  for (const attempt of [
+    () => h.run("scene_place_update", { type: "token", updates: [{ ref: id, square: [4, 1] }] }),
+    () => h.add("token", { actor: "a1", square: [4, 1] }),
+  ]) {
+    h.dialog.during = () => h.scene.regions.set("late", region("late", ["executeScript"], (x) => x === 500));
+    await assert.rejects(attempt(), /runs a script/);
+    h.scene.regions.clear();
+  }
+  h.dialog.during = () => h.scene.regions.set("late", region("late", ["executeScript"], (x) => x === 200));
+  await assert.rejects(h.run("scene_place_delete", { type: "token", objects: [id] }), /runs a script/);
+  assert.equal(h.calls.filter((c) => c[0] !== "create").length, 0);
+  assert.equal(h.scene.tokens.size, 1);
+});
+
+test("the dialog shows in full what players will read", async () => {
+  const h = direct({ active: true });
+  const long = `${"a".repeat(400)} <secret end>`;
+  await h.add("drawing", { square: [1, 1], name: "Sign", text: long });
+  assert.ok(h.dialog.shown[0].includes("&lt;secret end>"));
+  await h.run("scene_place_update", { type: "drawing", updates: [{ ref: "Sign", text: `${long} changed tail` }] });
+  assert.ok(h.dialog.shown[1].includes("changed tail"));
+});
+
+test("deleting a token in combat needs the combat area", async () => {
+  const h = direct();
+  const [{ id }] = (await h.add("token", { actor: "a1", square: [1, 1] })).result.added;
+  game.combats.set("c", { combatants: [{ tokenId: id, sceneId: "s1" }] });
+  h.settings.areas = { combat: false };
+  await assert.rejects(h.run("scene_place_delete", { type: "token", objects: [id] }), /area: combat/);
+  assert.equal(h.scene.tokens.size, 1);
+  h.settings.areas = {};
+  await h.run("scene_place_delete", { type: "token", objects: [id] });
+  assert.equal(h.scene.tokens.size, 0);
 });

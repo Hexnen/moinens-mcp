@@ -6,7 +6,7 @@
 // and locked again afterwards.
 import { assertSceneDeletable } from "./deletion.mjs";
 import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
-import { areaStates } from "./admin.mjs";
+import { assertArea } from "./admin.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -475,10 +475,7 @@ writes.pack_update = async (data, ctx) => {
 /* ---------- into the world ---------- */
 
 /** The bridge window switches areas off: importing writes into the world, not only into compendiums. */
-function areaOn(type) {
-  const area = AREA_OF[type] ?? "documents";
-  if (!areaStates()[area]) throw new Error(`the Gamemaster has switched off changes in this area: ${area} (Moinens MCP Bridge window in the module settings)`);
-}
+const areaOn = (type) => assertArea(AREA_OF[type] ?? "documents");
 
 const tooMany = (count) => {
   if (count > MAX_BULK) throw new Error(`${count} entries, at most ${MAX_BULK} in one request: name the entries to import`);

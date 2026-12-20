@@ -14,7 +14,7 @@ const list = (items) => Object.assign(items, {
 /** The real tools and bridge handlers, with the parts of Foundry they touch faked. */
 async function make() {
   const h = await setup();
-  const state = { dialogs: [], answer: true, onDialog: null, shown: [], images: [], pings: [], posted: new Map() };
+  const state = { dialogs: [], answer: true, onDialog: null, shown: [], images: [], pings: [], posted: new Map(), areas: {} };
   const user = (id, name, role, more = {}) => ({ id, name, role, active: true, isGM: role >= 3, viewedScene: "s1", ...more });
   const users = list([user("gm", "MG", 4), user("p1", "Ola", 1), user("p2", "Jan", 1, { viewedScene: "other" }), user("p3", "Ela", 1, { active: false })]);
 
@@ -70,7 +70,10 @@ async function make() {
   };
   globalThis.CONFIG = { Canvas: { pings: { types: { PULL: "chevron", PULSE: "pulse" } } } };
   globalThis.foundry = {
-    utils: { escapeHTML: (s) => String(s).replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;") },
+    utils: {
+      escapeHTML: (s) => String(s).replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
+      parseUuid: (uuid) => ({ type: String(uuid).split(".").at(-2) }),
+    },
     audio: { AudioHelper: { volumeToInput: (v) => v, inputToVolume: (v) => v } },
     applications: { apps: { FilePicker: { implementation: { async browse(source, dir) {
       if (source !== "data" || dir !== "worlds/w") throw new Error("no such directory");
@@ -81,7 +84,8 @@ async function make() {
       showImage(src, options) { state.images.push({ src, ...options }); },
     } } },
   };
-  globalThis.fromUuid = async (uuid) => ({ "Actor.a1": npc })[uuid] ?? null;
+  const docs = { "Actor.a1": npc };
+  globalThis.fromUuid = async (uuid) => docs[uuid] ?? null;
   globalThis.canvas = {
     ready: true, scene, dimensions: { rect: { contains: (x, y) => x >= 0 && y >= 0 && x < 1000 && y < 1000 } },
     async ping(point, options) { state.pings.push({ ...point, ...options }); },
@@ -91,7 +95,7 @@ async function make() {
     togglePause(value, options) { this.paused = value; this.broadcast = options.broadcast; },
     scenes: { active: scene },
     tables: list([table]), playlists: list([playlist]), journal: list([journal]), actors: list([npc]), items: list([]),
-    messages: state.posted,
+    messages: state.posted, settings: { get: () => state.areas },
   };
 
   const cache = (type, doc) => h.world.docs.get(type).set(doc._id, doc);
@@ -121,7 +125,7 @@ async function make() {
     const text = out.content[0].text;
     return out.isError ? { error: text } : JSON.parse(text);
   };
-  return { state, call, table, sounds, playlist };
+  return { state, call, table, sounds, playlist, docs, document };
 }
 
 test("every table request belongs to the table area", () => {
@@ -248,4 +252,47 @@ test("pause is free, unpause asks, ping warns about a hidden token", async () =>
 
   const status = await call("table_status");
   assert.equal(status.paused, false);
+});
+
+test("a table that reaches one without a formula is not rolled", async () => {
+  const { call, table, docs } = await make();
+  let rolled = 0;
+  table.roll = async () => { rolled++; return { roll: { total: 1 }, results: [] }; };
+  const deep = { name: "Deep", formula: "", results: [] };
+  const middle = { name: "Middle", formula: "1d1", results: [{ type: "document", documentUuid: "RollTable.deep" }] };
+  Object.assign(docs, { "RollTable.deep": deep, "RollTable.mid": middle });
+  Object.assign(table.results[1], { type: "document", documentUuid: "RollTable.mid" });
+  assert.match((await call("table_draw", { table: "Loot" })).error, /"Deep" has no formula/);
+  assert.equal(rolled, 0);
+});
+
+test("a public draw shows the description and what is linked, and warns about hidden documents", async () => {
+  const { call, state, table, docs, document } = await make();
+  const inner = document({ name: "Inner vault", documentName: "RollTable" }, []);
+  docs["Actor.a2"] = document({ name: "Spy", documentName: "Actor", uuid: "Actor.a2" }, []);
+  table.description = `<p>${"x".repeat(700)} @UUID[Actor.a1]{him} tail</p>`;
+  Object.assign(table.results[0], { documentUuid: "Actor.a2", parent: inner });
+  inner.results = table.results;
+  state.answer = false;
+  await call("table_draw", { table: "Loot", chat: "public" });
+  const { rows } = state.dialogs[0];
+  for (const part of [/x{700}.*tail/, /Inner vault/, /Spy \(Actor\.a2\)/, /Villain \(Actor\.a1\)/, /uprawnień do „Inner vault”/, /uprawnień do „Spy”/, /uprawnień do „Villain”/]) assert.match(rows, part);
+});
+
+test("drawing to chat and undoing it need the chat area", async () => {
+  const { call, state, table } = await make();
+  state.areas = { chat: false };
+  assert.match((await call("table_draw", { table: "Loot", chat: "gm" })).error, /area: chat/);
+  assert.ok(!table.results[0].drawn && !state.posted.size);
+});
+
+test("undo does not start a second track next to one the Gamemaster started", async () => {
+  const { call, sounds } = await make();
+  await call("table_sound", { action: "play", playlist: "Tavern" });
+  const stopped = await call("table_sound", { action: "stop", playlist: "Tavern" });
+  sounds[1].playing = true;
+  assert.match((await call("undo", { id: stopped.undoId })).error, /another track/);
+  assert.deepEqual(sounds.map((s) => s.playing), [false, true]);
+  await call("undo", { id: stopped.undoId, force: true });
+  assert.deepEqual(sounds.map((s) => s.playing), [true, false]);
 });

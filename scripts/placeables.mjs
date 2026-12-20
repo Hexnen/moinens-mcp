@@ -5,10 +5,12 @@
 // Safeguards:
 // - only the fields listed here are written: no flags, no actor data, no region behaviors;
 // - regions with behaviors (or attached to a token) are never written;
-// - a token is not put into, moved through or taken out of a region that runs a script or macro; regions
-//   with other behaviors are named to the Gamemaster first;
+// - a token is not put into, moved through or taken out of a region that runs a script or macro, or one
+//   that switches behaviors on and off; regions with other behaviors are named to the Gamemaster first;
 // - the Gamemaster confirms deletions, changes of several existing objects, and everything players would
 //   see at once (active or viewed scene).
+import { assertArea } from "./admin.mjs";
+import { fileExists, localPath } from "./files.mjs";
 import { MAX_BULK } from "./guard.mjs";
 
 export const reads = {};
@@ -210,9 +212,9 @@ const angle = (v, what) => ((number(v, what) % 360) + 360) % 360;
 /** Only files of this Foundry server: an outside address would make every player's browser call it. */
 async function file(path, what) {
   text(path, what);
-  if (/^\s*([a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) fail(`${what}: only a file path of this Foundry server, not an address`);
-  if (await foundry.utils.srcExists?.(path) === false) fail(`${what}: no file at "${path}"`);
-  return path;
+  const clean = localPath(path) ?? fail(`${what}: only a file path of this Foundry server, not an address`);
+  if (!await fileExists(clean)) fail(`${what}: no file at "${path}"`);
+  return clean;
 }
 
 /** Width and height in pixels, from size [columns, rows] or width and height. */
@@ -481,13 +483,17 @@ const behaviorsOf = (region) => list(region.behaviors).filter((b) => !b.disabled
 function triggered(scene, token, from, to) {
   const out = new Map();
   for (const region of list(scene.regions)) {
+    // a toggle can switch on code that is disabled now, so it counts in any state
+    const toggles = list(region.behaviors).some((b) => b.type === "toggleBehavior");
     const behaviors = behaviorsOf(region);
-    if (!behaviors.length) continue;
+    if (!behaviors.length && !toggles) continue;
     const attached = token.id && region.attachment?.token && (region.attachment.token.id ?? region.attachment.token) === token.id;
     const hit = attached
       || [from, to].some((place) => place && token.testInsideRegion(region, place))
       || (from && to && !equal(from, to) && token.segmentizeRegionMovementPath(region, [{ ...from, action: "displace" }, { ...to, action: "displace" }]).length > 0);
-    if (hit) out.set(region.id, { id: region.id, name: region.name, types: behaviors.map((b) => b.type) });
+    if (!hit) continue;
+    if (toggles) fail(`token "${token.name}" would set off the region "${region.name}", which switches behaviors on and off (it can turn on a script or macro): do this by hand in Foundry`);
+    out.set(region.id, { id: region.id, name: region.name, types: behaviors.map((b) => b.type) });
   }
   const code = [...out.values()].find((r) => r.types.some((t) => CODE.test(t)));
   if (code) fail(`token "${token.name}" would set off the region "${code.name}", which runs a script or macro: do this by hand in Foundry`);
@@ -514,6 +520,13 @@ const short = (v) => {
   return s.length > 300 ? `${s.slice(0, 300)}… (${s.length})` : s;
 };
 
+/** What players will read, never cut. */
+const READ_BY_PLAYERS = ["name", "text"];
+const fullRows = (label, data) => READ_BY_PLAYERS.filter((k) => data[k]).map((k) => `${label} ${k}: ${data[k]}`);
+const changeRow = (label, c) => (READ_BY_PLAYERS.includes(c.path)
+  ? `${label} ${c.path}: ${c.before ?? ""} → ${c.after ?? ""}`
+  : `${label} ${c.path}: ${short(c.before)} → ${short(c.after)}`);
+
 function reasons({ scene, deletes, visible, several, triggers, combatants }) {
   const out = [];
   if (deletes) out.push(say("Usuwanie obiektów ze sceny.", "Objects are deleted from the scene."));
@@ -528,12 +541,12 @@ function reasons({ scene, deletes, visible, several, triggers, combatants }) {
 /** Ask if there is a reason to, and make sure what was shown is still true afterwards. */
 async function approve(ctx, scene, why, rows, state) {
   if (why.length) {
-    const before = state();
+    const before = json(state());
     const title = `${say("Claude chce zmienić zawartość sceny", "Claude wants to change what is on the scene")}: ${scene.name} (${ctx.user?.name})`;
     const items = [...why.map((r) => `<li><strong>${esc(r)}</strong></li>`), ...rows.map((r) => `<li style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r)}</li>`)];
     if (!await ctx.confirm(title, items)) fail("the change was not confirmed by the Gamemaster");
     ctx.inTime();
-    if (state() !== before) fail("the scene changed while the dialog was open, nothing was changed");
+    if (json(state()) !== before) fail("the scene changed while the dialog was open, nothing was changed");
   }
   ctx.inTime();
 }
@@ -581,13 +594,15 @@ async function createObjects(data, ctx) {
   const inputs = capped(data.objects, "the objects to add");
   const level = list(scene.levels).length > 1 ? scene.initialLevel?.id : undefined;
   const planned = [];
-  const triggers = new Map();
+  const probes = [];
+  const triggersNow = () => [...new Map(probes.flatMap(([probe, to]) => triggered(scene, probe, null, to)).map((r) => [r.id, r])).values()];
   for (const [i, input] of inputs.entries()) {
     try {
       if (type === "token") {
         const made = await tokenData(scene, input, level);
         const probe = new (getDocumentClass("Token"))({ ...made.actor.prototypeToken.toObject(), actorId: made.actor.id, ...made.data }, { parent: scene });
-        for (const r of triggered(scene, probe, null, placeOf(sourceOf(probe), made.data))) triggers.set(r.id, r);
+        probes.push([probe, placeOf(sourceOf(probe), made.data)]);
+        triggered(scene, probe, null, probes.at(-1)[1]); // refused here, so that the object is named
         planned.push(made);
       } else {
         const flat = await patch(scene, type, input, null);
@@ -601,10 +616,13 @@ async function createObjects(data, ctx) {
     }
   }
   const visible = planned.some((p) => seen(scene, type, p));
-  const rows = planned.map((p) => `+ ${describeNew(type, type === "token" ? { name: p.name, ...p.data } : p.data)}`);
-  const why = reasons({ scene, visible, triggers: [...triggers.values()] });
+  const rows = planned.flatMap((p) => {
+    const made = type === "token" ? { name: p.name, ...p.data } : p.data;
+    return [`+ ${describeNew(type, made)}`, ...fullRows("+", made)];
+  });
+  const why = reasons({ scene, visible, triggers: triggersNow() });
   if (data.dryRun) return { ...head(scene, type), add: planned.map((p) => (p.name ? { name: p.name, ...p.data } : p.data)), ...(why.length ? { gamemasterConfirms: why } : {}) };
-  await approve(ctx, scene, why, rows, () => sceneState(scene, type, []));
+  await approve(ctx, scene, why, rows, () => [sceneState(scene, type, []), triggersNow()]);
 
   const made = [];
   let error;
@@ -676,21 +694,23 @@ function changeResult(scene, type, done, error) {
 /** Plan, ask and write. `wanted` is [{doc, data}] with data as path -> value. */
 async function change(ctx, scene, type, wanted, { dryRun, undo = true }) {
   const planned = [];
-  const triggers = new Map();
+  const moving = [];
+  const triggersNow = () => [...new Map(moving.flatMap(([doc, flat]) => {
+    const source = sourceOf(doc);
+    return triggered(scene, doc, placeOf(source), placeOf(source, flat));
+  }).map((r) => [r.id, r])).values()];
   for (const { doc, data } of wanted) {
     if (type === "region") regionGuard(doc);
     const changes = changesOf(doc, data);
     if (!changes.length) continue;
     if (type === "token" && changes.some((c) => MOVEMENT.includes(c.path))) {
-      const flat = Object.fromEntries(changes.map((c) => [c.path, c.after]));
-      const source = sourceOf(doc);
-      for (const r of triggered(scene, doc, placeOf(source), placeOf(source, flat))) triggers.set(r.id, r);
+      moving.push([doc, Object.fromEntries(changes.map((c) => [c.path, c.after]))]);
     }
     planned.push({ doc, changes });
   }
   const after = (p) => ({ ...sourceOf(p.doc), ...nest(Object.fromEntries(p.changes.map((c) => [c.path, c.after]))) });
   const why = reasons({
-    scene, triggers: [...triggers.values()], several: planned.length > 1,
+    scene, triggers: triggersNow(), several: planned.length > 1,
     visible: planned.some((p) => seen(scene, type, sourceOf(p.doc), after(p))),
   });
   const preview = {
@@ -701,8 +721,8 @@ async function change(ctx, scene, type, wanted, { dryRun, undo = true }) {
   if (dryRun) return preview;
   if (!planned.length) return { result: { ...head(scene, type), note: "nothing needed to change" }, undo: null };
 
-  const rows = planned.flatMap((p) => p.changes.map((c) => `${labelOf(type, p.doc) || type} [${p.doc.id}] ${c.path}: ${short(c.before)} → ${short(c.after)}`));
-  await approve(ctx, scene, why, rows, () => sceneState(scene, type, planned.map((p) => p.doc.id)));
+  const rows = planned.flatMap((p) => p.changes.map((c) => changeRow(`${labelOf(type, p.doc) || type} [${p.doc.id}]`, c)));
+  await approve(ctx, scene, why, rows, () => [sceneState(scene, type, planned.map((p) => p.doc.id)), triggersNow()]);
   const { done, error } = await writeChanges(scene, type, planned);
   return {
     result: changeResult(scene, type, done, error),
@@ -751,24 +771,27 @@ async function doors(data, ctx) {
 
 async function remove(ctx, scene, type, docs, { dryRun, undo = true }) {
   const { doc: docName, coll } = TYPES[type];
-  const triggers = new Map();
-  const combatants = [];
+  const triggersNow = () => (type === "token" ? [...new Map(docs.flatMap((doc) => triggered(scene, doc, placeOf(sourceOf(doc)), null)).map((r) => [r.id, r])).values()] : []);
+  const combatantsNow = () => (type === "token" ? docs.filter((doc) => list(game.combats).some((c) => list(c.combatants).some((x) => x.tokenId === doc.id && (x.sceneId ?? scene.id) === scene.id))).map((doc) => doc.name) : []);
   for (const doc of docs) {
     if (type === "region") regionGuard(doc);
     if (type !== "token") continue;
     if (list(scene.regions).some((r) => (r.attachment?.token?.id ?? r.attachment?.token) === doc.id)) {
       fail(`token "${doc.name}" has a region attached that would be deleted with it: delete it by hand in Foundry`);
     }
-    for (const r of triggered(scene, doc, placeOf(sourceOf(doc)), null)) triggers.set(r.id, r);
-    if (list(game.combats).some((c) => list(c.combatants).some((x) => x.tokenId === doc.id && (x.sceneId ?? scene.id) === scene.id))) combatants.push(doc.name);
   }
-  const why = reasons({ scene, deletes: true, visible: docs.some((d) => seen(scene, type, sourceOf(d))), triggers: [...triggers.values()], combatants });
+  const triggers = triggersNow();
+  const combatants = combatantsNow();
+  // Foundry takes their combatants along
+  if (combatants.length && !dryRun) assertArea("combat");
+  const why = reasons({ scene, deletes: true, visible: docs.some((d) => seen(scene, type, sourceOf(d))), triggers, combatants });
   const names = docs.map((d) => ({ id: d.id, name: labelOf(type, d) }));
   if (dryRun) return { ...head(scene, type), remove: names, gamemasterConfirms: why };
   if (!docs.length) return { result: { ...head(scene, type), note: "nothing to remove" }, undo: null };
 
   await approve(ctx, scene, why, docs.map((d) => `- ${labelOf(type, d) || type} [${d.id}] ${type === "wall" ? short(sourceOf(d).c) : `${sourceOf(d).x ?? ""}, ${sourceOf(d).y ?? ""}`}`),
-    () => sceneState(scene, type, docs.map((d) => d.id)));
+    () => [sceneState(scene, type, docs.map((d) => d.id)), triggersNow(), combatantsNow()]);
+  if (combatants.length) assertArea("combat");
   const kept = docs.map(stored);
   let error;
   try {
@@ -824,18 +847,15 @@ async function undoDelete(data, ctx) {
   const { type } = data;
   const { doc: docName, coll } = typeOf(type);
   const missing = data.documents.filter((d) => !scene[coll].get(d._id));
-  const triggers = new Map();
-  for (const d of missing) {
-    if (type === "region" && d.behaviors?.length) fail("a region with behaviors is not restored from here");
-    if (type !== "token") continue;
-    const probe = new (getDocumentClass("Token"))(structuredClone(d), { parent: scene });
-    for (const r of triggered(scene, probe, null, placeOf(d))) triggers.set(r.id, r);
-  }
-  const why = reasons({ scene, visible: missing.some((d) => seen(scene, type, d)), triggers: [...triggers.values()], several: false });
+  if (type === "region" && missing.some((d) => d.behaviors?.length)) fail("a region with behaviors is not restored from here");
+  const probes = type === "token" ? missing.map((d) => [new (getDocumentClass("Token"))(structuredClone(d), { parent: scene }), placeOf(d)]) : [];
+  const triggersNow = () => [...new Map(probes.flatMap(([probe, to]) => triggered(scene, probe, null, to)).map((r) => [r.id, r])).values()];
+  const why = reasons({ scene, visible: missing.some((d) => seen(scene, type, d)), triggers: triggersNow(), several: false });
   const names = missing.map((d) => d.name ?? d.text ?? d._id);
   if (data.dryRun) return { ...head(scene, type), restore: names, ...(why.length ? { gamemasterConfirms: why } : {}) };
   if (!missing.length) return { result: { ...head(scene, type), note: "nothing to restore" }, undo: null };
-  await approve(ctx, scene, why, names.map((n) => `+ ${n}`), () => sceneState(scene, type, missing.map((d) => d._id)));
+  await approve(ctx, scene, why, missing.flatMap((d) => [`+ ${d.name ?? d.text ?? d._id}`, ...fullRows("+", d)]),
+    () => [sceneState(scene, type, missing.map((d) => d._id)), triggersNow()]);
   await scene.createEmbeddedDocuments(docName, structuredClone(missing), { keepId: true });
   return { result: { ...head(scene, type), restored: missing.filter((d) => scene[coll].get(d._id)).length }, undo: null };
 }
