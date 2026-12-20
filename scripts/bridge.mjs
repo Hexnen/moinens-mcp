@@ -3,6 +3,8 @@ import { isAllowed, checkOp, checkFields, checkTemplate, expand } from "./guard.
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
 import * as combat from "./combat.mjs";
+import * as packs from "./packs.mjs";
+import * as admin from "./admin.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
 const ID = "moinens-mcp";
@@ -171,7 +173,7 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
-const EXTENSIONS = [scenes, chat, combat];
+const EXTENSIONS = [scenes, chat, combat, packs, admin];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
 async function confirmDialog(title, rows, ms) {

@@ -1,5 +1,6 @@
 import { sync } from "./shared/sync/index.mjs";
 import { createBridge, QUERY } from "./bridge.mjs";
+import { guardCalls, registerAdmin } from "./admin.mjs";
 
 const ID = "moinens-mcp";
 
@@ -15,5 +16,6 @@ Hooks.once("init", () => {
   });
   // one executor per user: every tab of the queried user gets the query, only the acting one answers
   const { page } = sync(ID);
-  CONFIG.queries[QUERY] = createBridge(page);
+  registerAdmin();
+  CONFIG.queries[QUERY] = guardCalls(createBridge(page));
 });
