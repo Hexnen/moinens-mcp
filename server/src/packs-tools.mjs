@@ -4,6 +4,7 @@ import { ToolError, resolve, folderPath } from "./tools.mjs";
 import { folderTarget } from "./write-tools.mjs";
 import { expand } from "./write/diff.mjs";
 import { fold } from "./text.mjs";
+import { MAX_BULK } from "../../scripts/guard.mjs";
 import { COLLECTIONS } from "./foundry/world.mjs";
 import { REDACTED } from "./redact.mjs";
 
@@ -106,12 +107,14 @@ export const PACK_TOOLS = [
       });
     }, { destructive: false }),
 
-  writeTool("pack_import", "Import from a compendium", "Copy compendium entries (from any compendium) into the world, hidden from players. Macros and adventures are imported by hand.",
+  writeTool("pack_import", "Import from a compendium", `Copy up to ${MAX_BULK} compendium entries (from any compendium) into the world, hidden from players. The Gamemaster confirms the list. Macros, adventures and scenes that run scripts are imported by hand.`,
     object({ pack: packRef, entries: entryRefs("Entry ids or names; omit for all"), folder: str("World folder: name, path or id"), createFolder: { type: "boolean" }, dryRun }, ["pack"]),
     (world, a) => {
       const pack = findPack(world, a.pack);
       if (!world.docs.has(pack.type) || pack.type === "Macro") throw new ToolError(`${pack.type} entries are imported by hand in Foundry`);
       const entries = a.entries?.map((ref) => entryId(pack, ref));
+      const count = entries?.length ?? pack.index.size;
+      if (count > MAX_BULK) throw new ToolError(`${count} entries, at most ${MAX_BULK} in one request: name the entries to import`);
       const target = folderTarget(world, pack.type, a.folder, a.createFolder);
       return act(world, {
         tool: "pack_import", title: `import ${entries?.length ?? "all"} from "${pack.label}"`,
@@ -126,7 +129,9 @@ export const PACK_TOOLS = [
     object({ pack: packRef, updates: { type: "array", minItems: 1, items: object({ entry: str("Entry id or name"), changes: { type: "object" } }, ["entry", "changes"]) }, dryRun }, ["pack", "updates"]),
     (world, a) => {
       const pack = writable(world, a.pack);
-      if (JSON.stringify(a.updates).includes(REDACTED)) throw new ToolError("a filtered value cannot be written back");
+      const text = JSON.stringify(a.updates);
+      if (text.includes(REDACTED)) throw new ToolError("a filtered value cannot be written back");
+      if (/… \[\d+ chars total\]/.test(text)) throw new ToolError('the text ends in a "chars total" marker: it was shortened when you read it, writing it back would cut the original. Read the whole value first.');
       const updates = a.updates.map((u) => ({ entry: entryId(pack, u.entry), changes: expand(u.changes) }));
       return act(world, {
         tool: "pack_update", title: `change ${updates.length} in compendium "${pack.label}"`, packs: [pack],

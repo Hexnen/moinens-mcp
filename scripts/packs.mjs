@@ -4,7 +4,9 @@
 // Only packs of the world are written: module and system packs are replaced when their package is updated.
 // Macro contents are never written (code). A locked pack is unlocked only after the Gamemaster agreed,
 // and locked again afterwards.
-import { expand, checkTemplate } from "./guard.mjs";
+import { assertSceneDeletable } from "./deletion.mjs";
+import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
+import { areaStates } from "./admin.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -14,6 +16,9 @@ const ID = "moinens-mcp";
 export const UNDO_CAP = 4_000_000;
 const PACK_TYPES = ["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Playlist", "Cards", "Macro", "Adventure"];
 const HIDDEN = { PLAYER: "NONE", ASSISTANT: "OWNER" };
+const VISIBLE = { PLAYER: "OBSERVER", ASSISTANT: "OWNER" };
+/** The world areas of the bridge window; other types are "documents". */
+const AREA_OF = { Actor: "actors", Item: "actors", JournalEntry: "journals", Scene: "scenes" };
 /** Keys that can carry code: module flags, scene region behaviours, macros inside adventures. */
 const CODE_KEYS = /^(flags|command|behaviors|regions|macros)$/;
 
@@ -54,7 +59,8 @@ function writable(id, { content = true } = {}) {
   return pack;
 }
 
-const visibleToPlayers = (pack) => ["PLAYER", "TRUSTED"].some((role) => pack.ownership?.[role] && pack.ownership[role] !== "NONE");
+const seenByPlayers = (ownership) => ["PLAYER", "TRUSTED"].some((role) => ownership?.[role] && ownership[role] !== "NONE");
+const visibleToPlayers = (pack) => seenByPlayers(pack.ownership);
 
 async function loadEntries(pack, ids, { missing = "throw" } = {}) {
   if (!Array.isArray(ids) || !ids.length) throw new Error("no entries given");
@@ -75,14 +81,14 @@ async function unlocked(pack, job) {
   }
 }
 
-/** Ask the Gamemaster, then make sure the request is still wanted. `lines` are plain text. */
+/** Ask the Gamemaster, then make sure the request is still wanted. A line is plain text, or {html}. */
 async function approve(ctx, title, lines, pack) {
   const rows = [...lines];
   if (pack?.locked) {
     rows.unshift(say("Kompendium jest zablokowane: zostanie odblokowane na czas zmiany i zablokowane ponownie.",
       "The compendium is locked: it is unlocked for this change and locked again."));
   }
-  if (!await ctx.confirm(`${title} (${ctx.user?.name})`, rows.map((r) => `<li>${esc(r)}</li>`))) {
+  if (!await ctx.confirm(`${title} (${ctx.user?.name})`, rows.map((r) => `<li>${r.html ?? esc(r)}</li>`))) {
     throw new Error("the change was not confirmed by the Gamemaster");
   }
   ctx.inTime();
@@ -122,6 +128,9 @@ async function createPack(metadata, options) {
   return pack;
 }
 
+/** Foundry keeps the settings of a removed pack under its id: a new one of that name must not inherit them. */
+const settle = (pack, { ownership, folder, sort }) => pack.configure({ ownership: clone(ownership), locked: false, folder, sort });
+
 const checkLabel = (label) => {
   if (typeof label !== "string" || !label.trim()) throw new Error("give a label");
   return label.trim();
@@ -136,9 +145,9 @@ writes.pack_create = async (data, ctx) => {
   if (data.dryRun) return preview;
   if (visible) await approve(ctx, say("Utworzyć kompendium widoczne dla graczy?", "Create a compendium players can see?"), [`${label} (${data.type})`]);
   ctx.inTime();
-  const pack = await createPack({ label, name, type: data.type, ...(visible ? {} : { ownership: HIDDEN }) });
-  // settings left behind by an earlier pack of the same name
-  if (pack.locked) await pack.configure({ locked: false });
+  const ownership = visible ? VISIBLE : HIDDEN;
+  const pack = await createPack({ label, name, type: data.type, ownership });
+  await settle(pack, { ownership });
   return { result: { ...preview, pack: pack.collection }, undo: { kind: "pack_delete", pack: pack.collection, expect: {}, confirm: true } };
 };
 
@@ -155,7 +164,7 @@ async function packBackup(pack) {
       ...(pack.metadata.flags ? { flags: clone(pack.metadata.flags) } : {}),
       ...(pack.metadata.banner ? { banner: pack.metadata.banner } : {}),
     },
-    config: clone(pack.config ?? {}),
+    config: { ...clone(pack.config ?? {}), ownership: clone(pack.ownership) },
     folders: list(pack.folders).map((f) => f.toObject()),
     documents: docs.map((d) => d.toObject()),
     confirm: true,
@@ -193,15 +202,17 @@ writes.pack_restore_pack = async (data, ctx) => {
   const id = `world.${metadata.name}`;
   if (game.packs.get(id)) throw new Error(`not undone, a compendium "${id}" exists again`);
   if (data.dryRun) return { pack: id, entries: documents.length };
-  await approve(ctx, say("Przywrócić usunięte kompendium?", "Restore the deleted compendium?"), [`${metadata.label} (${id})`, ...documents.map((d) => d.name)]);
+  const ownership = config.ownership ?? HIDDEN;
+  await approve(ctx, say("Przywrócić usunięte kompendium?", "Restore the deleted compendium?"),
+    [`${metadata.label} (${id})`, ...(seenByPlayers(ownership) ? [playersLine()] : []), ...documents.map((d) => d.name)]);
   const pack = await createPack(clone(metadata));
   if (pack.collection !== id) throw new Error(`Foundry created "${pack.collection}" instead of "${id}"`);
   let done = 0;
   try {
-    if (pack.locked) await pack.configure({ locked: false });
+    await settle(pack, { ownership, folder: config.folder, sort: config.sort });
     if (folders.length) await classOf("Folder").createDocuments(clone(folders), { pack: id, keepId: true });
     if (documents.length) done = (await classOf(pack.documentName).createDocuments(clone(documents), { pack: id, keepId: true })).length;
-    if (Object.keys(config).length) await pack.configure(clone(config));
+    if (config.locked !== undefined) await pack.configure({ locked: config.locked });
     if (done !== documents.length) throw new Error(`only ${done} of ${documents.length} entries were created`);
   } catch (e) {
     return { result: { pack: id, ok: false, error: e.message, warning: "the compendium was only partly restored; delete it and try again" }, undo: null };
@@ -228,6 +239,7 @@ writes.pack_rename = async (data, ctx) => {
   ], pack);
   const m = pack.metadata;
   const config = clone(pack.config ?? {});
+  const ownership = clone(pack.ownership);
   const folders = list(pack.folders).length;
   const copy = await createPack({
     label, name, type: pack.documentName,
@@ -235,15 +247,15 @@ writes.pack_rename = async (data, ctx) => {
     ...(m.flags ? { flags: clone(m.flags) } : {}),
     ...(m.banner ? { banner: m.banner } : {}),
   }, { source: old });
+  await settle(copy, { ownership, folder: config.folder, sort: config.sort });
   const copied = list(await copy.getIndex()).length;
   if (copied !== size || list(copy.folders).length !== folders) {
-    if (copy.locked) await copy.configure({ locked: false });
     await copy.deleteCompendium();
     throw new Error("the copy was incomplete, nothing was renamed");
   }
   try {
     await unlocked(pack, () => pack.deleteCompendium());
-    if (Object.keys(config).length) await copy.configure(config);
+    if (config.locked !== undefined) await copy.configure({ locked: config.locked });
   } catch (e) {
     return { result: { ...preview, newPack: copy.collection, ok: false, error: e.message, warning: "both compendiums may exist now, check before retrying" }, undo: null };
   }
@@ -356,9 +368,24 @@ writes.pack_restore = async (data, ctx) => {
   await unchangedSince(seen, () => loadEntries(pack, ids, { missing: "skip" }));
   const folders = new Set(list(pack.folders).map((f) => f.id));
   const restore = documents.map((d) => ({ ...clone(d), ...(d.folder && !folders.has(d.folder) ? { folder: null } : {}) }));
+  const backup = present.map((d) => d.toObject());
+  const create = (docs) => cls.createDocuments(docs, { pack: pack.collection, keepId: true });
+  /** After a failure: whatever was deleted and did not come back is put back as it was. */
+  const putBack = async () => {
+    const there = new Set((await loadEntries(pack, ids, { missing: "skip" })).map((d) => d.id));
+    const lost = backup.filter((d) => !there.has(d._id));
+    if (lost.length) await create(clone(lost));
+  };
   const made = await unlocked(pack, async () => {
     if (present.length) await cls.deleteDocuments(present.map((d) => d.id), { pack: pack.collection });
-    return cls.createDocuments(restore, { pack: pack.collection, keepId: true });
+    try {
+      const out = await create(restore);
+      if (out.length !== restore.length) await putBack();
+      return out;
+    } catch (e) {
+      await putBack();
+      throw new Error(`the entries were not restored and are left as they were: ${e.message}`);
+    }
   });
   return {
     result: {
@@ -385,10 +412,8 @@ function leaves(data, prefix = "", out = []) {
 }
 
 const loose = (a, b) => JSON.stringify(a) === JSON.stringify(b) || (a !== null && typeof a !== "object" && String(a) === String(b));
-const brief = (v) => {
-  const text = JSON.stringify(v) ?? "—";
-  return text.length > 2000 ? `${text.slice(0, 2000)}… (${text.length})` : text;
-};
+/** A value in full, escaped, in its own scrollable block. */
+const show = (v) => `<pre style="max-height:12em;overflow:auto;white-space:pre-wrap;word-break:break-all">${esc(JSON.stringify(v, null, 1) ?? "—")}</pre>`;
 
 /** Validate on a copy of every entry; nothing is written. */
 async function planUpdate(pack, updates) {
@@ -434,7 +459,7 @@ writes.pack_update = async (data, ctx) => {
   const seen = prints(before);
   await approve(ctx, say("Claude chce zmienić wpisy kompendium", "Claude wants to change compendium entries"), [
     packLine(pack), ...(visibleToPlayers(pack) ? [playersLine()] : []), undoLine(!!undo),
-    ...plan.flatMap((p) => p.fields.map((f) => `${p.name} — ${f.path}: ${brief(f.before)} → ${brief(f.after)}`)),
+    ...plan.flatMap((p) => p.fields.map((f) => ({ html: `${esc(p.name)} — ${esc(f.path)}: ${show(f.before)} → ${show(f.after)}` }))),
   ], pack);
   await unchangedSince(seen, () => loadEntries(pack, ids, { missing: "skip" }));
   await unlocked(pack, () => classOf(pack.documentName).updateDocuments(plan.map((p) => ({ ...clone(p.data), _id: p.id })), { pack: pack.collection }));
@@ -449,25 +474,58 @@ writes.pack_update = async (data, ctx) => {
 
 /* ---------- into the world ---------- */
 
+/** The bridge window switches areas off: importing writes into the world, not only into compendiums. */
+function areaOn(type) {
+  const area = AREA_OF[type] ?? "documents";
+  if (!areaStates()[area]) throw new Error(`the Gamemaster has switched off changes in this area: ${area} (Moinens MCP Bridge window in the module settings)`);
+}
+
+const tooMany = (count) => {
+  if (count > MAX_BULK) throw new Error(`${count} entries, at most ${MAX_BULK} in one request: name the entries to import`);
+};
+
 writes.pack_import = async (data, ctx) => {
   const pack = findPack(data.pack);
   const type = pack.documentName;
   if (type === "Macro" || type === "Adventure") throw new Error(`${type} entries are imported by hand in Foundry`);
   const collection = game.collections.get(type);
   if (!collection) throw new Error(`${type} documents cannot be imported`);
+  if (!data.dryRun) areaOn(type);
+  tooMany(data.entries?.length ?? list(await pack.getIndex()).length);
   const docs = data.entries ? await loadEntries(pack, data.entries) : list(await pack.getDocuments());
   if (!docs.length) throw new Error("the compendium is empty");
+  tooMany(docs.length);
   const folders = data.newFolders ?? [];
   if (folders.some((f) => f.type !== type)) throw new Error("wrong folder type");
   const target = data.folder ?? null;
-  if (target && !folders.some((f) => f._id === target) && game.folders.get(target)?.type !== type) throw new Error(`no ${type} folder "${target}"`);
+  const checkTarget = () => {
+    if (target && !folders.some((f) => f._id === target) && game.folders.get(target)?.type !== type) throw new Error(`no ${type} folder "${target}"`);
+  };
+  checkTarget();
+  const create = docs.map((doc) => {
+    const made = { ...collection.fromCompendium(doc, { clearFolder: true }), _id: foundry.utils.randomID(), folder: target };
+    // nothing starts or shows itself by being imported
+    if (type === "Scene") {
+      if (runsCode(made)) throw new Error(`"${made.name}" has regions that run scripts or macros: import it by hand in Foundry`);
+      Object.assign(made, { active: false, navigation: false });
+    }
+    if (type === "Playlist") {
+      made.playing = false;
+      made.sounds = (made.sounds ?? []).map((sound) => ({ ...sound, playing: false, pausedTime: null }));
+    }
+    return made;
+  });
   const preview = { pack: pack.collection, import: docs.map((d) => d.name), ...(folders.length ? { createFolders: folders.map((f) => f.name) } : {}) };
   if (data.dryRun) return preview;
-  ctx.inTime();
-  const create = docs.map((doc) => {
-    const made = collection.fromCompendium(doc, { clearFolder: true });
-    return { ...made, _id: foundry.utils.randomID(), folder: target };
-  });
+  const seen = prints(docs);
+  await approve(ctx, say("Claude chce zaimportować z kompendium do świata", "Claude wants to import from a compendium into the world"), [
+    `${say("Kompendium", "Compendium")}: ${pack.metadata.label} (${pack.collection})`,
+    ...folders.map((f) => `${say("Nowy folder", "New folder")}: ${f.name}`),
+    ...create.map((d) => `+ ${type}: ${d.name}`),
+  ]);
+  areaOn(type);
+  checkTarget();
+  await unchangedSince(seen, () => loadEntries(pack, docs.map((d) => d.id), { missing: "skip" }));
   let madeFolders = [];
   if (folders.length) madeFolders = (await classOf("Folder").createDocuments(clone(folders), { keepId: true })).map((f) => f.id);
   let made;
@@ -487,20 +545,35 @@ writes.pack_import = async (data, ctx) => {
   };
 };
 
+/** The same refusals as deleting through the document tools; `force` does not lift them. */
+async function assertDeletable(type, docs) {
+  for (const doc of docs) {
+    const why = unsafe({ type, action: "delete", id: doc.id }, doc.toObject());
+    if (why) throw new Error(why);
+    if (type === "Scene") await assertSceneDeletable(doc);
+  }
+}
+
 writes.pack_unimport = async (data, ctx) => {
   const { type, ids = [], expect = {}, folders = [] } = data;
   const collection = game.collections.get(type);
   if (!collection) throw new Error(`no ${type} documents`);
-  const docs = ids.flatMap((id) => collection.get(id) ?? []);
+  if (!data.dryRun) areaOn(type);
+  tooMany(ids.length);
+  const current = () => ids.flatMap((id) => collection.get(id) ?? []);
+  const docs = current();
   if (!data.force) {
     const moved = docs.filter((d) => expect[d.id] !== fingerprint(d)).map((d) => d.name);
     if (moved.length) throw new Error(`not undone, somebody changed it since: ${moved.join(", ")}. Pass force: true to delete anyway.`);
   }
+  await assertDeletable(type, docs);
   if (data.dryRun) return { delete: docs.map((d) => ({ id: d.id, name: d.name })) };
   if (docs.length) {
     const seen = prints(docs);
     await approve(ctx, say("Claude chce cofnąć import (usunie ze świata)", "Claude wants to undo an import (deletes from the world)"), docs.map((d) => `- ${type}: ${d.name}`));
-    await unchangedSince(seen, async () => ids.flatMap((id) => collection.get(id) ?? []));
+    areaOn(type);
+    await unchangedSince(seen, async () => current());
+    await assertDeletable(type, current());
     await classOf(type).deleteDocuments(docs.map((d) => d.id));
   }
   // folders made by the import go too, unless something else is in them now

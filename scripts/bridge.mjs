@@ -1,10 +1,12 @@
 // The GM-client executor: document writes here; settings, scene settings, chat and combat in their own files.
 import { isAllowed, checkOp, checkFields, checkTemplate, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode } from "./guard.mjs";
+import { assertSceneDeletable } from "./deletion.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
 import * as combat from "./combat.mjs";
 import * as packs from "./packs.mjs";
 import * as admin from "./admin.mjs";
+import * as actions from "./actions.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 
 const ID = "moinens-mcp";
@@ -89,12 +91,7 @@ async function duplicate(op) {
 
 /** What cannot be seen from the documents alone: deleting a scene also deletes its combats and explored fog. */
 async function checkDeletion(op, doc, deleted) {
-  if (op.type === "Scene" && !op.parent) {
-    if (game.combats.some((c) => (c.scene?.id ?? c.scene) === op.id)) throw new Error(`"${doc.name}" has a combat: deleting the scene would delete it for good`);
-    const cls = docClass("FogExploration");
-    const fog = await cls.database.get(cls, { query: { scene: op.id } });
-    if (fog.length) throw new Error(`"${doc.name}" has explored fog of war, which deleting would lose for good`);
-  }
+  if (op.type === "Scene" && !op.parent) await assertSceneDeletable({ id: op.id, name: doc.name });
   if (op.type === "Folder" && op.emptyOnly) {
     const held = folderContents(doc, deleted);
     if (held.documents || held.folders) throw new Error(`folder "${doc.name}" is not empty (${held.documents} documents, ${held.folders} subfolders)`);
@@ -279,7 +276,7 @@ function describe(type, subtype) {
   return { type, subtype, source: "model", fields: out };
 }
 
-const EXTENSIONS = [scenes, chat, combat, packs, admin];
+const EXTENSIONS = [scenes, chat, combat, packs, admin, actions];
 const extension = (table, kind) => EXTENSIONS.map((e) => e[table]).find((t) => Object.hasOwn(t, kind))?.[kind];
 
 async function confirmDialog(title, rows, ms) {
@@ -367,6 +364,7 @@ export function createBridge(page) {
 
   const context = (data, user, deadline) => ({
     user,
+    remaining: () => deadline - Date.now(),
     inTime: () => {
       inTime(deadline);
       admin.assertAllowed(data);

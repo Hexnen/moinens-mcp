@@ -25,11 +25,12 @@ if (installed) {
 }
 
 const ITEM = "itemWORLD0000000";
-const id = (n) => `entry${n}`.padEnd(16, "0");
+const plainDoc = (source) => ({ id: source._id, name: source.name, toObject: () => structuredClone(source) });
+const id = (n) => `entry${String(n).padStart(11, "0")}`;
 
 async function make({ lang = "en" } = {}) {
   const h = await setup();
-  const state = { answer: true, dialogs: [], whileOpen: null, socket: h.socket(), world: {} };
+  const state = { answer: true, dialogs: [], whileOpen: null, socket: h.socket(), areas: {}, fog: [], scenes: new Map(), playlists: new Map() };
 
   class Pack {
     docs = new Map();       // id -> source
@@ -51,7 +52,7 @@ async function make({ lang = "en" } = {}) {
     async getIndex() { return this.index; }
     async getDocuments(query = {}) {
       return [...this.docs.values()].filter((d) => !query._id__in || query._id__in.includes(d._id))
-        .map((d) => new BaseItem(structuredClone(d), { pack: this.collection }));
+        .map((d) => (this.metadata.type === "Item" ? new BaseItem(structuredClone(d), { pack: this.collection }) : plainDoc(d)));
     }
     async deleteCompendium() {
       assert.ok(!this.locked, "a locked compendium cannot be deleted");
@@ -69,6 +70,13 @@ async function make({ lang = "en" } = {}) {
 
   // the document classes the bridge writes through
   const worldItems = new Map();
+  // scenes and playlists only need to be stored and read back
+  const plainClass = (store) => class {
+    static async createDocuments(data) {
+      return data.map((d) => { const doc = plainDoc(d); store.set(doc.id, doc); return doc; });
+    }
+    static async deleteDocuments(ids) { ids.forEach((i) => store.delete(i)); return ids; }
+  };
   const cls = {
     Item: class extends BaseItem {
       static async createDocuments(data, { pack } = {}) {
@@ -103,6 +111,9 @@ async function make({ lang = "en" } = {}) {
       static async deleteDocuments(ids) { ids.forEach((i) => game.folders.delete(i)); return ids; }
     },
   };
+  cls.Scene = plainClass(state.scenes);
+  cls.Playlist = plainClass(state.playlists);
+  cls.FogExploration = { database: { get: async () => state.fog } };
   globalThis.getDocumentClass = (name) => cls[name];
   globalThis.fromUuid = async (uuid) => {
     const parts = uuid.split(".");
@@ -121,9 +132,15 @@ async function make({ lang = "en" } = {}) {
     [Symbol.iterator]: () => worldItems.values(),
     fromCompendium: (doc) => { const data = doc.toObject(); delete data._id; return data; },
   }]]);
+  for (const [type, store] of [["Scene", state.scenes], ["Playlist", state.playlists]]) {
+    collections.set(type, {
+      get: (i) => store.get(i), contents: undefined, [Symbol.iterator]: () => store.values(),
+      fromCompendium: (doc) => { const data = doc.toObject(); delete data._id; return data; },
+    });
+  }
   globalThis.game = {
-    i18n: { lang, localize: (s) => s }, settings: { get: () => true }, packs, collections,
-    folders: new Map(), release: { version: "14.363" },
+    i18n: { lang, localize: (s) => s }, settings: { get: (_module, key) => (key === "areas" ? state.areas : true) }, packs, collections,
+    folders: new Map(), combats: [], release: { version: "14.363" },
     model: { Item: { gear: { price: 0, note: "" } } }, documentTypes: { Item: ["gear"], Folder: ["base"] },
   };
   state.sources = new Map([[ITEM, withCompendium(new BaseItem({ _id: ITEM, name: "Lantern", type: "gear", system: { price: 3 } }))]]);
@@ -148,7 +165,7 @@ async function make({ lang = "en" } = {}) {
   const add = (metadata, entries = [], config) => {
     const pack = new Pack(metadata, config);
     for (const [n, name] of entries.entries()) {
-      pack.docs.set(id(n), new BaseItem({ _id: id(n), name, type: "gear", system: { price: n } }).toObject());
+      pack.docs.set(id(n), typeof name === "object" ? { _id: id(n), ...name } : new BaseItem({ _id: id(n), name, type: "gear", system: { price: n } }).toObject());
     }
     packs.set(pack.collection, pack);
     h.world.packs.set(pack.collection, {
@@ -368,5 +385,104 @@ run("import into the world, into a new folder, and undo it", async () => {
   assert.ok(undone.ok, JSON.stringify(undone));
   assert.equal(t.worldItems.size, 0);
   assert.equal(game.folders.size, 0);
-  assert.equal(t.state.dialogs.length, 1);
+  assert.equal(t.state.dialogs.length, 2, "the import and its undo are both confirmed");
+});
+
+const scenePack = (t, scenes) => t.add({ name: "maps", label: "Maps", type: "Scene", packageType: "module", packageName: "on" }, scenes);
+
+run("import: always confirmed, never starts anything, refuses code and too much", async () => {
+  const t = await make();
+  t.add({ name: "music", label: "Music", type: "Playlist" }, [{ name: "Tavern", playing: true, sounds: [{ _id: "s1", name: "Lute", playing: true, pausedTime: 4 }] }]);
+  t.state.answer = false;
+  assert.match((await t.call("pack_import", { pack: "world.music" })).error, /not confirmed/);
+  assert.equal(t.state.playlists.size, 0);
+  t.state.answer = true;
+  assert.ok((await t.call("pack_import", { pack: "world.music" })).ok);
+  const made = [...t.state.playlists.values()][0].toObject();
+  assert.deepEqual([made.playing, made.sounds[0].playing, made.sounds[0].pausedTime], [false, false, null]);
+
+  scenePack(t, [{ name: "Trap", regions: [{ behaviors: [{ type: "executeScript" }] }] }]);
+  t.state.dialogs.length = 0;
+  assert.match((await t.call("pack_import", { pack: "on.maps" })).error, /run scripts or macros/);
+  assert.equal(t.state.scenes.size + t.state.dialogs.length, 0);
+
+  t.add({ name: "many", label: "Many", type: "Item" }, Array.from({ length: 101 }, (_, i) => `Coin ${i}`));
+  assert.match((await t.call("pack_import", { pack: "world.many" })).error, /at most 100/);
+  await assert.rejects(handlers.writes.pack_import({ pack: "world.many" }, {}), /at most 100/);
+});
+
+run("import and its undo respect the area switches, also ones flipped during the dialog", async () => {
+  const t = await make();
+  t.mine();
+  t.state.areas = { actors: false };
+  assert.match((await t.call("pack_import", { pack: "world.mine" })).error, /switched off.*actors/);
+  assert.equal(t.state.dialogs.length, 0);
+  t.state.areas = {};
+  t.state.whileOpen = () => { t.state.areas = { actors: false }; };
+  assert.match((await t.call("pack_import", { pack: "world.mine" })).error, /switched off/);
+  assert.equal(t.worldItems.size, 0);
+  t.state.whileOpen = null;
+  t.state.areas = {};
+  const out = await t.call("pack_import", { pack: "world.mine" });
+  assert.equal(t.worldItems.size, 2, JSON.stringify(out));
+  t.state.areas = { actors: false };
+  assert.match((await t.undo(out.undoId)).error, /switched off/);
+  assert.equal(t.worldItems.size, 2);
+});
+
+run("undoing an import never deletes the active scene, one in combat or with fog, even with force", async () => {
+  const t = await make();
+  scenePack(t, [{ name: "Cellar", regions: [] }]);
+  const out = await t.call("pack_import", { pack: "on.maps" });
+  const [made] = t.state.scenes.values();
+  assert.equal(made.toObject().navigation, false, JSON.stringify(out));
+  const refused = async (pattern) => {
+    assert.match((await t.undo(out.undoId, { force: true })).error, pattern);
+    assert.equal(t.state.scenes.size, 1);
+  };
+  const stored = made.toObject;
+  made.toObject = () => ({ ...stored(), active: true });
+  await refused(/active scene/);
+  made.toObject = stored;
+  game.combats = [{ scene: made.id }];
+  await refused(/has a combat/);
+  game.combats = [];
+  t.state.whileOpen = () => { t.state.fog = [{}]; };
+  await refused(/explored fog/);
+  t.state.whileOpen = null;
+  t.state.fog = [];
+  assert.ok((await t.undo(out.undoId)).ok);
+  assert.equal(t.state.scenes.size, 0);
+});
+
+run("a new pack does not inherit visibility left under its name", async () => {
+  const t = await make();
+  const original = foundry.documents.collections.CompendiumCollection.createCompendium;
+  foundry.documents.collections.CompendiumCollection.createCompendium = async (...args) => {
+    const pack = await original(...args);
+    pack.config = { ownership: { PLAYER: "OWNER" }, locked: true, folder: "gone" };
+    return pack;
+  };
+  await t.call("pack_create", { label: "Secret", type: "Item" });
+  const pack = t.packs.get("world.secret");
+  assert.equal(pack.ownership.PLAYER, "NONE");
+  assert.equal(pack.locked, false);
+  assert.equal(pack.config.folder, undefined);
+});
+
+run("a failed restore leaves the entries as they were; the marker of a shortened text is refused", async () => {
+  const t = await make();
+  const pack = t.mine();
+  const out = await t.call("pack_update", { pack: "world.mine", updates: [{ entry: "Rope", changes: { name: "Silk rope" } }] });
+  const Item = getDocumentClass("Item");
+  const create = Item.createDocuments;
+  let failed = false;
+  Item.createDocuments = async (...args) => {
+    if (!failed) { failed = true; throw new Error("disk full"); }
+    return create.apply(Item, args);
+  };
+  assert.match((await t.undo(out.undoId)).error, /left as they were: disk full/);
+  assert.deepEqual(t.names("world.mine"), ["Silk rope", "Torch"]);
+  assert.equal(pack.docs.size, 2);
+  assert.match((await t.call("pack_update", { pack: "world.mine", updates: [{ entry: "Torch", changes: { "system.note": "abc… [900 chars total]" } }] })).error, /chars total/);
 });

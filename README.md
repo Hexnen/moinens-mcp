@@ -152,6 +152,12 @@ Ustawienia modułu → okno mostka: wyłącznik awaryjny, obszary, które Claude
 wywołań. `bridge_status` pokazuje to Claude, ale nie może tego zmienić. Obszary nie obejmują
 wysyłania plików ani `world_push`.
 
+## Akcje modułów
+
+Każdy moduł może dodać własne akcje dla Claude (konwencja „actions v1”, opis w `docs/actions.md`):
+`actions_search`, `actions_describe`, `actions_plan`, `actions_run`, cofanie przez `undo`.
+MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
+
 ## Cofanie
 
 Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).

@@ -16,6 +16,7 @@
   "MOINENSMCP.Admin.Area.scenes": "Scenes",
   "MOINENSMCP.Admin.Area.chat": "Chat",
   "MOINENSMCP.Admin.Area.combat": "Combat",
+  "MOINENSMCP.Admin.Area.actions": "Actions of other modules",
   "MOINENSMCP.Admin.Log": "Recent calls (kept in this browser)",
   "MOINENSMCP.Admin.Time": "Time",
   "MOINENSMCP.Admin.Account": "Account",

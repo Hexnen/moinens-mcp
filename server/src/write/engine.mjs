@@ -283,7 +283,7 @@ export class Writer {
       const areaOf = (op) => {
         const root = rootOf(op);
         const type = root.type === "Folder" ? op.data?.type ?? before.get(rootKey(root))?.type : root.type;
-        return type === "JournalEntry" ? "journals" : type === "Actor" || type === "Item" ? "actors" : "documents";
+        return type === "JournalEntry" ? "journals" : type === "Actor" || type === "Item" ? "actors" : type === "Scene" ? "scenes" : "documents";
       };
       const off = [...new Set(ops.map(areaOf))].filter((a) => areas?.[a] === false);
       if (off.length) throw new WriteError(`the Gamemaster has switched off changes in this area: ${off.join(", ")}`);
