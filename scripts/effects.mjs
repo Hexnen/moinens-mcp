@@ -111,6 +111,8 @@ async function plan(t, data) {
   const out = [];
   const effectClass = getDocumentClass("ActiveEffect");
   const items = capped(data.effects, "the effects");
+  const taken = new Set();
+  const once = (e) => { if (taken.has(e.id)) fail(`effect "${e.name}" is given twice`); taken.add(e.id); return e; };
   if (data.op === "create") {
     for (const input of items) {
       const made = { ...(await effectData(input, true)), _id: makeId() };
@@ -120,12 +122,12 @@ async function plan(t, data) {
     }
   } else if (data.op === "delete") {
     for (const ref of items) {
-      const e = effectOf(t, ref);
+      const e = once(effectOf(t, ref));
       out.push({ action: "delete", id: e.id, name: e.name, before: strip(e.toObject()), after: null, paths: [] });
     }
   } else {
     for (const entry of items) {
-      const doc = effectOf(t, data.op === "toggle" ? entry : entry.effect);
+      const doc = once(effectOf(t, data.op === "toggle" ? entry : entry.effect));
       const set = data.op === "toggle"
         ? { disabled: data.enabled === undefined ? !doc.disabled : !data.enabled }
         : await effectData(entry.set ?? fail("give set for every effect"), false);
@@ -152,6 +154,8 @@ function rowsOf(t, steps) {
     if (p.action === "create") {
       const d = lines(p.after);
       rows.push(view.added(`${p.name}${d.does.length ? `: ${d.does.join("; ")}` : ""} (${d.duration}${p.after.disabled ? `, ${say("wyłączony", "disabled")}` : ""})`));
+      // the description is HTML that players' browsers render: the Gamemaster reads it as it is stored
+      if (p.after.description) rows.push(view.field(`${p.name}: ${say("Opis", "Description")}`, p.after.description));
     } else if (p.action === "delete") {
       const d = lines(p.before);
       rows.push(view.removed(`${p.name}${d.does.length ? `: ${d.does.join("; ")}` : ""}`));

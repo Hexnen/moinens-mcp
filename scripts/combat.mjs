@@ -463,12 +463,12 @@ writes.combat_restore = async (data, ctx) => {
     if (byMethod) await combat[to.round < combat.round ? "previousRound" : "nextRound"]();
     if (!samePlace(combat, to)) {
       const delta = combat.getTimeDelta(combat.round, combat.turn, to.round, to.turn);
-      await combat.update({ round: to.round, turn: to.turn }, { direction, worldTime: { delta }, ...(byMethod ? { turnEvents: false } : {}) });
+      await combat.update({ round: to.round, turn: to.turn }, { direction, ...(data.keepTime ? {} : { worldTime: { delta } }), ...(byMethod ? { turnEvents: false } : {}) });
     }
   } catch (e) {
     if (samePlace(combat, from)) throw e;
     const now = { round: combat.round, turn: combat.turn ?? null };
-    return { result: { combat: combat.id, ...position(combat), ...failed(e) }, undo: { kind: "combat_restore", combat: combat.id, to: from, expect: now, confirm: true } };
+    return { result: { combat: combat.id, ...position(combat), ...failed(e) }, undo: { kind: "combat_restore", combat: combat.id, to: from, expect: now, ...(data.keepTime ? { keepTime: true } : {}), confirm: true } };
   }
   return { result: { combat: combat.id, ...position(combat) }, undo: null };
 };

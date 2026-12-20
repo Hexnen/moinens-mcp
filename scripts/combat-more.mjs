@@ -64,7 +64,7 @@ writes.combat_goto = async (data, ctx) => {
   }
   return {
     result: { combat: combat.id, ...after, ...error },
-    undo: { kind: "combat_restore", combat: combat.id, to: { round: from.round, turn: from.turn }, expect: { round: after.round, turn: after.turn }, confirm: true },
+    undo: { kind: "combat_restore", combat: combat.id, to: { round: from.round, turn: from.turn }, expect: { round: after.round, turn: after.turn }, ...(data.keepTime ? { keepTime: true } : {}), confirm: true },
   };
 };
 

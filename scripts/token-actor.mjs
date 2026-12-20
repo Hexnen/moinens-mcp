@@ -202,6 +202,8 @@ async function changeItems(data, ctx) {
     return fail(hits.length ? `several items of "${t.name}" match "${ref}", use an id: ${hits.map((i) => `${i.name} [${i.id}]`).join("; ")}` : `no item "${ref}" on "${t.name}"`);
   };
   const Item = getDocumentClass("Item");
+  const touched = new Set();
+  const once = (doc) => { if (touched.has(doc.id)) fail(`item "${doc.name}" is given twice (in update and/or remove)`); touched.add(doc.id); return doc; };
   for (const input of data.add ?? []) {
     const made = await itemData(input, true);
     checkSubtype("Item", made.type);
@@ -211,7 +213,7 @@ async function changeItems(data, ctx) {
     steps.push({ action: "create", id: _id, name: after.name, data: { ...made, _id }, after, before: null });
   }
   for (const u of data.update ?? []) {
-    const doc = itemOf(u.item);
+    const doc = once(itemOf(u.item));
     const set = await itemData(u.set ?? fail("give set for every item"), false);
     if (!Object.keys(set).length) fail("set is empty");
     checkSystem("Item", doc.type, set.system);
@@ -224,7 +226,7 @@ async function changeItems(data, ctx) {
     if (paths.length) steps.push({ action: "update", id: doc.id, name: doc.name, set, before, after, paths });
   }
   for (const ref of data.remove ?? []) {
-    const doc = itemOf(ref);
+    const doc = once(itemOf(ref));
     steps.push({ action: "delete", id: doc.id, name: doc.name, before: strip(doc.toObject()), after: null });
   }
   if (!steps.length && !(data.add ?? []).length && !(data.update ?? []).length && !(data.remove ?? []).length) fail("give add, update or remove");

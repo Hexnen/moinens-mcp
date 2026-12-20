@@ -46,7 +46,8 @@ function filter(importData, { macrosOn }) {
           if (group === "toCreate") doc.ownership = { default: 0 };
         } else if (type === "Scene") {
           if (runsCode(doc)) { skip(type, doc.name, "it has regions that run scripts or macros: import it by hand in Foundry"); continue; }
-          Object.assign(doc, { active: false, navigation: false });
+          // an existing scene that is overwritten keeps being the active one; a new one is never activated
+          Object.assign(doc, { active: group === "toUpdate" ? !!game.scenes.get(doc._id)?.active : false, navigation: false });
         } else if (type === "Playlist") {
           doc.playing = false;
           doc.sounds = (doc.sounds ?? []).map((s) => ({ ...s, playing: false, pausedTime: null }));

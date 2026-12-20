@@ -12,6 +12,8 @@ export const EFFECT_HELP = `name, img (file of this server), description (HTML),
 // the numbers of Foundry's older "mode" field
 const LEGACY_MODES = ["custom", "multiply", "add", "downgrade", "upgrade", "override"];
 const BAD_PATH = /(^|\.)(__proto__|constructor|prototype)(\.|$)|^(-=|==)|\.(-=|==)/;
+// modules such as Dynamic Active Effects or Midi QOL run macros and scripts from effect keys (macro.execute, onUseMacroName...)
+const CODE_KEY = /macro|onuse|(^|[._-])(scripts?|execute\w*|eval)([._-]|$)/i;
 
 /** One change of an effect: checked, and written the way v14 stores it. */
 export function changeInput(c, at = "changes[]") {
@@ -19,6 +21,7 @@ export function changeInput(c, at = "changes[]") {
   for (const k of Object.keys(c)) if (!CHANGE_KEYS.includes(k)) fail(`${at}: "${k}" is not a field of a change (known: ${CHANGE_KEYS.join(", ")})`);
   if (typeof c.key !== "string" || !c.key.trim() || c.key.length > 200 || /\s/.test(c.key)) fail(`${at}: key is a path like system.attributes.hp.max`);
   if (BAD_PATH.test(c.key)) fail(`${at}: this key is not allowed`);
+  if (CODE_KEY.test(c.key)) fail(`${at}: "${c.key}" would run a macro or script when the effect is applied: that is set by hand in Foundry, never from here`);
   let type = c.type;
   if (type === undefined && c.mode !== undefined) {
     type = LEGACY_MODES[c.mode];
