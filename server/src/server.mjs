@@ -31,7 +31,7 @@ import { aliased } from "./aliases.mjs";
 import { capabilities, capabilityLine, isRefusal, listedNames, rememberBridge } from "./capabilities.mjs";
 import { StaleCheck, withForce } from "./stale-check.mjs";
 
-export const VERSION = "0.11.1";
+export const VERSION = "0.12.0";
 
 const INSTRUCTIONS = `Access to a Foundry VTT world. Start with "status". Use actor_search/actor_get and journal_search/journal_get first, "search"/"get" for everything else, "describe" or "schema" for unfamiliar fields. Change tools list common keys only: call field_help for every key, value and range when one is missing or refused. A uuid ("Actor.abc") works wherever an id or name does.
 Long results are paged (nextOffset, nextPage) or shortened. Actor numbers are stored values, not the derived values shown on sheets.

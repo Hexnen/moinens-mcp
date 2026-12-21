@@ -11,6 +11,14 @@ Składa się z dwóch części:
 
 Protokół, którym serwer rozmawia z Foundry, jest wewnętrzny. Nowa wersja Foundry może go zepsuć.
 
+## Co nowego (0.12.0)
+
+- `status` zaczyna od mapy możliwości (obszary: odczyt, edycja, wyłączone), a lista narzędzi dopasowuje się do okna mostka.
+- Odczyt i edycja opcji osobno dla każdego modułu (tabela w oknie mostka).
+- Walidator: zapis dokumentu zmienionego od odczytu jest odmawiany z listą zmian (`force: true` to pomija).
+- `field_help`: pełne listy pól na żądanie, krótsze opisy narzędzi.
+- Dziennik cofania: domyślnie 2000 zmian i 1 GB na świat.
+
 ## Co nowego (0.11.0)
 
 Około 60 nowych narzędzi, każde z własnym obszarem w panelu mostka:
