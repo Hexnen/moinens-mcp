@@ -29,6 +29,7 @@ import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
 import { kind, checkSystem, checkSubtype } from "./system-check.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 import { ID } from "./util.mjs";
+import { newMacroLinks, findMacro, macroPlayers, missingMacros, MACRO_LINK_RULE } from "./macro-links.mjs";
 
 export const QUERY = `${ID}.call`;
 const MAX_CONFIRM_MS = 45_000;
@@ -174,6 +175,38 @@ async function apply(op) {
   else await doc.update(foundry.utils.deepClone(op.data), op.replace ? { recursive: false, diff: false } : {});
 }
 
+/** Links a request adds that RUN a macro when clicked (scripts/macro-links.mjs), resolved in this world. Both the ops
+ *  as asked and as prepared (Markdown turned into HTML) are read. Refused: a macro that does not exist; with
+ *  `area`, the macros area switched off. They make the request one the Gamemaster has to agree to. */
+function macroLinksOf(asked, prepared, { area = true } = {}) {
+  const users = [...game.users].map((u) => ({ id: u.id, name: u.name, role: u.role }));
+  const found = [];
+  for (const ops of [asked, prepared]) {
+    found.push(...newMacroLinks(ops, {
+      packType: (id) => game.packs.get(id)?.documentName,
+      stored: (op) => (op.parent ? collectionOf(op.parent.type)?.get(op.parent.id) : collectionOf(op.type)?.get(op.id))?.toObject?.() ?? null,
+      resolve(link) {
+        if (link.pack) {
+          const pack = game.packs.get(link.pack);
+          if (!pack) return `no compendium "${link.pack}" in this world`;
+          const entry = link.id ? pack.index.get(link.id) : pack.index.find((e) => e.name === link.name);
+          if (!entry) return `no macro "${link.id ?? link.name}" in compendium "${link.pack}"`;
+          return { name: entry.name, type: entry.type, uuid: `Compendium.${link.pack}.Macro.${entry._id}`, players: null };
+        }
+        const macro = findMacro(game.macros.contents.map((m) => m.toObject()), link);
+        return typeof macro === "string" ? macro : { name: macro.name, type: macro.type, uuid: `Macro.${macro._id}`, players: macroPlayers(users, macro.ownership) };
+      },
+    }));
+  }
+  const links = [...new Map(found.map((f) => [`${f.label}\n${f.macro?.uuid ?? f.link}`, f])).values()];
+  const missing = missingMacros(links);
+  if (missing) throw new Error(`${MACRO_LINK_RULE} must name a macro that exists: ${missing}`);
+  if (links.length && area && !admin.areaStates().macros) {
+    throw new Error(`${MACRO_LINK_RULE} needs the "macros" area: the Gamemaster has switched off changes in this area: macros (Moinens MCP Bridge window in the module settings)`);
+  }
+  return links;
+}
+
 /** Which requests the Gamemaster has to agree to, whatever the server says. */
 function needsConfirmation(ops) {
   if (ops.some((o) => o.action === "delete" || o.activate) || isBulk(ops)) return true;
@@ -306,10 +339,12 @@ function changeRows(ops) {
   return { rows: list.map((g) => view.group({ ...g, quiet })), names: list.map((g) => g.name), kinds: new Set(list.map((g) => g.kind)), players: playersAffected };
 }
 
-async function confirmChanges(ops, user, ms) {
+async function confirmChanges(ops, user, ms, links = []) {
   const pl = game.i18n.lang === "pl";
   const onlyDeletes = ops.every((o) => o.action === "delete");
   const { rows, names, kinds, players } = changeRows(ops);
+  // what a click will run stands first, apart from the document blocks
+  if (links.length) rows.unshift(view.macroLinks(links));
   const kind = kinds.size === 1 ? [...kinds][0] : null;
   const verb = kind === "delete" ? (pl ? "usunąć" : "delete") : kind === "new" ? (pl ? "utworzyć" : "create") : pl ? "zmienić" : "change";
   const what = names.length > 4 ? (pl ? `dokumentów: ${names.length}` : `${names.length} documents`) : names.join(", ");
@@ -377,8 +412,9 @@ export function createBridge(page) {
     admin.assertAllowed(data); // switched off while this waited in the queue: ask nothing
     const asked = JSON.stringify(data.ops); // before prepare, which fills in the ops
     const ops = await prepare(data.ops ?? []);
+    const links = macroLinksOf(data.ops ?? [], ops);
     const ms = Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS);
-    if (!await confirmChanges(ops, user, ms)) {
+    if (!await confirmChanges(ops, user, ms, links)) {
       throw new Error(`${ops.some((o) => o.action === "delete") ? "deletion" : "the change"} was not confirmed by the Gamemaster`);
     }
     approved.set(data.requestId, asked);
@@ -389,8 +425,9 @@ export function createBridge(page) {
     editsOn();
     const asked = JSON.stringify(data.ops);
     const ops = await prepare(data.ops ?? []);
+    const links = macroLinksOf(data.ops ?? [], ops, { area: !data.dryRun });
     if (data.dryRun) return { ops };
-    if (needsConfirmation(ops)) {
+    if (needsConfirmation(ops) || links.length) {
       if (approved.get(data.requestId) !== asked) throw new Error(`${ops.some((o) => o.action === "delete") ? "deletion" : "the change"} was not confirmed by the Gamemaster`);
       approved.delete(data.requestId);
     }

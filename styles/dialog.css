@@ -41,6 +41,7 @@
   margin-bottom: 0.25rem;
   background: color-mix(in srgb, currentColor 4%, transparent);
 }
+.moinens-mcp-dialog .mm-view .mm-rows > li.mm-macro-links { border: 2px solid var(--mm-bad); }
 .moinens-mcp-dialog .mm-view .mm-rows > li.mm-doc-delete { border: 2px solid var(--mm-bad); background: color-mix(in srgb, var(--mm-bad) 10%, transparent); }
 .moinens-mcp-dialog .mm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.5rem; }
 .moinens-mcp-dialog .mm-img { flex: 0 0 22px; width: 22px; height: 22px; object-fit: cover; border: 0; border-radius: 3px; }

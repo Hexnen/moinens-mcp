@@ -7,7 +7,7 @@ import { fold, looksLikeHtml } from "./text.mjs";
 import { REDACTED } from "./redact.mjs";
 import { PAGE_OPTIONS, CATEGORY_INPUT, TEXT_EDIT_INPUT, categoryOf, pageOptions, needsSource, editText, newText } from "./journal-pages.mjs";
 import { bool, list, object, str } from "./schema.mjs";
-import { checkLinks, pageList, resolvePlaceholders, sourceOf } from "./journal-links.mjs";
+import { checkLinks, pageList, resolvePlaceholders, resolveMacroPlaceholders, sourceOf } from "./journal-links.mjs";
 
 const LEVELS = { inherit: -1, none: 0, limited: 1, observer: 2, owner: 3 };
 const STEP = 100000;
@@ -144,7 +144,7 @@ export const undoCreate = (world) => `undo of this creation deletes it: that nee
 
 /* ---------- links and headings of journal pages (journal_create, journal_update) ---------- */
 
-const JOURNAL_HELP = 'Rich journals (links, page and heading anchors, table of contents, sound, video): field_help {topic: "journal"}.';
+const JOURNAL_HELP = 'Rich journals (links, page and heading anchors, table of contents, sound, video, macro buttons): field_help {topic: "journal"}.';
 const MAX_LISTED_PAGES = 50;
 
 /** The text fields of a page's data that hold links. */
@@ -160,7 +160,7 @@ function journalLinks(world, journalId, before, ops, { touched = null } = {}) {
   const plannedJournal = () => applyOps(new Map([[key, before]]), ops).get(key);
   const pages = plannedJournal()?.pages ?? [];
   const pageOps = ops.flatMap((op) => (op.type === "JournalEntryPage" ? [op.data] : op.type === "JournalEntry" ? op.data?.pages ?? [] : []));
-  for (const data of pageOps) for (const k of textFields(data)) data.text[k] = resolvePlaceholders(data.text[k], journalId, pages);
+  for (const data of pageOps) for (const k of textFields(data)) data.text[k] = resolvePlaceholders(resolveMacroPlaceholders(data.text[k], world), journalId, pages);
   const journal = plannedJournal();
   const planned = new Map([[key, journal]]);
   const old = new Map((before?.pages ?? []).map((p) => [p._id, p]));

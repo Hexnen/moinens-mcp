@@ -7,8 +7,13 @@ import { ownershipByName } from "../tools.mjs";
 import { prune } from "../text.mjs";
 import { activeMarkup, externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
 import { whyNoEdits, freshState, readableSettings } from "../access.mjs";
+import { addedMacroLinks } from "../journal-links.mjs";
+import { allText, macroLinks, missingMacros, MACRO_LINK_RULE } from "../../../scripts/macro-links.mjs";
 
 export class WriteError extends Error {}
+
+/** The macro links of a change as its result says them. */
+const linked = (found) => (found.length ? { macroLinks: found.map((f) => ({ label: f.label, macro: f.macro.name, uuid: f.macro.uuid, type: f.macro.type, players: f.macro.players })), macroLinkNote: "a click on one of these runs the macro with the permissions of whoever clicks; every new macro link is confirmed by the Gamemaster" } : {});
 
 const HELD = ["pages", "items", "effects", "results", "sounds", "cards", "tokens", "walls", "lights", "tiles", "notes", "drawings", "regions", "levels", "combatants"];
 
@@ -362,8 +367,10 @@ export class Writer {
     if (ops.some((op) => rootOf(op).type === "Macro" || op.type === "Macro")) throw new WriteError("macros are only written with macro_create, macro_update and macro_delete");
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
     const deletes = ops.some((op) => op.action === "delete");
+    // a link that runs a macro when clicked: the macro must exist, the macros area be on, the Gamemaster confirm
+    const macroLinked = await this.#macroLinks(ops, refs);
     // Asked in Foundry: deletions, several documents at once, and (watch) what players would notice at once
-    let ask = deletes || confirm || isBulk(ops) || ops.some((op) => op.activate);
+    let ask = deletes || confirm || isBulk(ops) || ops.some((op) => op.activate) || macroLinked.length > 0;
     if (!ask && watch) {
       const now = await this.#snapshot(refs);
       const players = [...this.world.users.values()].filter((u) => !(u.role >= 3)).map((u) => u.id);
@@ -403,9 +410,7 @@ export class Writer {
 
     // without a Gamemaster tab the bridge cannot refuse a switched-off area, so the server does
     if (!gm && !dryRun) {
-      const stored = await this.world.setting(`${MODULE_ID}.areas`);
-      // the same rule as the bridge's: the opt-in areas (macros) are off unless ticked
-      const edits = editStates(typeof stored === "string" ? JSON.parse(stored) : stored);
+      const edits = await this.#editAreas();
       const areaOf = (op) => {
         const root = rootOf(op);
         const type = root.type === "Folder" ? op.data?.type ?? before.get(rootKey(root))?.type : root.type;
@@ -419,7 +424,7 @@ export class Writer {
       let resolved = ops;
       if (gm) resolved = (await this.world.query(gm.userId, QUERY, { kind: "write", ops, dryRun: true, requestId: randomId() }, this.timeouts.write)).ops;
       else for (const op of ops) await this.#direct(op, true);
-      return { dryRun: true, nothingWritten: true, gamemasterAsked: ask, ...extra, changes: this.#preview(before, applyOps(before, resolved)) };
+      return { dryRun: true, nothingWritten: true, gamemasterAsked: ask, ...extra, ...linked(macroLinked), changes: this.#preview(before, applyOps(before, resolved)) };
     }
 
     const entry = {
@@ -471,9 +476,30 @@ export class Writer {
       ...(error ? { error: error.message, warning: "only part may have been applied; see changes" } : {}),
       ...(changes.length ? { undoId: entry.id } : { note: "nothing needed to change" }),
       ...extra,
+      ...linked(macroLinked),
       changes,
       ...(differs.length ? { storedDifferently: differs.slice(0, 30) } : {}),
     };
+  }
+
+  /** What the Gamemaster's area boxes say (the opt-in areas, macros, are off unless ticked): the bridge's own rule. */
+  async #editAreas() {
+    const stored = await this.world.setting(`${MODULE_ID}.areas`);
+    return editStates(typeof stored === "string" ? JSON.parse(stored) : stored);
+  }
+
+  /** Macro links this change adds, checked: every macro exists and the macros area is on. The bridge checks the
+   *  same again with its own copy of the world, and its dialog lists them; here they make the change confirmed. */
+  async #macroLinks(ops, refs) {
+    if (!ops.some((op) => op.action !== "delete" && !op.restore && macroLinks(allText(op.data)).length)) return [];
+    const found = addedMacroLinks(this.world, ops, await this.#snapshot(refs));
+    if (!found.length) return found;
+    const missing = missingMacros(found);
+    if (missing) throw new WriteError(`${MACRO_LINK_RULE} must name a macro that exists: ${missing}. macro_list shows the macros; write @UUID[Macro.<id>]{label} or @UUID[macro:<name>]{label}`);
+    if (!(await this.#editAreas()).macros) {
+      throw new WriteError(`${MACRO_LINK_RULE} runs code with the clicker's rights, so it needs the "macros" area: the Gamemaster has switched off changes in this area: macros (Moinens MCP Bridge window in the module settings). Links: ${found.map((f) => `"${f.label}" -> ${f.macro.name}`).join(", ")}`);
+    }
+    return found;
   }
 
   /** A write over our own socket (journals and journal folders): no system rules are involved. */

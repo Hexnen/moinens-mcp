@@ -104,6 +104,18 @@ export function group({ kind = "edit", type, name, img, head = "", rows = [], te
   return `<li class="mm-doc mm-doc-${kind}"><div class="mm-head">${picture(type, img)}<span class="mm-name"><strong>${esc(oneLine(name))}</strong> <small>${esc(typeName(type))}</small></span>${marker}<span class="mm-badge">${badge}</span>${ids}</div>${head}${rows.length ? `<ul>${rows.join("")}</ul>` : ""}</li>`;
 }
 
+/** The separate section of a change that adds links which RUN a macro when clicked: label -> macro, its type and who
+ *  may run it. The code is not repeated here: the macro itself is what was approved when it was made. */
+export function macroLinks(links) {
+  if (!links?.length) return "";
+  const type = (t) => (t === "chat" ? say("czat", "chat") : t === "script" ? say("skrypt", "script") : t ? String(t) : "?");
+  const who = (p) => (Array.isArray(p) ? (p.length ? p.join(", ") : say("tylko MG (gracze dostaną odmowę)", "only GMs (players are refused)")) : say("wg uprawnień kompendium", "as the compendium allows"));
+  const rows = links.map((l) => `<li class="mm-field"><strong>${esc(oneLine(l.label))}</strong> → ${say("makro", "macro")} <strong>${esc(oneLine(l.macro.name))}</strong> <small>(${esc(type(l.macro.type))}; ${say("uruchomią", "can run it")}: ${esc(who(l.macro.players))})</small></li>`);
+  const note = say("Klik uruchamia makro z uprawnieniami klikającego. Kodu nie pokazano: to istniejące makro (napisane przez MG albo zatwierdzone przy tworzeniu); przeczytasz go w Foundry albo przez macro_get.",
+    "A click runs the macro with the permissions of whoever clicks. Its code is not shown here: it is an existing macro (written by a GM or approved when it was made); read it in Foundry or with macro_get.");
+  return `<li class="mm-doc mm-macro-links"><div class="mm-head"><i class="mm-img fa-solid fa-code" inert></i><span class="mm-name"><strong>${say("Linki, które URUCHAMIAJĄ makro po kliknięciu", "Links that RUN a macro when clicked")}</strong></span></div><ul>${rows.join("")}<li class="mm-note">${esc(note)}</li></ul></li>`;
+}
+
 /* ---------- names of fields ---------- */
 
 const COMMON = {

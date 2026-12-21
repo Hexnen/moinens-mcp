@@ -5,6 +5,9 @@
 import { CHAR_MAP } from "./foundry/slug-chars.mjs";
 import { FIELD, parseKey, embedded } from "./doc-keys.mjs";
 import { decodeEntities, attribute, fold } from "./text.mjs";
+import { rootKey, rootOf } from "./write/diff.mjs";
+import { ToolError } from "./tools.mjs";
+import { newMacroLinks, findMacro, macroPlayers } from "../../scripts/macro-links.mjs";
 
 /** String#slugify of Foundry (common/primitives/string.mjs) with its default options. */
 export function slugify(text) {
@@ -172,6 +175,54 @@ export function pageList(journal, world, planned = new Map()) {
   return [...(journal?.pages ?? [])].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0)).map((p) => {
     const headings = pageHeadings(p, label);
     return { id: p._id, uuid: `JournalEntry.${journal._id}.JournalEntryPage.${p._id}`, name: p.name, type: p.type ?? "text", ...(headings.length ? { headings } : {}) };
+  });
+}
+
+/* ---------- links that run a macro ---------- */
+
+/**
+ * The macro links a change adds (scripts/macro-links.mjs), each resolved in this world: [{label, link, macro |
+ * problem}], macro = {name, type, uuid, players}. `stored` (Map "Type.id" -> document) holds the documents as
+ * they are now, so that links already there are not new.
+ */
+export function addedMacroLinks(world, ops, stored = new Map()) {
+  const macros = [...(world.docs?.get("Macro")?.values() ?? [])];
+  const users = [...(world.users?.values() ?? [])];
+  return newMacroLinks(ops, {
+    packType: (id) => world.packs?.get(id)?.type,
+    stored: (op) => stored.get(rootKey(rootOf(op))) ?? null,
+    resolve(link) {
+      if (link.pack) {
+        const pack = world.packs?.get(link.pack);
+        if (!pack) return `no compendium "${link.pack}" in this world`;
+        if (!pack.index?.size) return `the index of compendium "${link.pack}" is not loaded`;
+        const entry = link.id ? pack.index.get(link.id) : [...pack.index.values()].find((e) => e.name === link.name);
+        if (!entry) return `no macro "${link.id ?? link.name}" in compendium "${link.pack}"`;
+        return { name: entry.name, ...(entry.type ? { type: entry.type } : {}), uuid: `Compendium.${link.pack}.Macro.${entry._id}`, players: "as the compendium's permissions allow" };
+      }
+      const found = findMacro(macros, link);
+      if (typeof found === "string") return found;
+      return { name: found.name, type: found.type ?? "script", uuid: `Macro.${found._id}`, players: macroPlayers(users, found.ownership) };
+    },
+  });
+}
+
+const MACRO_PLACEHOLDER = /@UUID\[macro:([^#\]]+)\]/gi;
+
+/** @UUID[macro:<name or id>]{label} -> @UUID[Macro.<id>]{label}: a world macro by id, exact name, or a name only one
+ *  macro has in any case. One that names no macro is refused (a macro link is never written blind). */
+export function resolveMacroPlaceholders(text, world) {
+  if (typeof text !== "string" || !/@UUID\[macro:/i.test(text)) return text;
+  const macros = [...(world.docs?.get("Macro")?.values() ?? [])];
+  return text.replace(MACRO_PLACEHOLDER, (all, ref) => {
+    const want = ref.trim();
+    let found = findMacro(macros, /^[A-Za-z0-9]{16}$/.test(want) && macros.some((m) => m._id === want) ? { id: want } : { name: want });
+    if (typeof found === "string") {
+      const folded = macros.filter((m) => fold(m.name ?? "") === fold(want));
+      if (folded.length === 1) found = folded[0];
+    }
+    if (typeof found === "string") throw new ToolError(`${all}: ${found} (macro_list lists the macros)`);
+    return `@UUID[Macro.${found._id}]`;
   });
 }
 
