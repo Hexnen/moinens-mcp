@@ -212,6 +212,22 @@ async function secureGamemaster(config) {
   return loginRetry(config, config.newWorldPassword);
 }
 
+/**
+ * Compendium folders the host made itself when the new world first started (from the packFolders of the system and
+ * modules) that the pushed world does not use: the world brings its own, so these would stay as empty duplicates.
+ * `host`: the host's folders before the push; `local`: the pushed folders; `settings`: the host's settings before the
+ * push and the pushed ones (the pushed core.compendiumConfiguration replaces the host's). Returns folder ids.
+ */
+export function hostFoldersToDrop(host, local, { hostSettings = [], localSettings = [] } = {}) {
+  const pick = (list) => list.find((s) => s.key === "core.compendiumConfiguration" && !s.user);
+  const placement = pick(localSettings) ?? pick(hostSettings);
+  let used = {};
+  try { used = typeof placement?.value === "string" ? JSON.parse(placement.value) : (placement?.value ?? {}); } catch { used = {}; }
+  const inUse = new Set(Object.values(used ?? {}).map((c) => c?.folder).filter(Boolean));
+  const pushed = new Set(local.map((f) => f._id));
+  return host.filter((f) => f.type === "Compendium" && !pushed.has(f._id) && !inUse.has(f._id)).map((f) => f._id);
+}
+
 /** Write everything into the freshly started world, as its Gamemaster. */
 async function fill(config, local, session) {
   const conn = { ...session, url: config.url };
@@ -253,8 +269,16 @@ async function fill(config, local, session) {
     const have = await op("Setting", "get", { query: {} });
     const clash = have.filter((h) => local.docs.settings.some((s) => s.key === h.key && (s.user ?? null) === (h.user ?? null))).map((h) => h._id);
     if (clash.length) await op("Setting", "delete", { ids: clash });
+    const hostFolders = await op("Folder", "get", { query: {} });
     await create("Setting", local.docs.settings);
     await folders(local.docs.folders);
+    const drop = hostFoldersToDrop(hostFolders, local.docs.folders, { hostSettings: have, localSettings: local.docs.settings });
+    if (drop.length) {
+      try { await op("Folder", "delete", { ids: drop }); } catch (e) {
+        if (e.code !== "protocol") throw e;
+        failed.push({ item: `Folder ${drop.join(", ")} (empty compendium folders the host made at start)`, error: e.message });
+      }
+    }
     for (const [type, name] of ORDER) await create(type, local.docs[name]);
     for (const { pack, docs, folders: packFolders } of local.packs) {
       const made = await request(conn.socket, "manageCompendium", { action: "create", type: pack.type, data: { label: pack.label, name: pack.name, type: pack.type }, options: {} });
