@@ -11,6 +11,12 @@ Składa się z dwóch części:
 
 Protokół, którym serwer rozmawia z Foundry, jest wewnętrzny. Nowa wersja Foundry może go zepsuć.
 
+## Co nowego (0.12.2)
+
+- Linki do makr i aktywny HTML: jedna kontrola dla wszystkich zapisów (efekty, notatki i rysunki scen, regiony, tokeny, paczki, importy z kompendiów i przygód); `world_push` raportuje, co zawiera.
+- Zapisany już link nie pyta ponownie, jedno okno zamiast dwóch dla większości narzędzi, ścieżki kompendium z osadzonymi elementami.
+- Sprawdzone z systemem Invincible 2.2.0.
+
 ## Co nowego (0.12.1)
 
 - Dzienniki: `field_help {topic: "journal"}`, id stron i slugi nagłówków w wynikach, ostrzeżenia o zepsutych linkach i kotwicach, media w odczycie tekstowym.
