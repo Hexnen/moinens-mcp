@@ -115,6 +115,14 @@ i to, co jest odrzucane. Link do strony tego samego dziennika, także tworzonej 
 `@UUID[page:Nazwa strony#slug]`. Wynik `journal_create`/`journal_update` podaje strony z uuid i slugami
 nagłówków oraz ostrzeżenia (`warnings`) o zepsutych linkach i kotwicach; ostrzeżenia nie blokują zapisu.
 `journal_get` bez `html` pokazuje media jako `[audio: ścieżka]`, `[video: …]`, `[image: …]`, `[iframe: …]`.
+Przycisk makra w dzienniku: `@UUID[Macro.<id>]{▶ Etykieta}` albo po prostu `@UUID[macro:Nazwa makra]{▶ Etykieta}`
+(serwer wpisze prawdziwe uuid). Kliknięcie **uruchamia makro z uprawnieniami klikającego** (gracz potrzebuje co
+najmniej „ograniczonego” dostępu do makra, inaczej Foundry odmawia). Dlatego taki link (także `@Macro[...]`,
+makro z kompendium i surowe `<a data-uuid="Macro...">`, w stronach i w tekstach innych dokumentów) przechodzi
+tylko, gdy obszar „Makra” jest włączony i makro istnieje; zapis zawsze zatwierdza MG, a okno pokazuje osobną
+sekcję „Linki, które URUCHAMIAJĄ makro po kliknięciu” (etykieta → makro, typ, kto może uruchomić). Kodu tam
+nie ma: to istniejące makro (`macro_get`). Linki, które już były w dokumencie, i `undo` nie pytają ponownie.
+Czat nadal nie wysyła żadnych linków do makr.
 Cofnięcie utworzenia to usunięcie: wymaga karty MG i kliknięcia MG. Jeśli dokument zmieniła potem inna
 zmiana z tego serwera, `undo` odmawia i podaje jej `undoId` (najpierw cofnij ją albo użyj `force: true`).
 
@@ -508,6 +516,7 @@ MG zatwierdza wszystko, co moduł nie oznaczył jako niewidoczne i niegroźne.
   zatwierdza, `undo` przywraca poprzednią zawartość slotów;
 - `undo` przywraca poprzedni kod dopiero po takim samym potwierdzeniu;
 - makr nie da się zapisać inną drogą (`doc_*`, `bulk_*`, `pack_*`, zapis bez karty MG).
+- link uruchamiający makro w dzienniku lub innym dokumencie: zob. „Przycisk makra w dzienniku” wyżej.
 
 Czytaj cały kod, zanim zatwierdzisz. Na przeczytanie jest najwyżej 45 sekund (`confirmSeconds`); po tym
 czasie okno się zamyka i nic się nie zmienia.
