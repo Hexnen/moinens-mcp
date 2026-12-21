@@ -13,6 +13,9 @@ import { findPack, entryId } from "./packs-tools.mjs";
 import { force as FORCE } from "./schema.mjs";
 import { TYPES as PLACEABLE, findObject } from "../../scripts/placeable-data.mjs";
 import { uuidTail } from "../../scripts/match.mjs";
+import { parseKey, embedded } from "./doc-keys.mjs";
+
+export { parseKey };
 
 export class StaleError extends ToolError {}
 
@@ -23,13 +26,6 @@ export class StaleError extends ToolError {}
 export const VOLATILE = ["_stats", "sort", "_movementHistory", "_regions", "pausedTime"];
 const IGNORED = new Set(VOLATILE);
 
-/** Embedded document type -> field of its parent. */
-const FIELD = {
-  Item: "items", ActiveEffect: "effects", JournalEntryPage: "pages", JournalEntryCategory: "categories",
-  TableResult: "results", PlaylistSound: "sounds", Card: "cards", Combatant: "combatants", CombatantGroup: "groups",
-  RegionBehavior: "behaviors", Level: "levels",
-  ...Object.fromEntries(Object.values(PLACEABLE).map((t) => [t.doc, t.coll])), MeasuredTemplate: "templates",
-};
 /** What is placed on a scene is a document of its own here: a token that moves does not change "the scene". */
 const PLACED = [...Object.values(PLACEABLE).map((t) => t.coll), "templates"];
 /** Facets: part of a document. "#actor" = a token's own actor data (which actor, linked or not, its delta). */
@@ -43,16 +39,6 @@ const MAX_UNDO = 200;
 
 const strip = (v) => (Array.isArray(v) ? v.map(strip)
   : isPlain(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !IGNORED.has(k)).map(([k, x]) => [k, strip(x)])) : v);
-
-/** "Actor.a.Item.i#facet", "Compendium.pkg.pack.Item.c", "Setting.module.key". */
-export function parseKey(key) {
-  const [path, facet] = String(key).split("#");
-  const parts = path.split(".");
-  const pairs = (list) => Array.from({ length: Math.floor(list.length / 2) }, (_, i) => [list[2 * i], list[2 * i + 1]]);
-  if (parts[0] === "Setting") return { kind: "setting", module: parts[1], key: parts.slice(2).join("."), root: path, chain: [], facet };
-  if (parts[0] === "Compendium") return { kind: "pack", pack: `${parts[1]}.${parts[2]}`, type: parts[3], id: parts[4], root: parts.slice(0, 5).join("."), chain: pairs(parts.slice(5)), facet };
-  return { kind: "world", type: parts[0], id: parts[1], root: parts.slice(0, 2).join("."), chain: pairs(parts.slice(2)), facet };
-}
 
 /** Does a change of one concern the other: the same document, or one contains the other. A scene does not
  *  contain what is placed on it, and settings contain nothing. */
@@ -68,12 +54,7 @@ export function related(a, b) {
 /** The part of a stored root document a key means, as compared (volatile fields left out), with its _stats. */
 export function pick(root, key) {
   const { chain, facet, type } = parseKey(key);
-  let doc = root;
-  for (const [embedded, id] of chain) {
-    const list = doc?.[FIELD[embedded]];
-    doc = Array.isArray(list) ? list.find((e) => (e._id ?? e.id) === id) : undefined;
-    if (!doc) return { value: undefined };
-  }
+  const doc = embedded(root, chain);
   if (!doc) return { value: undefined };
   const stats = doc._stats ?? root?._stats;
   let value = doc;
