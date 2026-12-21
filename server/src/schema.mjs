@@ -13,5 +13,7 @@ export const many = (description, items = { type: "object" }) => ({ type: "array
 /** 1..MAX_BULK strings. */
 export const strings = (description) => many(description, { type: "string" });
 export const dryRun = bool("Preview without writing");
+/** The opt-out of the read-before-write check (stale-check.mjs), added to every tool that takes part. */
+export const force = bool("Write even though the document changed since you read it in this session. Only after reading it again, or when the user says so");
 /** One entry of a tool table. */
 export const tool = (name, title, description, input, run, more = {}) => ({ name, title, description, input, run, ...more });

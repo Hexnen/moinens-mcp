@@ -8,6 +8,7 @@ import { TOOLS } from "../src/tools.mjs";
 import { WRITE_TOOLS } from "../src/write-tools.mjs";
 import { Writer } from "../src/write/engine.mjs";
 import { History } from "../src/write/history.mjs";
+import { StaleCheck } from "../src/stale-check.mjs";
 import { merge, expand } from "../src/write/diff.mjs";
 import { makeDump, FakeSocket, SECRET } from "./fixture.mjs";
 
@@ -80,7 +81,8 @@ class StoreSocket extends FakeSocket {
   }
 }
 
-export async function setup({ allowEdits = true, module = true, readOnly = false } = {}) {
+/** stale: true gives the calls an MCP session with the read-before-write check (h.session). */
+export async function setup({ allowEdits = true, module = true, readOnly = false, stale = false } = {}) {
   const state = makeDump();
   if (module) state.modules.push({ id: "moinens-mcp", title: "Bridge", version: "0.2.0", active: true });
   state.settings.push({ key: "moinens-mcp.allowEdits", value: JSON.stringify(allowEdits) });
@@ -95,11 +97,12 @@ export async function setup({ allowEdits = true, module = true, readOnly = false
   await world.sync();
   const dir = mkdtempSync(join(tmpdir(), "moinens-mcp-test-"));
   world.writer = new Writer(world, { history: new History(dir), config, timeouts: { ping: 20, write: 50 } });
+  const session = stale ? new StaleCheck() : null;
   const call = async (name, args = {}) => {
-    const result = await callTool(world, [...TOOLS, ...WRITE_TOOLS].find((t) => t.name === name), args);
+    const result = await callTool(world, [...TOOLS, ...WRITE_TOOLS].find((t) => t.name === name), args, session);
     const text = result.content[0].text;
     return result.isError ? { error: text } : JSON.parse(text);
   };
   const journal = () => state.journal.find((j) => j._id === "j1");
-  return { world, state, call, journal, dir, socket: () => socket };
+  return { world, state, call, journal, dir, session, socket: () => socket };
 }

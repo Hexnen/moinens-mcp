@@ -94,7 +94,7 @@ const seenFolder = (world, id) => inside(world, id).some((d) => playersSee(d, pl
 const compendiumFolder = (doc) => doc.type === "Compendium";
 
 /** The documents a bulk tool works on: named one by one, or picked by a filter. */
-function selection(world, type, a) {
+export function selection(world, type, a) {
   if (!!a.docs?.length === !!a.filter) throw new ToolError('give either "docs" or "filter"');
   let found;
   if (a.docs?.length) found = a.docs.map((ref) => find(world, type, ref));

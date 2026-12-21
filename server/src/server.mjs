@@ -29,13 +29,14 @@ import { fit } from "./text.mjs";
 import { permitted } from "./permissions.mjs";
 import { aliased } from "./aliases.mjs";
 import { capabilities, capabilityLine, isRefusal, listedNames, rememberBridge } from "./capabilities.mjs";
+import { StaleCheck, withForce } from "./stale-check.mjs";
 
 export const VERSION = "0.11.1";
 
 const INSTRUCTIONS = `Access to a Foundry VTT world. Start with "status". Use actor_search/actor_get and journal_search/journal_get first, "search"/"get" for everything else, "describe" or "schema" for unfamiliar fields. Change tools list common keys only: call field_help for every key, value and range when one is missing or refused. A uuid ("Actor.abc") works wherever an id or name does.
 Long results are paged (nextOffset, nextPage) or shortened. Actor numbers are stored values, not the derived values shown on sheets.
 GM = Gamemaster. "Needs GM tab": a Gamemaster's Foundry tab must be open. "GM confirms": the GM clicks to approve in Foundry; each change shows the GM a window that waits at most 45 seconds. Whatever players would see at once is confirmed by the GM. Permissions are set by the GM and can change: start with status; hidden tools are switched off.
-Changes: change only what the user asked for. dryRun: true previews and says whether the GM will be asked. Look at "schema" before writing system data. Every change returns an undoId (see undo, history). Actor changes need a GM tab; deleting also needs the GM to click in Foundry. If a change reports that it may still happen, read the document before retrying. Do a job in one call where you can, so the GM confirms once: doc_create Scene (background, grid, activate), combat_create (initiative, start), scene_set (scenes), settings_set (changes), table_show_journal (grant), actor_create/actor_import (default, users, token), actor_update (tokenImg, updatePlaced), token_status/actor_status (tokens and actors together), pack_add (createFolder).
+Changes: change only what the user asked for. dryRun: true previews and says whether the GM will be asked. Look at "schema" before writing system data. Every change returns an undoId (see undo, history). A change to a document you read in this session is refused, with what changed, when somebody else changed it since: read it again and decide (force: true writes anyway). Actor changes need a GM tab; deleting also needs the GM to click in Foundry. If a change reports that it may still happen, read the document before retrying. Do a job in one call where you can, so the GM confirms once: doc_create Scene (background, grid, activate), combat_create (initiative, start), scene_set (scenes), settings_set (changes), table_show_journal (grant), actor_create/actor_import (default, users, token), actor_update (tokenImg, updatePlaced), token_status/actor_status (tokens and actors together), pack_add (createFolder).
 Actors and journals: actor_*, journal_* (journal_update also takes categories, page options such as caption, heading and video, system page types, and parts of a page: insert, find/replace, Markdown pages).
 Other documents: doc_*, bulk_* (items, roll tables, playlists, cards, scenes, folders); deletions and bulk changes are GM-confirmed. Compendiums: pack_* (world packs only); adventures and macros from compendiums: adventure_import, macro_import.
 Scenes: scene_list/get/set/activate; without activating: scene_pull, scene_preload. Levels: scene_level_add/delete/reorder (edit: scene_set level.*). scene_fog_reset cannot be undone.
@@ -74,7 +75,7 @@ export function assertBounded(args) {
 }
 
 /** Every tool, in the order they are listed. */
-export const ALL_TOOLS = [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...CHAT_MORE_TOOLS, ...TIME_TOOLS, ...ADVENTURE_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TOKEN_TOOLS, ...LEVEL_TOOLS, ...EFFECT_TOOLS, ...BEHAVIOR_TOOLS, ...TABLE_TOOLS, ...PLAY_TOOLS, ...SHEET_TOOLS, ...CONSOLE_TOOLS, ...DEVWATCH_TOOLS, ...HELP_TOOLS];
+export const ALL_TOOLS = withForce([...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...CHAT_MORE_TOOLS, ...TIME_TOOLS, ...ADVENTURE_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TOKEN_TOOLS, ...LEVEL_TOOLS, ...EFFECT_TOOLS, ...BEHAVIOR_TOOLS, ...TABLE_TOOLS, ...PLAY_TOOLS, ...SHEET_TOOLS, ...CONSOLE_TOOLS, ...DEVWATCH_TOOLS, ...HELP_TOOLS]);
 
 /** status and bridge_status start with what this connection may do right now. */
 async function withCapabilities(world, tool, value) {
@@ -86,12 +87,14 @@ async function withCapabilities(world, tool, value) {
   return { capabilities: await capabilities(world, ALL_TOOLS), ...value };
 }
 
-export async function callTool(world, tool, args) {
+/** session: the StaleCheck of this MCP session (read-before-write check); without one nothing is checked. */
+export async function callTool(world, tool, args, session = null) {
   try {
     assertBounded(args);
     if (!tool.offline) await world.sync(); // world_push needs a host with no world running
     args = aliased(tool, args ?? {}); // before the area check, which reads the real parameter names
-    let value = await (tool.offline ? tool.run(world, args) : permitted(world, tool, args));
+    // permissions first, then the read-before-write check (inside the guarded run), then the tool and its dialog
+    let value = await (tool.offline ? tool.run(world, args) : permitted(world, session ? session.guard(tool) : tool, args));
     if (tool.name === "status" || tool.name === "bridge_status") value = await withCapabilities(world, tool, value);
     return { content: [{ type: "text", text: world.redactor.text(fit(world.redactor.data(value))) }] };
   } catch (e) {
@@ -124,6 +127,7 @@ export function createServer(world) {
     { name: "moinens-mcp", version: VERSION },
     { instructions: INSTRUCTIONS, cacheHints: { "tools/list": { ttlMs: LIST_TTL_MS, cacheScope: "private" } } },
   );
+  const session = new StaleCheck(); // what this session has read, per document
   for (const tool of ALL_TOOLS) {
     server.registerTool(
       tool.name,
@@ -133,7 +137,7 @@ export function createServer(world) {
         inputSchema: inputSchema(tool),
         annotations: { readOnlyHint: !tool.write, destructiveHint: !!tool.destructive, idempotentHint: !tool.write, openWorldHint: false },
       },
-      (args) => callTool(world, tool, args),
+      (args) => callTool(world, tool, args, session),
     );
   }
   // Only the list is cut down; every call is checked by permitted() and the bridge, listed or not.

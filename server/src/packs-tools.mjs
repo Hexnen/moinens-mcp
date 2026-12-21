@@ -16,7 +16,7 @@ const packRef = str("Compendium id (world.name) or label");
 const entryRefs = (description) => ({ type: "array", items: { type: "string" }, minItems: 1, description });
 const writeTool = (name, title, description, input, run, more = {}) => tool(name, title, description, input, run, { write: true, destructive: true, ...more });
 
-function findPack(world, ref) {
+export function findPack(world, ref) {
   const byId = world.packs.get(ref);
   if (byId) return byId;
   const hits = matchDocs([...world.packs.values()], ref, (p) => [p.label]);
@@ -35,7 +35,7 @@ function writable(world, ref, { content = true } = {}) {
   return pack;
 }
 
-const entryId = (pack, ref) => resolve([...pack.index.values()], ref, `${pack.id} entry`)._id;
+export const entryId = (pack, ref) => resolve([...pack.index.values()], ref, `${pack.id} entry`)._id;
 
 const packFolder = (pack, wanted) => {
   if (!wanted) return undefined;

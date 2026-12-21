@@ -15,6 +15,9 @@ const NEEDS = [
   [/^actions_/, (env) => (env.actionModules && !env.actionModules.length ? "no enabled module offers actions" : null)],
 ];
 
+/** The read-before-write check of this server (stale-check.mjs). */
+export const READ_BEFORE_WRITE = "writes are checked against what you read in this session: a document somebody else changed since is refused with the list of changes (read it again; force: true skips)";
+
 const NOTE = "Set by the Gamemaster in Foundry; it can change at any time. Tools of what is switched off are not listed. After a refusal, call status again.";
 
 /** The areas a tool always reads, whatever its arguments (for tools that work them out from the arguments). */
@@ -106,7 +109,7 @@ export async function capabilities(world, tools) {
   const out = {
     note: NOTE,
     ...(me ? { account: { name: me.name, role: ROLES[me.role] ?? me.role } } : {}),
-    changes: env.noEdits ? { allowed: false, why: env.noEdits } : { allowed: true },
+    changes: env.noEdits ? { allowed: false, why: env.noEdits } : { allowed: true, check: READ_BEFORE_WRITE },
     areas: areaLevels(state, env.noEdits),
     moduleOptions: state.reads.settings ? moduleLevels(world, state, env.noEdits) : "off",
     tools: { listed: listed.length, hidden: tools.length - listed.length },

@@ -173,7 +173,8 @@ test("status starts with the capabilities", async () => {
   assert.equal(Object.keys(status)[0], "capabilities");
   const c = status.capabilities;
   assert.match(c.note, /Gamemaster.*change/);
-  assert.deepEqual(c.changes, { allowed: true });
+  assert.equal(c.changes.allowed, true);
+  assert.match(c.changes.check, /checked against what you read.*force: true/);
   assert.equal(c.areas.actors, "edit");
   assert.equal(c.areas.files, "read");
   assert.equal(c.areas.macros, "read");
