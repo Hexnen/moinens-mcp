@@ -424,6 +424,8 @@ któryś moduł ma własne zaznaczenia). Dotyczy `settings_list`, `settings_set`
   konta), opcje modułów (domyślny poziom, wyjątki, liczniki), konto i jego rola, system gry, moduły
   z akcjami oraz ile narzędzi jest na liście. `bridge_status` zaczyna się tak samo i dodaje to, co
   widzi karta MG.
+- `capabilities.changes.check` mówi od razu, że zmiany są sprawdzane względem tego, co sesja przeczytała
+  (patrz „Odczyt przed zapisem”), i że `force: true` to pomija.
 - **Lista narzędzi jest lżejsza:** narzędzia wyłączonych obszarów znikają, narzędzia zmieniające
   w obszarach tylko do odczytu też, a przy zatrzymaniu awaryjnym (lub `readOnly`) wszystkie narzędzia
   zmieniające. Znikają też `sheet_*` poza światami systemu Invincible, `actions_*`, gdy żaden włączony
@@ -505,6 +507,42 @@ odrzucone obietnice i pliki, które się nie wczytały. Filtry: poziom, moduł (
   w serwerze, ale rozpoznawane po wzorcach: nie loguj sekretów.
 - Narzędzia przeglądarki pokazują `console.mjs` jako miejsce wywołania. Dodaj ten plik do listy
   ignorowanych (DevTools → Settings → Ignore list), a zobaczysz właściwe.
+
+## Odczyt przed zapisem
+
+Serwer pamięta (osobno dla każdej sesji MCP), jak wyglądał każdy dokument, który Claude przeczytał
+narzędziem odczytu (`actor_get`, `journal_get`, `get`, `scene_get`, `combat_get`, `macro_get`,
+`effect_list`, `token_actor_get`, `status_list`, `prototype_token_get`, `scene_contents` z `type`,
+`region_behaviors`, `chat_read`, `settings_list` do 50 pozycji). Wyszukiwania i listy się nie liczą.
+
+- Zanim zmieni taki dokument, serwer pobiera jego obecny stan prosto z Foundry (nie ze swojej kopii,
+  która może być o ułamek sekundy spóźniona) i porównuje. Jeśli ktoś inny coś w nim zmienił,
+  **zmiana jest odrzucana**, a odpowiedź wymienia, co się zmieniło: `pole: przed -> teraz` (najwyżej 15
+  pozycji i liczba pozostałych, długie wartości skrócone), kiedy dokument był czytany oraz, jeśli Foundry
+  to zapisało, kto i kiedy go ostatnio zmienił. Claude ma przeczytać dokument ponownie i zdecydować.
+- Porównywany jest cały dokument, nie tylko zmieniane pola. Pomijane są pola, które zmieniają się same:
+  `_stats` (czas i autor zmiany), `sort` (kolejność w pasku bocznym), `_movementHistory` i `_regions`
+  tokenu (wynikają z pozycji, która sama jest porównywana) oraz `pausedTime` grającego dźwięku.
+- Aktor obejmuje swoje przedmioty i efekty, dziennik strony i kategorie, walka uczestników. Scena **nie**
+  obejmuje tego, co na niej stoi: przesunięty token nie blokuje zmiany ustawień sceny, a token,
+  ściana czy region są sprawdzane osobno. Dane własne tokenu (`token_actor_get`, efekty tokenu)
+  to aktor tokenu, bez jego pozycji.
+- Ponowny odczyt ustawia nowy punkt odniesienia. Własne udane zmiany tej sesji (także `undo`) też go
+  przesuwają, więc kolejne własne edycje przechodzą. Dokumenty nieczytane w tej sesji i tworzenie nowych
+  działają jak dotąd.
+- `force: true` pomija sprawdzenie (tylko po ponownym odczycie albo na wyraźne życzenie użytkownika).
+  `dryRun` też sprawdza i zamiast odmowy dopisuje `wouldBeRefused`.
+- Kolejność zabezpieczeń: uprawnienia, potem to sprawdzenie, potem okno MG (z własnym sprawdzeniem
+  zmian w czasie, gdy okno było otwarte). `undo` ma własne sprawdzenie w dzienniku zmian i nie jest
+  tu sprawdzane drugi raz.
+- Nie biorą udziału (z powodu): tworzenie (także kopie i importy), wysyłanie wiadomości i rzutów,
+  `sheet_damage` i `table_show_journal` (ich `force` znaczy co innego), akcje przy stole (aktywacja sceny,
+  losowanie, pauza, ping, karty...), pliki i kopie świata, `chat_clear`, `modules_set`, `time_set`,
+  pasek makr, `actions_run` oraz ustawienia i foldery kompendiów. Pełna lista z powodami:
+  `EXEMPT` w `server/src/stale-check.mjs`.
+- Pamięć jest ograniczona (400 dokumentów, najdawniej używane wypadają; bardzo duże dokumenty tylko jako
+  skrót, wtedy odmowa mówi „changed” bez listy pól). Bez karty MG nie da się odczytać ustawień modułów,
+  więc ich zmiana nie jest wtedy sprawdzana.
 
 ## Cofanie
 
