@@ -546,7 +546,7 @@ narzędziem odczytu (`actor_get`, `journal_get`, `get`, `scene_get`, `combat_get
 
 ## Cofanie
 
-Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (200 ostatnich zmian na świat).
+Przed każdą zmianą dokumenty trafiają do `~/.moinens-mcp/history/` (domyślnie 2000 ostatnich zmian na świat i najwyżej 1 GB; najstarsze znikają pierwsze; zmienne `MOINENS_MCP_HISTORY_KEEP` i `MOINENS_MCP_HISTORY_MB` to zmieniają).
 `undo` przywraca tylko to, co dana zmiana ruszyła. Jeśli ktoś potem zmienił to samo, odmawia;
 `force` to nadpisuje. Tego, co system lub inne moduły same utworzą w reakcji na zmianę, `undo` nie cofa.
 

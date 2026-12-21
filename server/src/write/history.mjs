@@ -1,10 +1,12 @@
 // The undo journal: one JSON file per change, on this computer, outside Foundry's Data folder.
 // It holds unfiltered document content (needed to restore it), so it is never returned to the model.
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomId } from "./diff.mjs";
 
-const KEEP = 200;
+// Newest entries kept per world, and a cap on the folder size (the oldest go first). MOINENS_MCP_HISTORY_KEEP / _MB override.
+const KEEP = Number(process.env.MOINENS_MCP_HISTORY_KEEP) > 0 ? Math.floor(Number(process.env.MOINENS_MCP_HISTORY_KEEP)) : 2000;
+const MAX_BYTES = (Number(process.env.MOINENS_MCP_HISTORY_MB) > 0 ? Number(process.env.MOINENS_MCP_HISTORY_MB) : 1024) * 1024 * 1024;
 const safe = (s) => String(s).replace(/[^\w.-]+/g, "_");
 
 export class History {
@@ -31,6 +33,11 @@ export class History {
     renameSync(`${file}.tmp`, file);
     const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
     for (const f of files.slice(0, -this.keep)) rmSync(join(dir, f), { force: true });
+    // Size cap: drop the oldest until under it, but never the entry just written.
+    const left = files.slice(-this.keep);
+    const sizes = left.map((f) => { try { return statSync(join(dir, f)).size; } catch { return 0; } });
+    let total = sizes.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < left.length - 1 && total > MAX_BYTES; i++) { rmSync(join(dir, left[i]), { force: true }); total -= sizes[i]; }
   }
 
   remove(scope, id) {
