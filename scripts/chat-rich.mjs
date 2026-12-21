@@ -3,6 +3,7 @@
 // The rule is "refuse, never repair": what the Gamemaster reads in the dialog is exactly what is stored.
 // No scripts, no event handlers, no styles, nothing that makes a browser call another server.
 import { externalAddresses, unentity } from "./guard.mjs";
+import { macroLinks } from "./macro-links.mjs";
 import { IMAGE_FILE as IMAGE } from "./util.mjs";
 
 export const MAX_HTML = 8000;
@@ -75,7 +76,8 @@ function checkEnrichers(text, { formula }, found) {
     if (!LINK_KINDS.has(kind)) throw new Error(`@${kind}[...] is not allowed (links: @UUID[Actor.id]{name}; macros, embeds and system enrichers are not posted from here)`);
     const ref = reference.trim();
     if (!ref || !UUID.test(ref)) throw new Error(`@${kind}[${clip(reference)}]: not a reference such as Actor.abc123`);
-    if (/(^|\.)Macro(\.|$)/.test(ref)) throw new Error(`@${kind}[${clip(ref)}]: a link to a macro would run it when clicked, so it is not posted`);
+    // the one detector journals use too; chat posts no macro link at all
+    if (macroLinks(`@${kind}[${ref}]`).some((l) => !l.legacy)) throw new Error(`@${kind}[${clip(ref)}]: a link to a macro would run it when clicked, so it is not posted`);
     // a legacy compendium reference has no document type (Compendium.world.macros.<id>): it could be a macro
     const full = kind === "Compendium" ? `Compendium.${ref}` : ref;
     if (/^Compendium\./.test(full) && !full.split(".").slice(2).some((p) => COMPENDIUM_TYPES.has(p))) {
@@ -129,6 +131,9 @@ export function checkRich(input, { formula = (f) => f } = {}) {
   if (!plain.trim() && !found.images.length) throw new Error("the HTML holds no text");
   if (found.rolls.length > MAX_ROLLS) throw new Error(`more than ${MAX_ROLLS} inline rolls`);
   if (found.links.length > MAX_LINKS) throw new Error(`more than ${MAX_LINKS} links`);
+  // a link written with entities (&#64;UUID[Macro...]) is still enriched once the browser has read them
+  const hidden = macroLinks(html).find((l) => !l.legacy || !html.includes(l.match));
+  if (hidden) throw new Error(`"${clip(hidden.match)}": a link to a macro would run it when clicked, so it is not posted`);
   // the last word: nothing that makes a browser fetch from another address
   const external = externalAddresses(html);
   if (external.length) throw new Error(`addresses of other servers are not allowed: ${external.slice(0, 3).join(", ")}`);
