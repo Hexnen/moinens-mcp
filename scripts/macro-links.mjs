@@ -128,7 +128,8 @@ export function scanContent(entries, packType = () => undefined) {
   for (const { type, name, data } of entries ?? []) {
     const active = activeMarkup(data);
     if (active) return { active: { type, name, what: active }, links: [] };
-    for (const link of macroLinks(allText(data), packType)) if (!link.unknownPack) links.push({ ...link, in: `${type} "${name}"` });
+    // a request's own text (no document name) needs no "where"
+    for (const link of macroLinks(allText(data), packType)) if (!link.unknownPack) links.push({ ...link, ...(name ? { in: `${type} "${name}"` } : {}) });
   }
   return { active: null, links };
 }

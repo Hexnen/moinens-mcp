@@ -253,7 +253,8 @@ export class Writer {
     const confirmMs = this.config.confirmSeconds * 1000;
     // restores: set here only, never taken from the tool's arguments; the bridge leaves restored text unchecked
     const request = { ...data, restores: !!undoes, requestId: id, ...(confirm ? { confirmMs } : {}) };
-    if (data.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !!confirm, ...(await this.#bridge(gm, request)), ...linkedResult(macroLinked) };
+    // a handler's own preview says whether it would ask; macro links always make the bridge ask
+    if (data.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !!confirm, ...(await this.#bridge(gm, request)), ...(macroLinked.length ? { gamemasterAsked: true } : {}), ...linkedResult(macroLinked) };
     const entry = { id, time: new Date().toISOString(), tool, title, status: "pending", targets: [], ...(undoes ? { undoes } : {}) };
     this.history.save(this.scope, entry);
     let answer;

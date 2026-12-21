@@ -101,7 +101,7 @@ async function server(t, { macros = true } = {}) {
   h.world.query = async (_user, _name, data) => {
     if (data.kind === "ping") return { allowEdits: true };
     h.sent.push(data);
-    return data.dryRun ? { preview: true } : { result: { done: true }, undo: { kind: "scene_place_restore", scene: data.scene, notes: [{ text: LINK }], confirm: true } };
+    return data.dryRun ? { preview: true, gamemasterAsked: false } : { result: { done: true }, undo: { kind: "scene_place_restore", scene: data.scene, notes: [{ text: LINK }], confirm: true } };
   };
   h.tool = async (name, args) => {
     const r = await callTool(h.world, ALL_TOOLS.find((x) => x.name === name), args);
@@ -180,6 +180,7 @@ test("bridge: an extension request with a macro link shows its own dialog with t
   assert.match(shown[0], /Links that RUN a macro when clicked/);
   assert.match(shown[0], /▶ Alarm.*macro <strong>Alarm<\/strong>.*can run it: Ala/);
   assert.match(shown[0], /objects\.0\.text/);
+  assert.doesNotMatch(shown[0], /scene_place_create &quot;&quot;|scene_place_create ""/, "a request's own text names no document");
   // a dry run asks nothing
   shown.length = 0;
   await assert.rejects(call(place("r2", LINK, { dryRun: true }), { user: GM }), /scene/);
