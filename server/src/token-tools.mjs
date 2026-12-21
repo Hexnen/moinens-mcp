@@ -12,7 +12,7 @@ const STATUS = {
   overlay: { type: "boolean", description: "Show the statuses of set as the big icon over the token" },
   dryRun,
 };
-const ASKS = "Statuses live on the actor (an unlinked token has its own). The Gamemaster confirms in Foundry what players would see, several targets and the removal of effects that carry modifiers. Undo with undo. Needs a Gamemaster tab.";
+const ASKS = "Statuses live on the actor (an unlinked token has its own). GM confirms what players would see, several targets, and removing effects that carry modifiers. Undo with undo. Needs GM tab.";
 
 /** Tokens and/or actors in one request: one dialog. */
 function statuses(world, a) {
@@ -32,7 +32,7 @@ function wanted(a) {
 }
 
 export const TOKEN_TOOLS = [
-  tool("status_list", "List statuses", "Status effects of this world (id, label, English name, icon). With actor, or scene and token, also which are on. Needs a Gamemaster tab.",
+  tool("status_list", "List statuses", "Status effects of this world (id, label, English name, icon). With actor, or scene + token, also which are on. Needs GM tab.",
     object({ actor: str("Actor id or name"), scene: str("Scene id or name"), token: str("Token id or name") }),
     (world, a) => {
       if (!a.token !== !a.scene) throw new ToolError("give scene and token together");
@@ -41,18 +41,18 @@ export const TOKEN_TOOLS = [
         ...(a.token ? { scene: sceneId(world, a.scene), token: a.token } : a.actor ? { actor: actorId(world, a.actor) } : {}),
       });
     }),
-  tool("token_status", "Set statuses of tokens", `Turn status effects on or off for tokens on a scene, and in the same call (one dialog) for world actors (actors). ${ASKS}`,
+  tool("token_status", "Set statuses of tokens", `Turn status effects on/off for tokens on a scene, and in the same call (one dialog) for world actors (actors). ${ASKS}`,
     object({ scene: str("Scene id or name"), tokens: strings("Token ids or names"), actors: strings("World actors, ids or names"), ...STATUS }),
     statuses,
     { write: true, destructive: true }),
-  tool("actor_status", "Set statuses of actors", `Turn status effects on or off for world actors (their linked tokens show them). ${ASKS}`,
+  tool("actor_status", "Set statuses of actors", `Turn status effects on/off for world actors (their linked tokens show them). ${ASKS}`,
     object({ actors: strings("Actor ids or names"), scene: str("Scene id or name, for tokens"), tokens: strings("Also tokens of this scene"), ...STATUS }),
     statuses,
     { write: true, destructive: true }),
-  tool("prototype_token_get", "Read an actor's default token", "The prototype token of an actor (what new tokens start from), under the keys prototype_token_change takes. Needs a Gamemaster tab.",
+  tool("prototype_token_get", "Read an actor's default token", "An actor's prototype token (what new tokens start from), under prototype_token_change keys. Needs GM tab.",
     object({ actor: str("Actor id or name") }, ["actor"]),
     (world, a) => world.writer.ask({ kind: "actor_prototype", actor: actorId(world, a.actor) })),
-  tool("prototype_token_change", "Change actors' default tokens", `Change the prototype token of one or more actors. Tokens already on scenes keep their settings (use scene_change). Keys of set: ${TOKEN_HELP} Also randomImg, appendNumber, prependAdjective. With randomImg true, src may be a pattern like tokens/orc-*.webp (\"*\" in the file name only; the folder must exist and an image must match). Changing several actors is confirmed by the Gamemaster. Undo with undo. Needs a Gamemaster tab.`,
+  tool("prototype_token_change", "Change actors' default tokens", `Change the prototype token of one or more actors. Placed tokens keep their settings (use scene_change). Keys of set: ${TOKEN_HELP} Also randomImg, appendNumber, prependAdjective. With randomImg true, src may be a pattern like tokens/orc-*.webp (\"*\" in the file name only; folder must exist, an image must match). GM confirms changing several actors. Undo with undo. Needs GM tab.`,
     object({ actors: strings("Actor ids or names"), set: { type: "object", description: "Key -> new value" }, dryRun }, ["actors", "set"]),
     (world, a) => act(world, "prototype_token_change", `prototype token of ${a.actors.length} actor(s)`,
       { kind: "actor_prototype_update", actors: a.actors.map((x) => actorId(world, x)), set: a.set, dryRun: !!a.dryRun }),

@@ -93,7 +93,7 @@ function localFiles(root, a) {
 const page = (folders, files, offset = 0) => ({ folders, offset, files: files.slice(offset, offset + PAGE), totalFiles: files.length, ...(offset + PAGE < files.length ? { nextOffset: offset + PAGE } : {}) });
 
 export const TRANSFER_TOOLS = [
-  tool("files_list", "List files", 'Files and folders on the Foundry host: the Data folder, or with source "public" the files Foundry ships (core icons under icons/, read-only, usable as img as they are). search finds files by words in their path, in subfolders too (public without path: icons). local: true lists the files folder on this PC instead (where files_upload reads from).',
+  tool("files_list", "List files", 'Files and folders on the Foundry host: the Data folder, or with source "public" the files Foundry ships (core icons under icons/, read-only, usable as img as is). search finds files by words in their path, in subfolders too (public without path: icons). local: true lists the files folder on this PC instead (files_upload reads from it).',
     object({ path: str('Folder, "" for the root'), source: { enum: ["data", "public"] }, search: str("Words that must all occur in the file path"), local: { type: "boolean" }, offset: { type: "integer", minimum: 0 } }),
     async (world, a) => {
       if (a.local) return localFiles(world.config.filesDir, a);
@@ -125,7 +125,7 @@ export const TRANSFER_TOOLS = [
   tool("world_pull", "Copy world to this PC", "Copy the running world from the host into the local Foundry data folder, then compare. Passwords, modules and the system are not copied. An existing local world is only replaced with replace: true (moved to a backup).",
     object({ replace: bool("Move an existing local world aside and replace it"), dryRun }),
     (world, a) => pullWorld({ conn: world.connection(), config: world.config, dryRun: a.dryRun, replace: a.replace }), { write: true }),
-  tool("world_push", "Send world to host", "Create a NEW world on the host from a local, closed world. Needs allowWorldPush, adminPassword and newWorldPassword in the config, and no world running on the host. Settings that look like API keys or passwords are not sent (settingsNotSent lists them); keys kept inside documents or files still go along. dryRun is true unless set to false. Ask the user before running with dryRun: false.",
+  tool("world_push", "Send world to host", "Create a NEW world on the host from a local, closed world. Needs allowWorldPush, adminPassword and newWorldPassword in the config, and no world running on the host. Settings that look like API keys or passwords are not sent (settingsNotSent lists them); keys inside documents or files still go along. dryRun is true unless set to false. Ask the user before running with dryRun: false.",
     object({ world: str("Local world id"), dryRun: bool("Default true: only report what would be sent") }, ["world"]),
     (world, a) => pushWorld({ config: world.config, world: a.world, dryRun: a.dryRun !== false }), { write: true, destructive: true, offline: true }),
 ];

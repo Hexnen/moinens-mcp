@@ -140,7 +140,7 @@ const docList = list(str("Id or name"), "The documents, instead of filter");
 
 export const DOCUMENT_TOOLS = [
   writeTool("doc_create", "Create document",
-    'Create a world Item, RollTable, Playlist, card stack (Cards), Scene or Folder (also of macros and of the compendium sidebar). A Scene takes background (image path; width and height default to its pixel size), grid ({"size": 100, ...}), width, height and activate: true, all with one Gamemaster confirmation. subtype: the Item or Cards type, or for a Folder which documents it holds. data: further fields (see "schema"), e.g. {"system": {...}} or {"formula": "1d6"}. children: table results, playlist sounds or cards. Results without "range" get consecutive ranges. Nothing starts playing.',
+    'Create a world Item, RollTable, Playlist, card stack (Cards), Scene or Folder (also of macros and the compendium sidebar). A Scene takes background (image path; width and height default to its pixel size), grid ({"size": 100, ...}), width, height and activate: true, all with one GM confirmation. subtype: Item or Cards type, or for a Folder which documents it holds. data: further fields (see "schema"), e.g. {"system": {...}} or {"formula": "1d6"}. children: table results, playlist sounds or cards. Results without "range" get consecutive ranges. Nothing starts playing.',
     object({
       type: oneOf(["Item", "RollTable", "Playlist", "Cards", "Scene", "Folder"]), name: str("Name"), subtype: str("e.g. weapon, deck, RollTable"),
       data: data("Other fields"), children: list({ type: "object" }, "Results, sounds or cards"),
@@ -191,7 +191,7 @@ export const DOCUMENT_TOOLS = [
     }),
 
   writeTool("doc_update", "Edit document",
-    'Change an Item, RollTable, Playlist, card stack or Folder: changes maps fields to values (dot paths allowed, e.g. "system.price"); add, edit and remove work on table results, playlist sounds and cards. Sounds are not started or stopped. Scene settings: scene_set; actors and journals: actor_*, journal_*. Removing needs the Gamemaster\'s confirmation.',
+    'Change an Item, RollTable, Playlist, card stack or Folder: changes maps fields to values (dot paths allowed, e.g. "system.price"); add, edit, remove work on table results, playlist sounds and cards. Sounds are not started or stopped. Scene settings: scene_set; actors and journals: actor_*, journal_*. Removing needs the GM\'s confirmation.',
     object({
       type: oneOf(["Item", "RollTable", "Playlist", "Cards", "Folder"]), doc: str("Id or name"), changes: data("Field -> new value"),
       add: list({ type: "object" }, "New results, sounds or cards"),
@@ -237,7 +237,7 @@ export const DOCUMENT_TOOLS = [
     }),
 
   writeTool("doc_duplicate", "Duplicate document",
-    "Copy a world document with everything in it. A copied scene is neither active nor in the navigation; a copied playlist is silent. Scenes whose regions run scripts or macros are refused. Needs a Gamemaster tab for scenes, items, actors and cards.",
+    "Copy a world document with everything in it. A copied scene is neither active nor in navigation; a copied playlist is silent. Scenes whose regions run scripts or macros are refused. Needs GM tab for scenes, items, actors and cards.",
     object({ type: oneOf(BULK_TYPES), doc: str("Id or name"), name: str("Name of the copy"), folder, createFolder, dryRun }, ["type", "doc"]),
     async (world, a) => {
       const doc = find(world, a.type, a.doc);
@@ -265,7 +265,7 @@ export const DOCUMENT_TOOLS = [
     }),
 
   writeTool("doc_delete", "Delete document",
-    "Delete an Item, RollTable, Playlist, card stack, Scene or empty Folder. The Gamemaster confirms in Foundry; can be undone. Refused where undo could not bring everything back: the active scene, scenes with a combat or explored fog, card stacks with drawn cards, playing playlists. Actors and journals: actor_delete, journal_delete.",
+    "Delete an Item, RollTable, Playlist, card stack, Scene or empty Folder. GM confirms; can be undone. Refused where undo could not bring everything back: the active scene, scenes with a combat or explored fog, card stacks with drawn cards, playing playlists. Actors and journals: actor_delete, journal_delete.",
     object({ type: oneOf(["Item", "RollTable", "Playlist", "Cards", "Scene", "Folder"]), doc: str("Id or name"), dryRun }, ["type", "doc"]),
     async (world, a) => {
       const doc = find(world, a.type, a.doc);
@@ -280,7 +280,7 @@ export const DOCUMENT_TOOLS = [
     }, { destructive: true }),
 
   writeTool("bulk_update", "Edit many documents",
-    `Change up to ${MAX_BULK} documents of one type at once: the same "changes" for those in docs or matching filter, or different ones per document in "updates". Fields as in doc_update (also "folder", ownership through default/users). The Gamemaster confirms the full list in Foundry.`,
+    `Change up to ${MAX_BULK} documents of one type at once: the same "changes" for those in docs or matching filter, or different ones per document in "updates". Fields as in doc_update (also "folder", ownership through default/users). GM confirms the full list.`,
     object({
       type: oneOf(BULK_TYPES), docs: docList, filter, changes: data("Field -> new value, for all"),
       updates: list(object({ doc: str("Id or name"), changes: data("Field -> new value") }, ["doc", "changes"]), "Instead of docs/filter + changes"),
@@ -312,7 +312,7 @@ export const DOCUMENT_TOOLS = [
     }, { destructive: true }),
 
   writeTool("bulk_delete", "Delete many documents",
-    `Delete up to ${MAX_BULK} documents of one type at once. The Gamemaster confirms the full list in Foundry; can be undone. The same refusals as doc_delete: one refused document stops the whole request.`,
+    `Delete up to ${MAX_BULK} documents of one type at once. GM confirms the full list; can be undone. The same refusals as doc_delete: one refused document stops the whole request.`,
     object({ type: oneOf(BULK_TYPES), docs: docList, filter, dryRun }, ["type"]),
     (world, a) => {
       const ops = selection(world, a.type, a).map((d) => ({ action: "delete", type: a.type, id: d._id, parent: null }));

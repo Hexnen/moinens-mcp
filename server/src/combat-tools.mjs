@@ -4,7 +4,7 @@ import { bool, dryRun, names, object, str, tool } from "./schema.mjs";
 
 const combat = str("Combat id (see combat_list). Default: the one the Gamemaster is viewing");
 const who = names("Combatant ids or names");
-const ASKS = "Anything players would see is first confirmed by the Gamemaster in Foundry.";
+const ASKS = "GM first confirms anything players would see.";
 
 /** A change: the bridge handler of the same kind does it in the Gamemaster's tab. It asks the Gamemaster
  *  about anything players would see, so every change gets the longer wait (confirm: true). */
@@ -15,11 +15,11 @@ const change = (name, title, description, input, kind, check, more = {}) =>
   }, { write: true, destructive: !!more.destructive });
 
 export const COMBAT_TOOLS = [
-  tool("combat_list", "List combats", "Combats of the world with scene, round, turn, whose turn it is and which initiative system runs them (initiative, cards, tactics). Needs a Gamemaster tab.",
+  tool("combat_list", "List combats", "Combats of the world with scene, round, turn, whose turn it is and which initiative system runs them (initiative, cards, tactics). Needs GM tab.",
     object({}), (world) => world.writer.ask({ kind: "combat_list" })),
-  tool("combat_get", "Read combat", "One combat: combatants in turn order with initiative, hidden, defeated, and their actor's health, resolve and statuses. Needs a Gamemaster tab.",
+  tool("combat_get", "Read combat", "One combat: combatants in turn order with initiative, hidden, defeated, and their actor's health, resolve and statuses. Needs GM tab.",
     object({ combat }), (world, a) => world.writer.ask({ kind: "combat_get", combat: a.combat })),
-  change("combat_create", "Create a combat", 'Create a combat for a scene, optionally with combatants from its tokens. initiative "missing" (everybody) or "npc" rolls initiative and start: true begins the combat, all with one Gamemaster confirmation.',
+  change("combat_create", "Create a combat", 'Create a combat for a scene, optionally with combatants from its tokens. initiative "missing" (everybody) or "npc" rolls initiative and start: true begins the combat, all with one GM confirmation.',
     object({ scene: str("Scene id or name; default: the Gamemaster's current scene"), tokens: names("Token ids or names on that scene"), all: bool("Add every token that has an actor"), activate: bool("Make it the active combat (default true)"), initiative: { enum: ["missing", "npc"], description: "Roll for the new combatants" }, start: bool("Start it at once"), dryRun }),
     "combat_create"),
   change("combat_add", "Add combatants", "Add tokens of the combat's scene to the combat.",
@@ -46,16 +46,16 @@ export const COMBAT_TOOLS = [
     object({ combat, combatants: who, hidden: bool("Hidden from players"), defeated: bool("Defeated"), dryRun }, ["combatants"]),
     "combat_flags", (a) => { if (a.hidden === undefined && a.defeated === undefined) throw new ToolError("give hidden and/or defeated"); }),
   // batch B2: jump, switch, groups, combatants without a token, rename
-  change("combat_goto", "Jump to a turn or round", "Move a started combat straight to a round and/or a turn (a place in the turn order, or a combatant), forwards or back, with no steps in between. Only round: the same turn in that round. World time follows as in the combat tracker unless keepTime. Not for tactical combats (combat_turn). Undo moves back.",
+  change("combat_goto", "Jump to a turn or round", "Move a started combat straight to a round and/or turn (a place in the turn order, or a combatant), forwards or back, no steps in between. Only round: same turn in that round. World time follows as in the combat tracker unless keepTime. Not for tactical combats (combat_turn). Undo moves back.",
     object({ combat, round: { type: "integer", minimum: 1, description: "Round to jump to (default: the current one)" }, turn: { type: "integer", minimum: 0, description: "Place in the turn order, 0 = first (see combat_get)" }, combatant: str("Combatant id or name whose turn it becomes (instead of turn)"), keepTime: bool("Do not move world time"), dryRun }),
     "combat_goto", (a) => {
       if (a.round === undefined && a.turn === undefined && a.combatant === undefined) throw new ToolError("give round, turn or combatant");
       if (a.turn !== undefined && a.combatant !== undefined) throw new ToolError("give either turn or combatant");
     }),
-  change("combat_switch", "Switch the active or viewed combat", "activate: true makes this the active combat of its scene (the previous one stops being active; players then see this one in their tracker), false deactivates it. view: true shows it in the Gamemaster's own combat tracker, which is what combat_get and the other combat tools use when no combat is named. Undo puts back the previous active and viewed combat.",
+  change("combat_switch", "Switch the active or viewed combat", "activate: true makes this its scene's active combat (the previous one stops being active; players then see this one in their tracker), false deactivates it. view: true shows it in the GM's own combat tracker, which combat_get and the other combat tools use when no combat is named. Undo puts back the previous active and viewed combat.",
     object({ combat: str("Combat id (see combat_list)"), activate: bool("Make it the active combat (false: deactivate it)"), view: { type: "boolean", enum: [true], description: "Show it in the Gamemaster's tracker" }, dryRun }, ["combat"]),
     "combat_switch", (a) => { if (a.activate === undefined && a.view === undefined) throw new ToolError("give activate and/or view"); }),
-  change("combat_group", "Combatant groups", "Groups of combatants that act together (CombatantGroup; the group's initiative, when set, is the initiative of its members). create: name (+ initiative, combatants), edit: group + name and/or initiative (null clears it), assign/unassign: combatants into or out of a group, delete: removes the group and leaves its members without one. Combatants belong to one group at a time. combat_get lists groups and each combatant's group. Undo puts the groups back as they were.",
+  change("combat_group", "Combatant groups", "Groups of combatants that act together (CombatantGroup; the group's initiative, when set, is its members' initiative). create: name (+ initiative, combatants), edit: group + name and/or initiative (null clears it), assign/unassign: combatants into or out of a group, delete: removes the group, its members are left without one. A combatant is in one group at a time. combat_get lists groups and each combatant's group. Undo restores the groups.",
     object({
       combat, action: { enum: ["create", "edit", "assign", "unassign", "delete"] }, group: str("Group id or name (all actions except create)"), name: str("Group name"),
       initiative: { type: ["number", "null"], description: "Initiative of the whole group; null clears it" }, combatants: who, dryRun,
@@ -66,12 +66,12 @@ export const COMBAT_TOOLS = [
       if ((a.action === "assign" || a.action === "unassign") && !a.combatants?.length) throw new ToolError("give combatants");
       if (a.action === "edit" && a.name === undefined && a.initiative === undefined) throw new ToolError("give name and/or initiative");
     }),
-  change("combat_add_actor", "Add actors without a token", "Add actors to the combat as combatants with no token on the map (for a monster off the map, a group initiative card, a trap or a hazard). copies: 2-20 makes numbered copies (\"Goblin 1\"...). name/img (single combatant only) set what the tracker shows. Undo removes them.",
+  change("combat_add_actor", "Add actors without a token", "Add actors to the combat as combatants without a token on the map (a monster off the map, a group initiative card, a trap or hazard). copies: 2-20 makes numbered copies (\"Goblin 1\"...). name/img (single combatant only) set what the tracker shows. Undo removes them.",
     object({ combat, actors: names("Actor ids, names or uuids"), copies: { type: "integer", minimum: 1, maximum: 20 }, name: str("Name shown in the tracker"), img: str("Image path shown in the tracker"), hidden: bool("Add hidden"), dryRun }, ["actors"]),
     "combat_add_actor", (a) => { if (!a.actors?.length) throw new ToolError("give actors"); }),
-  change("combat_edit_combatant", "Rename a combatant or change its picture", "Change the name and/or image the tracker shows for a combatant (not the actor or token). An empty string goes back to the default (the token or actor). Undo restores both.",
+  change("combat_edit_combatant", "Rename a combatant or change its picture", "Change the name and/or image the tracker shows for a combatant (not the actor or token). Empty string = back to the default (token or actor). Undo restores both.",
     object({ combat, combatant: str("Combatant id or name"), name: str("New name (\"\" = default)"), img: str("Image path (\"\" = default)"), dryRun }, ["combatant"]),
     "combat_edit_combatant", (a) => { if (a.name === undefined && a.img === undefined) throw new ToolError("give name and/or img"); }),
-  change("combat_end", "End combat", "End a combat and delete it. The Gamemaster confirms in Foundry; cannot be undone.",
+  change("combat_end", "End combat", "End a combat and delete it. GM confirms; cannot be undone.",
     object({ combat: str("Combat id"), dryRun }, ["combat"]), "combat_end", null, { destructive: true }),
 ];

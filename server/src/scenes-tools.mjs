@@ -86,7 +86,7 @@ export const SCENE_TOOLS = [
         .sort((x, y) => x.name.localeCompare(y.name));
       return paginate(hits.map((s) => row(world, s)), a);
     }),
-  tool("scene_get", "Read scene settings", "All settings of one scene (the scene configuration window): navigation, dimensions, grid, vision, fog, environment, weather, initial view, journal, playlist, levels (background, foreground), module flags, and how many things are placed on it. options: true adds the values this world accepts (weather, grid style, transitions...; needs a Gamemaster tab).",
+  tool("scene_get", "Read scene settings", "All settings of one scene (the scene configuration window): navigation, dimensions, grid, vision, fog, environment, weather, initial view, journal, playlist, levels (background, foreground), module flags, and how many things are placed on it. options: true adds the values this world accepts (weather, grid style, transitions...; needs GM tab).",
     object({ scene: str("Scene id or name"), options: { type: "boolean" } }, ["scene"]),
     async (world, a) => {
       const out = detail(world, scene(world, a.scene));
@@ -100,7 +100,7 @@ export const SCENE_TOOLS = [
     "environment.darknessLevel/darknessLock/cycle, environment.globalLight.*, environment.base.*, environment.dark.*, transition.type/duration/activeOnly, playlist, playlistSound, journal, journalEntryPage, weather,",
     "level.name, level.sort, level.elevation.bottom/top, level.visibility.levels (list of other levels seen from it), level.background.src/color/tint/alphaThreshold, level.foreground.*, level.fog.src/tint and level.textures.* (of the initial level unless `level` is given), and single values of a module's flags (flags.<module>.<key>).",
     "scenes: [...] instead of scene applies the same changes to several, with one confirmation.",
-    "The Gamemaster confirms in Foundry when players would see the change or placed things are affected. Resizing and grid changes do not move tokens or walls.",
+    "GM confirms when players would see the change or placed things are affected. Resizing and grid changes do not move tokens or walls.",
   ].join(" "),
     object({
       scene: str("Scene id or name"), scenes: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, description: "Instead of scene" },
@@ -121,7 +121,7 @@ export const SCENE_TOOLS = [
         data: { kind: "scene.update", ...(a.scene ? planned[0] : { scenes: planned }), dryRun: !!a.dryRun },
       });
     }, { write: true, destructive: true }),
-  tool("scene_activate", "Activate a scene", "Make a scene the active one: all players are moved to it and its playlist starts. The Gamemaster confirms in Foundry.",
+  tool("scene_activate", "Activate a scene", "Make a scene the active one: all players are moved to it and its playlist starts. GM confirms.",
     object({ scene: str("Scene id or name"), dryRun }, ["scene"]),
     (world, a) => {
       const target = scene(world, a.scene);

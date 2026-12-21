@@ -322,7 +322,7 @@ const limit = { type: "integer", minimum: 1, maximum: 100 };
 
 export const DEVWATCH_TOOLS = [
   tool("devwatch_snapshot", "Snapshot the environment",
-    "For module developers: save a named snapshot (core, system, every installed module's version and manifest, all setting definitions, values and keybindings) on this PC, to compare after updates. Settings need a Gamemaster tab. Does not change the world.",
+    "For module developers: save a named snapshot (core, system, every installed module's version and manifest, all setting definitions, values and keybindings) on this PC, to compare after updates. Settings need a GM tab. Does not change the world.",
     object({ name: str("Snapshot name (letters, digits, space, _ . -); default: date and time"), overwrite: { type: "boolean", description: "Replace a snapshot of the same name" } }),
     async (world, a) => {
       const name = a.name ?? new Date().toISOString().slice(0, 19).replace(/:/g, "-");

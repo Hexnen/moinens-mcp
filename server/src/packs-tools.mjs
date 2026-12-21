@@ -80,7 +80,7 @@ async function act(world, { tool: name, title, data, packs = [] }) {
 }
 
 export const PACK_TOOLS = [
-  tool("pack_info", "Compendium state", "Which compendiums can be changed (only those of the world), whether they are locked, who of the players sees them, and their folders. No Gamemaster tab needed.",
+  tool("pack_info", "Compendium state", "Which compendiums can be changed (only those of the world), whether they are locked, who of the players sees them, and their folders. No GM tab needed.",
     object({ pack: packRef }),
     async (world, a) => {
       const config = (await world.setting("core.compendiumConfiguration")) ?? {};
@@ -104,7 +104,7 @@ export const PACK_TOOLS = [
       return { world: all.filter((p) => p.packageType === "world").map(info), otherPacksReadOnly: all.filter((p) => p.packageType !== "world").length };
     }),
 
-  writeTool("pack_create", "Create a compendium", "Create an empty compendium in the world. Hidden from players unless visibleToPlayers (the Gamemaster then confirms).",
+  writeTool("pack_create", "Create a compendium", "Create an empty compendium in the world. Hidden from players unless visibleToPlayers (the GM then confirms).",
     object({ label: str("Name shown in Foundry"), type: { enum: PACK_TYPES }, visibleToPlayers: { type: "boolean" }, folder: sidebarFolder, createFolder, dryRun }, ["label", "type"]),
     (world, a) => act(world, {
       tool: "pack_create", title: `create compendium "${a.label}"`,
@@ -128,7 +128,7 @@ export const PACK_TOOLS = [
       });
     }, { destructive: false }),
 
-  writeTool("pack_import", "Import from a compendium", `Copy up to ${MAX_BULK} compendium entries (from any compendium) into the world, hidden from players. The Gamemaster confirms the list. Adventures: adventure_import; one macro: macro_import; scenes that run scripts are imported by hand.`,
+  writeTool("pack_import", "Import from a compendium", `Copy up to ${MAX_BULK} compendium entries (from any compendium) into the world, hidden from players. GM confirms the list. Adventures: adventure_import; one macro: macro_import; scenes that run scripts are imported by hand.`,
     object({ pack: packRef, entries: entryRefs("Entry ids or names; omit for all"), folder: str("World folder: name, path or id"), createFolder: { type: "boolean" }, dryRun }, ["pack"]),
     (world, a) => {
       const pack = findPack(world, a.pack);
@@ -146,7 +146,7 @@ export const PACK_TOOLS = [
       });
     }, { destructive: false }),
 
-  writeTool("pack_update", "Change compendium entries", "Change fields of entries of a world compendium, e.g. changes {\"name\": \"X\", \"system.price\": 5}. Embedded documents (items, pages) are given as lists with their _id. Fields that can carry code (flags, macros, scene regions) are refused. The Gamemaster confirms.",
+  writeTool("pack_update", "Change compendium entries", "Change fields of entries of a world compendium, e.g. changes {\"name\": \"X\", \"system.price\": 5}. Embedded documents (items, pages) are given as lists with their _id. Fields that can carry code (flags, macros, scene regions) are refused. GM confirms.",
     object({ pack: packRef, updates: { type: "array", minItems: 1, items: object({ entry: str("Entry id or name"), changes: { type: "object" } }, ["entry", "changes"]) }, dryRun }, ["pack", "updates"]),
     (world, a) => {
       const pack = writable(world, a.pack);
@@ -160,7 +160,7 @@ export const PACK_TOOLS = [
       });
     }),
 
-  writeTool("pack_delete_entries", "Delete compendium entries", "Delete entries of a world compendium. The Gamemaster confirms the list.",
+  writeTool("pack_delete_entries", "Delete compendium entries", "Delete entries of a world compendium. GM confirms the list.",
     object({ pack: packRef, entries: entryRefs("Entry ids or names"), dryRun }, ["pack", "entries"]),
     (world, a) => {
       const pack = writable(world, a.pack);
@@ -171,21 +171,21 @@ export const PACK_TOOLS = [
       });
     }),
 
-  writeTool("pack_delete", "Delete a compendium", "Delete a whole world compendium. The Gamemaster confirms the list of entries. canUndo in the preview says whether it can be restored.",
+  writeTool("pack_delete", "Delete a compendium", "Delete a whole world compendium. GM confirms the list of entries. canUndo in the preview says whether it can be restored.",
     object({ pack: packRef, dryRun }, ["pack"]),
     (world, a) => {
       const pack = writable(world, a.pack, { content: false });
       return act(world, { tool: "pack_delete", title: `delete compendium "${pack.label}"`, data: { kind: "pack_delete", pack: pack.id, dryRun: !!a.dryRun } });
     }),
 
-  writeTool("pack_rename", "Rename a compendium", "Rename a world compendium. Foundry has no rename: it is copied under a new id and the old one is removed, so Compendium.<old id> links stop working. The Gamemaster confirms.",
+  writeTool("pack_rename", "Rename a compendium", "Rename a world compendium. Foundry has no rename: it is copied under a new id and the old one is removed, so Compendium.<old id> links stop working. GM confirms.",
     object({ pack: packRef, label: str("New name"), dryRun }, ["pack", "label"]),
     (world, a) => {
       const pack = writable(world, a.pack, { content: false });
       return act(world, { tool: "pack_rename", title: `rename compendium "${pack.label}" to "${a.label}"`, packs: [pack], data: { kind: "pack_rename", pack: pack.id, label: a.label, dryRun: !!a.dryRun } });
     }),
 
-  writeTool("pack_move", "File compendiums", "Put one or several compendiums into a folder of the compendium sidebar (\"\" takes them out). The Gamemaster confirms. Folders themselves: doc_create (type Folder, subtype Compendium), doc_update, doc_move, doc_delete.",
+  writeTool("pack_move", "File compendiums", "Put one or several compendiums into a folder of the compendium sidebar (\"\" takes them out). GM confirms. Folders themselves: doc_create (type Folder, subtype Compendium), doc_update, doc_move, doc_delete.",
     object({ packs: entryRefs("Compendium ids or labels"), folder: sidebarFolder, createFolder, dryRun }, ["packs", "folder"]),
     (world, a) => {
       const packs = [...new Set(a.packs.map((ref) => findPack(world, ref)))];
@@ -195,7 +195,7 @@ export const PACK_TOOLS = [
       });
     }, { destructive: false }),
 
-  writeTool("pack_move_entries", "Move compendium entries", `Put up to ${MAX_BULK} entries of a world compendium into a folder inside it ("" = top level). The Gamemaster confirms. Not for macro compendiums.`,
+  writeTool("pack_move_entries", "Move compendium entries", `Put up to ${MAX_BULK} entries of a world compendium into a folder inside it ("" = top level). GM confirms. Not for macro compendiums.`,
     object({ pack: packRef, entries: entryRefs("Entry ids or names"), folder: str('Folder inside the compendium: name, path ("A/B") or id; "" for the top level'), createFolder, dryRun }, ["pack", "entries", "folder"]),
     (world, a) => {
       const pack = writable(world, a.pack);
@@ -207,7 +207,7 @@ export const PACK_TOOLS = [
       });
     }, { destructive: false }),
 
-  writeTool("pack_folder", "Compendium folders", "Create, rename, move or delete (only when empty) a folder inside a world compendium. The Gamemaster confirms. pack_info lists the folders. Not for macro compendiums.",
+  writeTool("pack_folder", "Compendium folders", "Create, rename, move or delete (only when empty) a folder inside a world compendium. GM confirms. pack_info lists the folders. Not for macro compendiums.",
     object({
       pack: packRef, action: { enum: ["create", "rename", "move", "delete"] },
       folder: str('The folder: name, path ("A/B") or id; for create the path to make'),
@@ -230,7 +230,7 @@ export const PACK_TOOLS = [
       return act(world, { tool: "pack_folder", title: `${a.action} folder in compendium "${pack.label}"`, packs: [pack], data });
     }),
 
-  writeTool("pack_lock", "Lock or unlock a compendium", "Set the lock of a world compendium. Unlocking is confirmed by the Gamemaster. The other pack_ tools unlock and lock again by themselves.",
+  writeTool("pack_lock", "Lock or unlock a compendium", "Set the lock of a world compendium. Unlocking is GM-confirmed. The other pack_ tools unlock and lock again by themselves.",
     object({ pack: packRef, locked: { type: "boolean" }, dryRun }, ["pack", "locked"]),
     (world, a) => {
       const pack = writable(world, a.pack, { content: false });

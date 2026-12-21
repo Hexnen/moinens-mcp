@@ -27,7 +27,7 @@ function checked(a) {
 }
 
 export const ACTION_TOOLS = [
-  tool("actions_search", "Search module actions", `Actions that enabled Foundry modules offer to Claude: name, what it does, whether players see it or it destroys data, whether the Gamemaster confirms it. Needs a Gamemaster tab.${THIRD_PARTY}`,
+  tool("actions_search", "Search module actions", `Actions that enabled Foundry modules offer to Claude: name, what it does, whether players see it or it destroys data, whether the GM confirms it. Needs GM tab.${THIRD_PARTY}`,
     object({ query: str("Words in the name, title or description"), module: str("Only this module id"), offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 50 } }),
     async (world, a) => {
       const { actions, problems } = await bridged(() => world.writer.ask({ kind: "actions_search" }));
@@ -35,13 +35,13 @@ export const ACTION_TOOLS = [
       const hits = actions.filter((x) => (!a.module || x.module === a.module) && test(x.name, x.title, x.description));
       return { ...paginate(hits, { limit: a.limit ?? 25, offset: a.offset }), ...(problems.length ? { rejectedRegistrations: problems } : {}) };
     }),
-  tool("actions_describe", "Describe a module action", `One action in full, with the JSON schema of its parameters. Needs a Gamemaster tab.${THIRD_PARTY}`,
+  tool("actions_describe", "Describe a module action", `One action in full, with the JSON schema of its parameters. Needs GM tab.${THIRD_PARTY}`,
     object({ action }, ["action"]),
     (world, a) => bridged(() => world.writer.ask({ kind: "actions_describe", action: a.action }))),
-  tool("actions_plan", "Preview a module action", `Check the parameters and, if the module offers it, show what the action would do. Writes nothing. Needs a Gamemaster tab.${THIRD_PARTY}`,
+  tool("actions_plan", "Preview a module action", `Check the parameters and, if the module offers it, show what the action would do. Writes nothing. Needs GM tab.${THIRD_PARTY}`,
     object({ action, args }, ["action"]),
     (world, a) => bridged(() => world.writer.ask({ kind: "actions_plan", ...checked(a) }))),
-  tool("actions_run", "Run a module action", `Run an action. What players see or what destroys data is confirmed by the Gamemaster in Foundry. An undoId in the answer works with "undo"; without one it cannot be undone. Run only what the user asked for.${THIRD_PARTY}`,
+  tool("actions_run", "Run a module action", `Run an action. What players see or what destroys data is GM-confirmed. An undoId in the answer works with "undo"; without one it cannot be undone. Run only what the user asked for.${THIRD_PARTY}`,
     object({ action, args }, ["action"]),
     (world, a) => {
       const data = { kind: "actions_run", ...checked(a) };

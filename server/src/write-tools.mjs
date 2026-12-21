@@ -146,7 +146,7 @@ const prototype = (a) => (a.token && Object.keys(a.token).length ? { token: a.to
  *  tab, which can also change the tokens already on scenes, all in one dialog. */
 function actorUpdate() {
   const plain = writeTool("actor_update", "Edit actor",
-    "Change an actor's name, portrait (img: sheet and sidebar), token picture (tokenImg: what new tokens show on the map) or system data; only the fields given. Tokens already on scenes keep their picture unless updatePlaced: true. tokenImg goes with name and img only, not with system. Needs a Gamemaster tab.",
+    "Change an actor's name, portrait (img: sheet and sidebar), token picture (tokenImg: what new tokens show on the map) or system data; only the fields given. Tokens already on scenes keep their picture unless updatePlaced: true. tokenImg goes with name and img only, not with system. Needs GM tab.",
     object({ actor: str("Actor id or name"), name: str("New name"), img: str("Portrait image path"), tokenImg: str("Default token image path"), updatePlaced: { type: "boolean", description: "Also set tokenImg on this actor's tokens on all scenes" }, system, dryRun }, ["actor"]),
     (world, a) => {
       const data = { ...(a.name !== undefined ? { name: a.name } : {}), ...(a.img !== undefined ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}) };
@@ -190,7 +190,7 @@ export const WRITE_TOOLS = [
     }),
 
   writeTool("journal_update", "Edit journal",
-    "Rename a journal; add, edit, remove or reorder its pages and categories. Text of a page: content (whole), markdown (whole, as Markdown), append, prepend, insert {text, before|after}, find/replace (all: true for every occurrence); Markdown pages (journal_get shows format) are edited as their Markdown source, which needs a Gamemaster tab (it makes the HTML). Page options: type of a new page (system-defined ones with system data), category, caption (image), showTitle/headingLevel, video {controls, loop, autoplay, volume, timestamp, width, height}. Categories: addCategories, editCategories, removeCategories (their pages become uncategorized), categoryOrder. To change a fragment use find/replace on the stored text (journal_get html: true). Removing pages needs the Gamemaster's confirmation.",
+    "Rename a journal; add, edit, remove or reorder its pages and categories. Page text: content (whole), markdown (whole, as Markdown), append, prepend, insert {text, before|after}, find/replace (all: true = every occurrence); Markdown pages (journal_get shows format) are edited as Markdown source, which needs GM tab (it makes the HTML). Page options: type of a new page (system-defined ones with system data), category, caption (image), showTitle/headingLevel, video {controls, loop, autoplay, volume, timestamp, width, height}. Categories: addCategories, editCategories, removeCategories (their pages become uncategorized), categoryOrder. To change a fragment use find/replace on the stored text (journal_get html: true). Removing pages needs GM confirmation.",
     object({
       journal: str("Journal id or name"), name: str("New name"),
       addPages: list(object({ name: str("Page name"), content: str("HTML or plain text (Markdown with format markdown)"), format: { enum: ["html", "markdown"], description: "Text format of a new page (default html)" }, src: str("File path"), ...PAGE_OPTIONS }, ["name"]), "Appended pages"),
@@ -259,7 +259,7 @@ export const WRITE_TOOLS = [
       return { ops, ...(usesMarkdown(ops) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${journal._id}` } };
     }, { destructive: true }),
 
-  writeTool("journal_move", "Move journal", "Put a journal into a folder.",
+  writeTool("journal_move", "Move journal", "Put a journal entry into a sidebar journal folder: folder by name, path (\"A/B\") or id, \"\" = root. createFolder: true creates a missing folder and its missing parents. Only the folder changes; undo with undo.",
     object({ journal: str("Journal id or name"), folder, createFolder, dryRun }, ["journal", "folder"]),
     (world, a) => {
       const journal = journalRef(world, a.journal);
@@ -278,7 +278,7 @@ export const WRITE_TOOLS = [
     },
     { destructive: true }),
 
-  writeTool("journal_delete", "Delete journal", "Delete a journal with its pages. Needs a Gamemaster tab: the Gamemaster confirms in Foundry. Can be undone.",
+  writeTool("journal_delete", "Delete journal", "Delete a journal with its pages. Needs GM tab; GM confirms. Can be undone.",
     object({ journal: str("Journal id or name"), dryRun }, ["journal"]),
     (world, a) => {
       const id = journalRef(world, a.journal)._id;
@@ -287,7 +287,7 @@ export const WRITE_TOOLS = [
     }, { destructive: true }),
 
   writeTool("actor_create", "Create actor",
-    'Create an actor (NPC, character...) with its items and powers, permissions and default token, in one call. Check "schema" for the system fields and take existing items from compendiums with "from" where possible. img is the portrait; token.src the picture on the map. Needs a Gamemaster tab.',
+    'Create an actor (NPC, character...) with its items and powers, permissions and default token, in one call. Check "schema" for the system fields and take existing items from compendiums with "from" where possible. img is the portrait; token.src the picture on the map. Needs GM tab.',
     object({ name: str("Actor name"), type: str("Actor subtype"), img: str("Image path"), system, items: list(newItem, "Items and powers"), folder, createFolder, default: level, users, token, dryRun }, ["name", "type"]),
     (world, a) => {
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
@@ -298,7 +298,7 @@ export const WRITE_TOOLS = [
   actorUpdate(),
 
   writeTool("actor_items", "Edit actor items",
-    "Add, change or remove an actor's items and powers. Needs a Gamemaster tab; removing also needs the Gamemaster's confirmation.",
+    "Add, change or remove an actor's items and powers. Needs GM tab; removing also needs GM confirmation.",
     object({
       actor: str("Actor id or name"),
       add: list(newItem, "New items"),
@@ -319,7 +319,7 @@ export const WRITE_TOOLS = [
       ] };
     }, { destructive: true }),
 
-  writeTool("actor_import", "Import actor", "Copy an actor from a compendium (uuid from search/list_packs) into the world, optionally with permissions and default token settings. Needs a Gamemaster tab.",
+  writeTool("actor_import", "Import actor", "Copy an actor from a compendium (uuid from search/list_packs) into the world, optionally with permissions and default token settings. Needs GM tab.",
     object({ from: str("Compendium.pkg.pack.Actor.id"), name: str("New name"), folder, createFolder, default: level, users, token, dryRun }, ["from"]),
     (world, a) => {
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
@@ -327,7 +327,7 @@ export const WRITE_TOOLS = [
       return { ops: [...target.ops, op], extra: { uuid: `Actor.${op.id}` } };
     }),
 
-  writeTool("actor_move", "Move actor", "Put an actor into a folder. Needs a Gamemaster tab.",
+  writeTool("actor_move", "Move actor", "Put an actor into a folder. Needs GM tab.",
     object({ actor: str("Actor id or name"), folder, createFolder, dryRun }, ["actor", "folder"]),
     (world, a) => {
       const actor = actorRef(world, a.actor);
@@ -335,12 +335,12 @@ export const WRITE_TOOLS = [
       return { ops: [...target.ops, update("Actor", actor._id, { folder: target.id })] };
     }),
 
-  writeTool("actor_ownership", "Actor permissions", "Who may see or control an actor. Needs a Gamemaster tab.",
+  writeTool("actor_ownership", "Actor permissions", "Who may see or control an actor. Needs GM tab.",
     object({ actor: str("Actor id or name"), default: level, users: { type: "object", additionalProperties: level }, dryRun }, ["actor"]),
     (world, a) => ({ ops: [update("Actor", actorRef(world, a.actor)._id, { ownership: ownership(world, a) })] }),
     { destructive: true }),
 
-  writeTool("actor_delete", "Delete actor", "Delete an actor with its items. Needs a Gamemaster tab: the Gamemaster confirms in Foundry. Can be undone.",
+  writeTool("actor_delete", "Delete actor", "Delete an actor with its items. Needs GM tab; GM confirms. Can be undone.",
     object({ actor: str("Actor id or name"), dryRun }, ["actor"]),
     (world, a) => {
       const id = actorRef(world, a.actor)._id;
@@ -351,14 +351,14 @@ export const WRITE_TOOLS = [
   {
     name: "schema",
     title: "Field schema",
-    description: "The real fields of a document type (Actor, Item, JournalEntry, RollTable, Playlist, Scene... and their embedded documents) from the data models of Foundry and the game system. Without subtype lists the subtypes. Needs a Gamemaster tab.",
+    description: "The real fields of a document type (Actor, Item, JournalEntry, RollTable, Playlist, Scene... and their embedded documents) from the data models of Foundry and the game system. Without subtype lists the subtypes. Needs GM tab.",
     input: object({ type: { enum: ["Actor", "Item", "JournalEntry", "JournalEntryPage", "RollTable", "TableResult", "Playlist", "PlaylistSound", "Cards", "Card", "Scene", "Folder"] }, subtype: str("e.g. npc, power") }, ["type"]),
     run: (world, a) => world.writer.schema(a.type, a.subtype),
   },
   {
     name: "undo",
     title: "Undo a change",
-    description: "Take back a change made through this server (default: the latest one not yet undone). Undoing a creation deletes, so it needs the Gamemaster's confirmation.",
+    description: "Take back a change made through this server (default: the latest one not yet undone). Undoing a creation deletes, so it needs GM confirmation.",
     input: object({ id: str("undoId from a result or from history"), force: { type: "boolean", description: "Overwrite changes made since by somebody else; only when the user says so" }, dryRun }),
     write: true,
     destructive: true,

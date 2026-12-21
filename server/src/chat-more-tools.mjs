@@ -59,7 +59,7 @@ function exportChat(world, a) {
 
 export const CHAT_MORE_TOOLS = [
   tool("chat_edit", "Edit a chat message",
-    `Change the text and/or the description (flavor) of any chat message. text is plain text; html is rich content (the same rules as chat_send html: simple HTML, @UUID links, [[/r 1d20]] inline rolls, nothing else). In an edited message an inline roll is rolled by whoever clicks it. A message that holds a dice roll shows the roll; its text matters only when it says more than the result. The Gamemaster sees the old and the new text and confirms in Foundry. Needs a Gamemaster tab. Undo restores the old text. ${UNTRUSTED}`,
+    `Change the text and/or description (flavor) of any chat message. text: plain; html: rich (same rules as chat_send html: simple HTML, @UUID links, [[/r 1d20]] inline rolls, nothing else). In an edited message an inline roll is rolled by whoever clicks it. A message holding a dice roll shows the roll; its text matters only when it says more than the result. The GM sees old and new text and confirms. Needs GM tab. Undo restores the old text. ${UNTRUSTED}`,
     object({ id: str("Message id (from chat_read)"), text: str("New plain text"), html: str("New rich content"), flavor: str("New description; empty text removes it"), dryRun }, ["id"]),
     (world, a) => {
       const m = message(world, a.id);
@@ -69,14 +69,14 @@ export const CHAT_MORE_TOOLS = [
       return act(world, "chat_edit", `edit chat message ${m._id}`, { kind: "chatEdit", id: m._id, ...(a.text !== undefined ? { text: a.text } : {}), ...(a.html !== undefined ? { html: a.html } : {}), ...(a.flavor !== undefined ? { flavor: a.flavor } : {}), dryRun: !!a.dryRun });
     }, { write: true, destructive: true }),
   tool("chat_delete", "Delete chat messages",
-    `Delete up to 50 chat messages by id (any author). The Gamemaster sees every message and confirms in Foundry. Needs a Gamemaster tab. Undo brings them back (a restored message may get a new time stamp). ${UNTRUSTED}`,
+    `Delete up to 50 chat messages by id (any author). The GM sees every message and confirms. Needs GM tab. Undo brings them back (a restored message may get a new time stamp). ${UNTRUSTED}`,
     object({ ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, description: "Message ids (from chat_read)" }, dryRun }, ["ids"]),
     (world, a) => {
       const ids = [...new Set(a.ids)].map((id) => message(world, id)._id);
       return act(world, "chat_delete", `delete ${ids.length} chat message${ids.length === 1 ? "" : "s"}`, { kind: "chatRemove", ids, dryRun: !!a.dryRun });
     }, { write: true, destructive: true }),
   tool("chat_clear", "Clear the chat",
-    "Delete the whole chat log, or only the messages older than before. The Gamemaster is told how many messages will go and confirms in Foundry. THIS CANNOT BE UNDONE and players lose their history too: save it first with chat_export when it may be wanted again. Needs a Gamemaster tab. Use dryRun to see how many messages it would delete.",
+    "Delete the whole chat log, or only messages older than before. The GM is told how many messages will go and confirms. THIS CANNOT BE UNDONE and players lose their history too: save it first with chat_export when it may be wanted again. Needs GM tab. dryRun shows how many messages it would delete.",
     object({ before: str("Only messages older than this time (ISO 8601); omit for the whole chat"), dryRun }),
     (world, a) => {
       let before;
@@ -87,7 +87,7 @@ export const CHAT_MORE_TOOLS = [
       return act(world, "chat_clear", before === undefined ? "clear the chat" : "clear old chat messages", { kind: "chatClear", ...(before !== undefined ? { before } : {}), dryRun: !!a.dryRun });
     }, { write: true, destructive: true }),
   tool("chat_export", "Save the chat as a text file",
-    `Write the chat log, as the MCP account may read it (whispers to others are left out), as a text file into the files folder on this PC (see files_list with local: true). The file is not overwritten unless overwrite is true and the config allows it. Filters as in chat_read. Nothing in the world changes. ${UNTRUSTED}`,
+    `Write the chat log, as the MCP account may read it (whispers to others left out), as a text file into the files folder on this PC (see files_list local: true). The file is not overwritten unless overwrite is true and the config allows it. Filters as in chat_read. Nothing in the world changes. ${UNTRUSTED}`,
     object({
       to: str("File name inside the files folder (.txt, .log or .md); default chat-log-<date>.txt"),
       speaker: str("Part of the speaker's or user's name"), text: str("Words that must all occur"),

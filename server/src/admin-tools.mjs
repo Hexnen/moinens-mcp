@@ -3,7 +3,7 @@ export const ADMIN_TOOLS = [
   {
     name: "bridge_status",
     title: "Bridge status",
-    description: "What the Gamemaster allows right now: bridge module version, whether changes are allowed at all, and per area (actors and items, journals, other documents, compendiums, scenes, chat, combat, table, module actions, module settings, files, macros - editing off unless switched on -, console) what may be edited (areas) and read (reads). Only the Gamemaster changes these, in Foundry. Needs a Gamemaster tab.",
+    description: "What the GM allows right now: bridge module version, whether changes are allowed at all, and per area (actors and items, journals, other documents, compendiums, scenes, chat, combat, table, module actions, module settings, files, macros - editing off unless switched on -, console) what may be edited (areas) and read (reads). Only the GM changes these, in Foundry. Needs GM tab.",
     input: { type: "object", properties: {}, required: [], additionalProperties: false },
     async run(world) {
       const { version, allowEdits, areas, reads, gmAccounts = [] } = await world.writer.ask({ kind: "admin_status" });

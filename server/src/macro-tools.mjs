@@ -73,7 +73,7 @@ export const MACRO_TOOLS = [
   {
     name: "macro_list",
     title: "List macros",
-    description: `World macros with folder path ("" = root), type, size, icon (img) and the hotbar slots of Gamemaster accounts that hold them (hotbar). ${UNTRUSTED}`,
+    description: `World macros with folder path ("" = root), type, size, icon (img) and the hotbar slots of GM accounts holding them (hotbar). ${UNTRUSTED}`,
     input: object({ search: str("Part of the name"), offset }),
     run(world, a) {
       const needle = fold(a.search ?? "");
@@ -98,7 +98,7 @@ export const MACRO_TOOLS = [
     },
   },
   change("macro_create", "Create macro",
-    'Create a world macro. A ready-to-click button is this one call: name, command, img, hotbar: true. The command is the body of an async function (await and return work); ask the user for choices with foundry.applications.api.DialogV2. The Gamemaster has to switch the "macros" area on (off by default) and confirms in Foundry after reading the whole code. No player gets access and it is not run. With hotbar: true or a slot it is also put on the executing Gamemaster\'s own hotbar (first free slot by default). folder files it in a macro folder.',
+    'Create a world macro. A ready-to-click button is this one call: name, command, img, hotbar: true. command = body of an async function (await and return work); ask the user for choices with foundry.applications.api.DialogV2. The GM must switch the "macros" area on (off by default) and confirms after reading the whole code. No player gets access; it is not run. With hotbar: true or a slot it also goes on the executing GM\'s own hotbar (first free slot by default). folder files it in a macro folder.',
     object({ name: str("Macro name"), type, command: str("The whole code"), folder, img, hotbar: hotbarFlag, slot, replace, dryRun }, ["name", "command"]),
     (world, a) => {
       const hotbar = hotbarData(a);
@@ -113,7 +113,7 @@ export const MACRO_TOOLS = [
       };
     }),
   change("macro_update", "Edit macro",
-    'Change an existing world macro: rename it, set its icon, replace its whole code (read all of it with macro_get first), and/or put it on the executing Gamemaster\'s hotbar. A ready-to-click button from an existing macro is this one call with one confirmation: macro, img, hotbar: true (first free slot, or slot; an occupied one needs replace: true). The Gamemaster confirms in Foundry after reading the whole code. It is not run. undo restores the macro and the slot. folder moves it; to move several at once give macros and folder only (one confirmation).',
+    'Change an existing world macro: rename, set its icon, replace its whole code (read all of it with macro_get first), and/or put it on the executing GM\'s hotbar. A ready-to-click button from an existing macro is this one call, one confirmation: macro, img, hotbar: true (first free slot, or slot; an occupied one needs replace: true). GM confirms after reading the whole code. It is not run. undo restores the macro and the slot. folder moves it; to move several at once give only macros and folder (one confirmation).',
     object({ macro: str("Macro id or name"), macros: { type: "array", items: { type: "string" }, description: "Ids or names of macros to move (with folder, nothing else)" }, folder, name: str("New name"), type, command: str("The whole new code"), img, hotbar: hotbarFlag, slot, replace, dryRun }),
     async (world, a) => {
       if (a.macros !== undefined) {
@@ -140,7 +140,7 @@ export const MACRO_TOOLS = [
       };
     }),
   change("macro_hotbar", "Hotbar macro",
-    "Put a world macro on, or remove it from, the hotbar of the Gamemaster who executes the request (no other user's). add: first free slot unless slot is given; an occupied slot needs replace: true. remove: by macro (all its slots) and/or slot. To also set the icon, use one macro_update with img and hotbar: true instead. The Gamemaster confirms in Foundry. It is not run. Can be undone.",
+    "Put a world macro on, or remove it from, the hotbar of the GM executing the request (no other user's). add: first free slot unless slot given; an occupied slot needs replace: true. remove: by macro (all its slots) and/or slot. To also set the icon, use one macro_update with img and hotbar: true instead. GM confirms. It is not run. Can be undone.",
     object({ action: { enum: ["add", "remove"], description: "Default add" }, macro: str("Macro id or name"), slot, replace, dryRun }),
     (world, a) => {
       const action = a.action ?? "add";
@@ -152,7 +152,7 @@ export const MACRO_TOOLS = [
       };
     }),
   change("macro_delete", "Delete macro",
-    "Delete a world macro. The Gamemaster confirms in Foundry. Can be undone (again with a confirmation).",
+    "Delete a world macro. GM confirms. Can be undone (again confirmed).",
     object({ macro: str("Macro id or name"), dryRun }, ["macro"]),
     (world, a) => {
       const m = macroRef(world, a.macro);
