@@ -265,6 +265,10 @@ export const WRITES = {
   settings_set: (world, a) => (a.changes ?? [{ module: a.module, key: a.key }]).map((c) => c?.module && c.key && `Setting.${c.module}.${c.key}`),
 };
 
+/** The keys of the existing documents a change tool writes to, as far as its arguments say ([] when unknown).
+ *  Also tells the engine where macro links are already stored (call-context.mjs). */
+export const writeTargets = (world, name, args, known = []) => (Object.hasOwn(WRITES, name) ? attempt(() => WRITES[name](world, args, known)) : []);
+
 /** Change tools that do not take part, and why. */
 export const EXEMPT = {
   ...Object.fromEntries(["journal_create", "actor_create", "actor_import", "doc_create", "doc_duplicate", "combat_create", "macro_create",
@@ -436,7 +440,7 @@ export class StaleCheck {
       ...tool,
       async run(world, a) {
         const { force, ...args } = a;
-        const targets = attempt(() => writes(world, args, self.keys()));
+        const targets = writeTargets(world, tool.name, args, self.keys());
         const stale = force ? [] : await self.check(world, targets);
         const refusal = stale.length ? describeStale(world, stale, { now: self.now(), tool: tool.name }) : null;
         if (refusal && !args.dryRun) throw new StaleError(refusal);

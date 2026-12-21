@@ -61,11 +61,19 @@ export function allText(value, out = []) {
   return out.join("\n");
 }
 
-/** What a link names, for comparing with the links already stored. */
+/** What a link names. */
 const key = (link) => link.uuid ?? `name:${link.name}`;
 
+/** A link as compared with the links already stored: the same macro under the same label is not new; a link whose
+ *  macro or label changed is. */
+export const linkKey = (link) => `${key(link)}\n${link.label ?? ""}`;
+
+/** The keys (linkKey) of the macro links already in stored content (a document, a list of them, any value). */
+export const storedLinkKeys = (stored, packType = () => undefined) => new Set(macroLinks(allText(stored), packType).map(linkKey));
+
 /**
- * Macro links a change ADDS to documents: those not already in the stored document the operation writes to.
+ * Macro links a change ADDS to documents: those not already in the stored document the operation writes to (same
+ * macro, same label: linkKey).
  * Copies of world documents (`from`, duplicates) and restores (undo) put back content that already existed in the
  * world, so they are not new links; content taken from a compendium (`imported`: the bridge marks it once it has
  * read the entry) is new to the world. `stored(op)` -> the stored top-level document (plain data) or null;
@@ -79,8 +87,8 @@ export function newMacroLinks(ops, { stored, resolve, packType = () => undefined
     // an old-form reference to a compendium this world does not have is a broken link (warned about elsewhere)
     const links = macroLinks(allText(op.data), packType).filter((l) => !l.unknownPack);
     if (!links.length) continue;
-    const before = new Set(macroLinks(allText(stored(op)), packType).map(key));
-    found.push(...links.filter((link) => !before.has(key(link))));
+    const before = storedLinkKeys(stored(op), packType);
+    found.push(...links.filter((link) => !before.has(linkKey(link))));
   }
   return resolveLinks(found, resolve);
 }

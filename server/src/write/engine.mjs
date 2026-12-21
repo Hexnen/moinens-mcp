@@ -8,6 +8,8 @@ import { prune } from "../text.mjs";
 import { activeMarkup, activeRefusal, externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
 import { whyNoEdits, freshState, readableSettings } from "../access.mjs";
 import { addedMacroLinks } from "../journal-links.mjs";
+import { parseKey, embedded } from "../doc-keys.mjs";
+import { toolCall } from "../call-context.mjs";
 import { allText, macroLinks, missingMacros, scanContent, linkedResult, MACRO_LINK_RULE, UNSCANNED } from "../../../scripts/macro-links.mjs";
 
 export class WriteError extends Error {}
@@ -238,21 +240,24 @@ export class Writer {
   /** A change made by an extension of the bridge, recorded for undo. With confirm: true the handler
    *  asks the Gamemaster, so the wait is longer. With dryRun the handler must write nothing. */
   act({ tool, title, data, confirm = false }) {
-    return this.#serial(() => this.#act({ tool, title, data, confirm }));
+    // the tool call this request belongs to (its arguments name the documents it edits), read before the queue
+    const call = toolCall.getStore();
+    return this.#serial(() => this.#act({ tool, title, data, confirm, call: call?.tool === tool ? call : null }));
   }
 
-  async #act({ tool, title, data, confirm, undoes }) {
+  async #act({ tool, title, data, confirm, undoes, call = null }) {
     await this.assertAllowed();
     // the same rule as for #run, on everything the request would write: an undo restores what was there
-    const macroLinked = undoes ? [] : await this.#requestLinks(data, tool);
+    const { macroLinked, targets } = undoes ? { macroLinked: [] } : await this.#requestLinks(data, tool, call);
     confirm ||= macroLinked.length > 0;
     const gm = await this.executor();
     if (!gm) throw new WriteError(`this needs the world running in a browser: ${NO_TAB}`);
     if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
     const id = this.history.newId();
     const confirmMs = this.config.confirmSeconds * 1000;
-    // restores: set here only, never taken from the tool's arguments; the bridge leaves restored text unchecked
-    const request = { ...data, restores: !!undoes, requestId: id, ...(confirm ? { confirmMs } : {}) };
+    // restores and linkTargets: set here only, never taken from the tool's arguments; the bridge leaves restored text
+    // unchecked and reads the targets itself for links already stored there
+    const request = { ...data, restores: !!undoes, linkTargets: targets?.uuids ?? [], requestId: id, ...(confirm ? { confirmMs } : {}) };
     // a handler's own preview says whether it would ask; macro links always make the bridge ask
     if (data.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !!confirm, ...(await this.#bridge(gm, request)), ...(macroLinked.length ? { gamemasterAsked: true } : {}), ...linkedResult(macroLinked) };
     const entry = { id, time: new Date().toISOString(), tool, title, status: "pending", targets: [], ...(undoes ? { undoes } : {}) };
@@ -273,14 +278,52 @@ export class Writer {
   }
 
   /** An extension request (Writer.act): active markup anywhere in what it sends is refused, and its macro links obey
-   *  the rule of #run. With no stored document to compare, every macro link in the request counts as new. Kinds
-   *  in UNSCANNED (chat, macros) have rules of their own. The bridge checks the same again (scripts/bridge.mjs). */
-  async #requestLinks(data, tool) {
-    if (Object.hasOwn(UNSCANNED, data?.kind)) return [];
+   *  the rule of #run. A link already stored in the documents the tool call edits (targets, same macro and label) is
+   *  not new; without targets every macro link in the request counts as new. Kinds in UNSCANNED (chat, macros) have
+   *  rules of their own. The bridge checks the same again (scripts/bridge.mjs, content-check.mjs requestLinks).
+   *  -> {macroLinked, targets}: the new links, and the targets read (only when the request holds links). */
+  async #requestLinks(data, tool, call) {
+    if (Object.hasOwn(UNSCANNED, data?.kind)) return { macroLinked: [] };
     const scanned = scanContent([{ type: data.kind, name: "", data }], (id) => this.world.packs?.get(id)?.type);
     if (scanned.active) throw new WriteError(activeRefusal(tool ?? data.kind, scanned.active.what));
-    if (!scanned.links.length) return [];
-    return this.#checkLinks(addedMacroLinks(this.world, [{ action: "create", type: data.kind, id: "", data }]));
+    if (!scanned.links.length) return { macroLinked: [] };
+    const targets = await this.#linkTargets(call);
+    const op = { action: "create", type: data.kind, id: "", data };
+    return { macroLinked: await this.#checkLinks(addedMacroLinks(this.world, [op], new Map(targets ? [[rootKey(rootOf(op)), targets.docs]] : []))), targets };
+  }
+
+  /** The existing documents a tool call edits ({uuids, docs}, as stored now), or null when they are not known or one
+   *  of them cannot be read: then every macro link of the request is new (asked). Routes without targets: NO_TARGETS
+   *  of macro-link-routes.mjs. */
+  async #linkTargets(call) {
+    let keys = [];
+    try { keys = call?.targets() ?? []; } catch { /* not known: asked */ }
+    const uuids = [...new Set(keys.map((k) => String(k).split("#")[0]))];
+    if (!uuids.length) return null;
+    const docs = [];
+    for (const uuid of uuids) {
+      const doc = await this.#stored(uuid);
+      if (!doc) return null;
+      docs.push(doc);
+    }
+    return { uuids, docs };
+  }
+
+  /** The stored document a uuid names, embedded ones included ("Scene.s.Note.n", "Compendium.p.q.Actor.a.Item.i"),
+   *  or null. A compendium uuid of the old form (Compendium.p.q.id) is read too. */
+  async #stored(uuid) {
+    const parts = String(uuid).split(".");
+    if (parts[0] === "Compendium" && parts.length === 4) parts.splice(3, 0, this.world.packs?.get(`${parts[1]}.${parts[2]}`)?.type);
+    if (parts.length < 2 || parts.length % 2 !== (parts[0] === "Compendium" ? 1 : 0) || parts.some((p) => !p)) return null;
+    try {
+      const key = parseKey(parts.join("."));
+      if (key.kind === "setting") return null;
+      if (key.kind === "pack" && this.world.packs?.get(key.pack)?.type !== key.type) return null;
+      const [root] = key.kind === "pack" ? [await this.world.packDocument(key.pack, key.id)] : await this.world.raw(key.type, [key.id]);
+      return embedded(root, key.chain) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** Change module settings and switch modules, one change at a time, confirmed in Foundry. */
@@ -515,10 +558,11 @@ export class Writer {
    *  op's own data, imported: <uuid>}. The bridge does the same with the entry it really copies (prepare). */
   async #withImported(ops) {
     return Promise.all(ops.map(async (op) => {
-      const parts = typeof op.from === "string" && !op.duplicate ? op.from.split(".") : [];
-      if (parts[0] !== "Compendium" || parts.length !== 5) return op;
-      const entry = await this.world.packDocument(`${parts[1]}.${parts[2]}`, parts[4]);
-      return entry ? { ...op, from: undefined, imported: op.from, data: { ...entry, ...op.data } } : op;
+      if (typeof op.from !== "string" || op.duplicate || op.from.split(".")[0] !== "Compendium") return op;
+      // an embedded one (Compendium.p.q.Actor.a.Item.i) too: the bridge copies it by its uuid, and checks it
+      const entry = await this.#stored(op.from);
+      if (!entry) throw new WriteError(`"${op.from}" cannot be read: no such document in a compendium of this world (a compendium uuid is Compendium.<package>.<pack>.<Type>.<id>, and .<Type>.<id> for a document inside an entry)`);
+      return { ...op, from: undefined, imported: op.from, data: { ...entry, ...op.data } };
     }));
   }
 

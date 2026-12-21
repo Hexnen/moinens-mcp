@@ -3,7 +3,7 @@
 // the bridge for document writes and for every extension request, and by the handlers that import content from a
 // compendium (packs.mjs pack_import, adventure.mjs). The server checks the same before it sends (Writer.run/act).
 import { activeRefusal } from "./guard.mjs";
-import { findMacro, macroPlayers, missingMacros, scanContent, resolveLinks, MACRO_LINK_RULE, UNSCANNED } from "./macro-links.mjs";
+import { findMacro, macroPlayers, missingMacros, scanContent, resolveLinks, linkKey, storedLinkKeys, MACRO_LINK_RULE, UNSCANNED } from "./macro-links.mjs";
 import { areaStates } from "./admin.mjs";
 
 export const packType = (id) => game.packs?.get(id)?.documentName;
@@ -37,13 +37,50 @@ export function checkMacroLinks(found, { area = true } = {}) {
 
 /** The one check of every extension request (writes[kind]) and of content it imports: active markup is refused and
  *  macro links obey the rule of document writes. `entries`: [{type, name, data}]; `more`: macros the same request
- *  creates. The server's Writer.act checks a request the same way before sending it. */
-export function contentLinks(entries, { area = true, more = [] } = {}) {
+ *  creates; `stored`: keys (linkKey) of links already stored where the request writes, which are not new. The
+ *  server's Writer.act checks a request the same way before sending it. */
+export function contentLinks(entries, { area = true, more = [], stored = null } = {}) {
   const scanned = scanContent(entries, packType);
   if (scanned.active) throw new Error(activeRefusal(scanned.active.name ? `${scanned.active.type} "${scanned.active.name}"` : scanned.active.type, scanned.active.what));
-  return checkMacroLinks(resolveLinks(scanned.links, (link) => resolveMacro(link, more)), { area });
+  const added = stored ? scanned.links.filter((link) => !stored.has(linkKey(link))) : scanned.links;
+  return checkMacroLinks(resolveLinks(added, (link) => resolveMacro(link, more)), { area });
 }
 
-/** The macro links in what an extension request itself sends (an effect description, a note, a compendium change...).
- *  Restores reached through undo (`restores`, set by the server) and the kinds in UNSCANNED are not read. */
-export const requestLinks = (data) => (data.restores || Object.hasOwn(UNSCANNED, data.kind) ? [] : contentLinks([{ type: data.kind, name: "", data }], { area: !data.dryRun }));
+/** The links already stored in the documents an edit changes (`linkTargets`: their uuids, named by the server, which
+ *  finds them as the read-before-write check does), read here from this world. null when there are none or one
+ *  cannot be read: then every link of the request counts as new and is confirmed. */
+async function storedLinks(uuids) {
+  if (!Array.isArray(uuids) || !uuids.length) return null;
+  const docs = [];
+  for (const uuid of uuids) {
+    let doc = null;
+    try { doc = typeof uuid === "string" ? await fromUuid(uuid) : null; } catch { /* unreadable: counted as new */ }
+    if (typeof doc?.toObject !== "function") return null;
+    docs.push(doc.toObject());
+  }
+  return storedLinkKeys(docs, packType);
+}
+
+/** The macro links in what an extension request itself sends (an effect description, a note, a compendium change...)
+ *  that are not already stored where it writes. Restores reached through undo (`restores`, set by the server) and the
+ *  kinds in UNSCANNED are not read. */
+export async function requestLinks(data) {
+  if (data.restores || Object.hasOwn(UNSCANNED, data.kind)) return [];
+  return contentLinks([{ type: data.kind, name: "", data }], { area: !data.dryRun, stored: await storedLinks(data.linkTargets) });
+}
+
+/**
+ * Extension requests whose handler, before every write, either asks the Gamemaster through ctx.confirm or passes
+ * ctx.inTime(). For these the section "Links that RUN a macro" goes into the handler's own dialog (one window), and a
+ * handler that has no reason to ask stops at ctx.inTime() before writing; the bridge then shows the links in a dialog
+ * of their own and runs the handler again (bridge.mjs). Every other kind gets that dialog first, before its handler
+ * runs. A kind is added here only after reading its handler.
+ */
+export const LINKS_IN_HANDLER_DIALOG = new Set([
+  "scene.update", // scenes.mjs updateScene: ctx.confirm when asked, ctx.inTime() before writing
+  "scene_place_create", "scene_place_update", // placeables.mjs approve(): ctx.confirm when there is a reason, then ctx.inTime()
+  "actor_effect_change", "scene_effect_change", // effects.mjs: tokens.mjs approve(), embedded.mjs applyPlan() calls ctx.inTime() per write
+  "actor_prototype_update", // tokens.mjs updatePrototypes: approve(), ctx.inTime() per actor
+  "scene_unlinked_update", "scene_unlinked_items", // token-actor.mjs: approve(), ctx.inTime() / applyPlan()
+  "scene_behavior_add", "scene_behavior_update", "scene_behavior_enable", // behaviors.mjs: always confirmUnchanged()
+]);

@@ -30,7 +30,7 @@ import { kind, checkSystem, checkSubtype } from "./system-check.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 import { ID } from "./util.mjs";
 import { newMacroLinks, scanContent } from "./macro-links.mjs";
-import { packType, resolveMacro, checkMacroLinks, requestLinks } from "./content-check.mjs";
+import { packType, resolveMacro, checkMacroLinks, requestLinks, LINKS_IN_HANDLER_DIALOG } from "./content-check.mjs";
 
 export const QUERY = `${ID}.call`;
 const MAX_CONFIRM_MS = 45_000;
@@ -445,25 +445,58 @@ export function createBridge(page) {
     return plan;
   }
 
-  const context = (data, user, deadline) => ({
-    user,
-    remaining: () => deadline - Date.now(),
-    inTime: () => {
-      inTime(deadline);
-      admin.assertAllowed(data);
-    },
-    confirm: (title, rows, ms, meta) => confirmDialog(title, rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS), { by: user?.name, ...meta }),
-  });
+  /** What a handler gets. `links`: macro links the request adds that the Gamemaster has not seen yet. The handler's
+   *  own dialog (confirm) shows them as a section of its own and, approved, they are seen; until then inTime(),
+   *  which handlers pass before writing, refuses with `linksUnconfirmed`, so nothing is written. */
+  const context = (data, user, deadline, links = []) => {
+    let pending = links;
+    return {
+      user,
+      remaining: () => deadline - Date.now(),
+      inTime: () => {
+        inTime(deadline);
+        admin.assertAllowed(data);
+        if (pending.length) throw Object.assign(new Error("the links that run a macro were not confirmed by the Gamemaster, nothing was written"), { linksUnconfirmed: true });
+      },
+      confirm: async (title, rows, ms, meta) => {
+        const shown = pending;
+        const ok = await confirmDialog(title, shown.length ? [view.macroLinks(shown), ...rows] : rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS), { by: user?.name, ...meta });
+        if (ok) pending = [];
+        return ok;
+      },
+    };
+  };
 
-  /** A request whose own text adds macro links is shown to the Gamemaster first, in a dialog of its own: the
-   *  handler may not ask at all (an effect nobody sees, a note on a hidden scene). */
+  /** An extension request. One that adds macro links is never written before the Gamemaster has seen them: in the
+   *  handler's own dialog for the kinds in LINKS_IN_HANDLER_DIALOG (one window), else (or when that handler had no
+   *  reason to ask and stopped at inTime) in a dialog of their own, after which the handler runs. */
+  async function extensionWrite(data, user, deadline, handler) {
+    editsOn();
+    const links = await requestLinks(data);
+    if (data.dryRun) return handler(data, context(data, user, deadline));
+    context(data, user, deadline).inTime(); // the stop or an area may have been switched off while this waited in the queue
+    if (links.length && LINKS_IN_HANDLER_DIALOG.has(data.kind)) {
+      try {
+        return await handler(data, context(data, user, deadline, links));
+      } catch (e) {
+        if (!e?.linksUnconfirmed) throw e;
+      }
+    }
+    if (links.length) {
+      await confirmRequestLinks(data, user, links);
+      context(data, user, deadline).inTime();
+    }
+    return handler(data, context(data, user, deadline));
+  }
+
+  /** The dialog of its own for the macro links a request adds, with the fields of the request that hold them. */
   async function confirmRequestLinks(data, user, links) {
     const fields = [];
     const walk = (value, path) => {
       if (typeof value === "string") { if (links.some((l) => value.includes(l.link) || value.includes(l.label))) fields.push(view.field(path || data.kind, value)); }
       else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, path ? `${path}.${k}` : k);
     };
-    walk(Object.fromEntries(Object.entries(data).filter(([k]) => !["kind", "requestId", "confirmMs", "restores", "dryRun"].includes(k))), "");
+    walk(Object.fromEntries(Object.entries(data).filter(([k]) => !["kind", "requestId", "confirmMs", "restores", "dryRun", "linkTargets"].includes(k))), "");
     const pl = game.i18n.lang === "pl";
     const ok = await confirmDialog(`${pl ? "Claude chce zapisać tekst z linkami, które uruchamiają makro" : "Claude wants to write text with links that run a macro"} (${data.kind})`,
       [view.macroLinks(links), ...fields.slice(0, 20)], Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS), { by: user?.name });
@@ -492,18 +525,7 @@ export function createBridge(page) {
     const key = `${data.requestId}:${data.kind}${data.dryRun ? ":dry" : ""}`;
     if (!seen.has(key)) {
       const run = { confirm: () => confirm(data, user), write: () => write(data, user, deadline), configure: () => configure(data, user, deadline) }[data.kind];
-      const result = queue.then(run ?? (async () => {
-        editsOn();
-        const ctx = context(data, user, deadline);
-        const links = requestLinks(data);
-        if (data.dryRun) return extra(data, ctx);
-        ctx.inTime(); // the stop or an area may have been switched off while this waited in the queue
-        if (links.length) {
-          await confirmRequestLinks(data, user, links);
-          ctx.inTime();
-        }
-        return extra(data, ctx);
-      }));
+      const result = queue.then(run ?? (() => extensionWrite(data, user, deadline, extra)));
       queue = result.catch(() => {});
       seen.set(key, result);
       if (seen.size > 200) seen.delete(seen.keys().next().value);

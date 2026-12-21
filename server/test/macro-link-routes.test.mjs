@@ -5,12 +5,15 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, readFileSync } from "node:fs";
 import { setup } from "./harness.mjs";
-import { installed, make } from "./batchA1-fake.mjs";
+import { installed, make, ACTOR } from "./batchA1-fake.mjs";
 import { callTool, ALL_TOOLS } from "../src/server.mjs";
-import { CHECKED, EXEMPT } from "../src/macro-link-routes.mjs";
+import { CHECKED, EXEMPT, NO_TARGETS } from "../src/macro-link-routes.mjs";
+import { WRITES } from "../src/stale-check.mjs";
 import { contentReport } from "../src/transfer/push.mjs";
 import { UNSCANNED, scanContent, resolveLinks, newMacroLinks, linkedResult } from "../../scripts/macro-links.mjs";
 import { createBridge } from "../../scripts/bridge.mjs";
+import { LINKS_IN_HANDLER_DIALOG } from "../../scripts/content-check.mjs";
+import * as placeables from "../../scripts/placeables.mjs";
 
 const MID = "zzMacroRouteTst1";
 const LINK = `@UUID[Macro.${MID}]{▶ Alarm}`;
@@ -67,7 +70,19 @@ test("contract: the kinds left to their own rules are real bridge requests, each
     assert.ok(why.length > 20, `${kind}: a reason`);
   }
   // the one choke point in the bridge: every extension request passes requestLinks before its handler
-  assert.match(bridge, /const links = requestLinks\(data\);[\s\S]{0,400}return extra\(data, ctx\);/);
+  assert.match(bridge, /run \?\? \(\(\) => extensionWrite\(data, user, deadline, extra\)\)/);
+  assert.match(bridge, /async function extensionWrite\(data, user, deadline, handler\) \{\s*editsOn\(\);\s*const links = await requestLinks\(data\);/);
+  // the kinds whose own dialog takes the links section are real bridge writes
+  for (const kind of LINKS_IN_HANDLER_DIALOG) assert.ok(kinds.has(kind), `${kind} is a bridge write`);
+});
+
+test("contract: every Writer.act tool either names the documents it edits (stale-check WRITES) or is in NO_TARGETS with a reason", () => {
+  for (const [name, route] of Object.entries(CHECKED)) {
+    if (!route.includes("act")) continue;
+    assert.ok(!!WRITES[name] !== !!NO_TARGETS[name], `${name}: in exactly one of stale-check WRITES and NO_TARGETS (server/src/macro-link-routes.mjs)`);
+    if (NO_TARGETS[name]) assert.ok(NO_TARGETS[name].length > 20, `${name}: a reason`);
+  }
+  for (const name of Object.keys(NO_TARGETS)) assert.match(CHECKED[name] ?? "", /act/, `${name} is a Writer.act tool`);
 });
 
 /* ---------- the shared pieces ---------- */
@@ -147,6 +162,95 @@ test("Writer.act: chat and macro requests keep their own rules (not read as docu
   assert.ok(Object.hasOwn(UNSCANNED, "chatSend") && Object.hasOwn(UNSCANNED, "macro_create"));
 });
 
+/* ---------- links already stored where an edit writes are not new ---------- */
+
+const NOTE = "noteRouteAAAAAAA";
+const OTHER_MID = "zzMacroRouteTst2";
+
+/** A scene with a note that already holds LINK; the engine reads it back as Foundry stores it (world.raw). */
+async function noted(t, { macros = false, readable = true } = {}) {
+  const h = await server(t, { macros });
+  h.world.docs.get("Macro").set(OTHER_MID, { _id: OTHER_MID, name: "Siren", type: "script", command: "2", ownership: { default: 0 } });
+  const scene = { _id: "sceneRouteAAAAAA", name: "Docks", notes: [{ _id: NOTE, text: `<p>${LINK}</p>`, x: 100, y: 100 }], tokens: [] };
+  h.world.docs.get("Scene").set(scene._id, scene);
+  h.reads = [];
+  h.world.raw = async (type, ids) => {
+    h.reads.push(`${type}:${ids.join(",")}`);
+    if (!readable) throw new Error("not readable now");
+    return type === "Scene" && ids.includes(scene._id) ? [structuredClone(scene)] : [];
+  };
+  h.edit = (text, more = {}) => h.tool("scene_change", { scene: "Docks", type: "note", updates: [{ ref: NOTE, text }], ...more });
+  return h;
+}
+
+test("Writer.act: re-sending a link the edited note already holds (same macro, same label) is not new: no macros area needed, nothing listed", async (t) => {
+  const h = await noted(t); // the macros area is OFF: a new link would be refused
+  const same = await h.edit(`<p>${LINK}</p><p>and more text</p>`);
+  assert.ok(same.ok, JSON.stringify(same));
+  assert.equal(same.macroLinks, undefined);
+  assert.deepEqual(h.sent.at(-1).linkTargets, [`Scene.sceneRouteAAAAAA.Note.${NOTE}`], "the bridge is told where to read the stored text itself");
+  assert.deepEqual(h.reads, ["Scene:sceneRouteAAAAAA"]);
+  assert.equal((await h.edit(LINK, { dryRun: true })).macroLinks, undefined);
+});
+
+test("Writer.act: a link whose label or macro changed counts as new; an unreadable target or an unknown call asks (fail closed)", async (t) => {
+  const off = await noted(t);
+  assert.match((await off.edit(`<p>@UUID[Macro.${MID}]{▶ Alarm NOW}</p>`)).error, /needs the "macros" area.*"▶ Alarm NOW" -> Alarm/, "label changed");
+  assert.match((await off.edit(`<p>@UUID[Macro.${OTHER_MID}]{▶ Alarm}</p>`)).error, /needs the "macros" area.*"▶ Alarm" -> Siren/, "macro changed");
+  assert.equal(off.sent.length, 0);
+
+  const on = await noted(t, { macros: true });
+  const relabelled = await on.edit(`<p>${LINK}</p><p>@UUID[Macro.${MID}]{▶ Alarm NOW}</p>`);
+  assert.ok(relabelled.ok, JSON.stringify(relabelled));
+  assert.deepEqual(relabelled.macroLinks.map((l) => [l.label, l.macro]), [["▶ Alarm NOW", "Alarm"]], "only the changed one is listed");
+  assert.ok(on.sent.at(-1).confirmMs > 0);
+
+  // the stored note cannot be read: every link counts as new
+  const blind = await noted(t, { readable: false });
+  assert.match((await blind.edit(`<p>${LINK}</p>`)).error, /needs the "macros" area/);
+  // the note is not on the scene the engine reads: new
+  const gone = await noted(t);
+  gone.world.raw = async () => [{ _id: "sceneRouteAAAAAA", name: "Docks", notes: [], tokens: [] }];
+  assert.match((await gone.edit(`<p>${LINK}</p>`)).error, /needs the "macros" area/);
+  // a request outside a tool call (no arguments that name a target): new
+  const direct = await noted(t);
+  await assert.rejects(direct.world.writer.act({ tool: "scene_change", title: "x", data: { kind: "scene_place_update", scene: "sceneRouteAAAAAA", type: "note", updates: [{ ref: NOTE, text: LINK }] } }), /needs the "macros" area/);
+  // a tool on a route with nothing stored to compare (NO_TARGETS): new
+  assert.ok(NO_TARGETS.scene_add);
+  assert.match((await direct.tool("scene_add", { scene: "Docks", type: "note", objects: [{ square: [1, 1], text: LINK }] })).error, /needs the "macros" area/);
+});
+
+test("Writer.act: linkTargets are set by the server only, never taken from a tool's arguments", async (t) => {
+  const h = await noted(t, { macros: true });
+  await h.tool("combat_turn", { action: "next", linkTargets: [`Scene.sceneRouteAAAAAA.Note.${NOTE}`] }).catch(() => {});
+  assert.ok(h.sent.length);
+  for (const s of h.sent) assert.deepEqual(s.linkTargets, []);
+});
+
+/* ---------- compendium sources inside an entry (Compendium.p.q.Actor.a.Item.i) are read in ---------- */
+
+test("Writer.run: an item inside a compendium actor is read in and checked; one that cannot be read is refused with a clear message", async (t) => {
+  const h = await server(t, { macros: false });
+  h.world.docs.get("Actor").set("actorRouteAAAAAA", { _id: "actorRouteAAAAAA", name: "Hero", type: "character", items: [] });
+  h.world.packs.set("p.heroes", { id: "p.heroes", type: "Actor", label: "Heroes", index: new Map([["a1", { _id: "a1", name: "Villain" }]]), folders: [] });
+  const entry = { _id: "a1", name: "Villain", type: "npc", items: [
+    { _id: "i1", name: "Trap", type: "gear", system: { description: `<p>${LINK}</p>` } },
+    { _id: "i2", name: "Bomb", type: "gear", system: { description: "<img src=x onerror=alert(1)>" } },
+  ] };
+  h.world.packDocument = async (pack, id) => (pack === "p.heroes" && id === "a1" ? structuredClone(entry) : null);
+  const add = (from, more = {}) => h.tool("actor_items", { actor: "Hero", add: [{ from }], ...more });
+  assert.match((await add("Compendium.p.heroes.Actor.a1.Item.i1")).error, /needs the "macros" area.*"▶ Alarm" -> Alarm/);
+  assert.match((await add("Compendium.p.heroes.Actor.a1.Item.i2")).error, /Item "Bomb" from Compendium\.p\.heroes\.Actor\.a1\.Item\.i2: the data holds an event handler attribute/);
+  for (const bad of ["Compendium.p.heroes.Actor.a1.Item.nope", "Compendium.p.heroes.Actor.zz.Item.i1", "Compendium.p.heroes.Actor.a1.Item", "Compendium.p.gone.Actor.a1.Item.i1", "Compendium.p.heroes.Item.a1.Item.i1"]) {
+    assert.match((await add(bad)).error, /cannot be read: no such document in a compendium of this world/, bad);
+  }
+  h.state.settings.push({ key: "moinens-mcp.areas", value: JSON.stringify({ macros: true }) });
+  const query = h.world.query;
+  h.world.query = async (user, name, data, timeout) => (data.kind === "write" && data.dryRun ? { ops: data.ops } : query(user, name, data, timeout));
+  const dry = await add("Compendium.p.heroes.Actor.a1.Item.i1", { dryRun: true });
+  assert.deepEqual([dry.gamemasterAsked, dry.macroLinks?.map((l) => [l.label, l.macro, l.in])], [true, [["▶ Alarm", "Alarm", undefined]]], JSON.stringify(dry));
+});
+
 /* ---------- the bridge: the same check again, and its own dialog ---------- */
 
 const GM = { id: "u1", name: "MCP", role: 3 };
@@ -172,22 +276,131 @@ beforeEach(() => {
 const bridge = () => createBridge({ silentUnlessActing: async () => {}, confirm: async () => true });
 const place = (requestId, text, more = {}) => ({ kind: "scene_place_create", requestId, confirmMs: 1000, scene: "none", type: "note", objects: [{ square: [1, 1], text }], restores: false, ...more });
 
-test("bridge: an extension request with a macro link shows its own dialog with the section before the handler runs", async () => {
+test("bridge: a kind whose handler is not known to ask first gets its own links dialog before the handler runs", async () => {
   const call = bridge();
+  assert.ok(!LINKS_IN_HANDLER_DIALOG.has("scene_place_delete"));
   // the handler then fails on the empty test world: the dialog came first
-  await assert.rejects(call(place("r1", `<p>${LINK}</p>`), { user: GM }), /scene/);
+  await assert.rejects(call(place("r1", `<p>${LINK}</p>`, { kind: "scene_place_delete" }), { user: GM }), /scene/);
   assert.equal(shown.length, 1);
   assert.match(shown[0], /Links that RUN a macro when clicked/);
   assert.match(shown[0], /▶ Alarm.*macro <strong>Alarm<\/strong>.*can run it: Ala/);
   assert.match(shown[0], /objects\.0\.text/);
-  assert.doesNotMatch(shown[0], /scene_place_create &quot;&quot;|scene_place_create ""/, "a request's own text names no document");
+  assert.doesNotMatch(shown[0], /scene_place_delete &quot;&quot;|scene_place_delete ""/, "a request's own text names no document");
   // a dry run asks nothing
   shown.length = 0;
-  await assert.rejects(call(place("r2", LINK, { dryRun: true }), { user: GM }), /scene/);
+  await assert.rejects(call(place("r2", LINK, { dryRun: true, kind: "scene_place_delete" }), { user: GM }), /scene/);
   assert.equal(shown.length, 0);
   // not confirmed: nothing runs
   globalThis.foundry.applications.api.DialogV2.wait = async () => "no";
-  await assert.rejects(call(place("r3", LINK), { user: GM }), /not confirmed by the Gamemaster/);
+  await assert.rejects(call(place("r3", LINK, { kind: "scene_place_delete" }), { user: GM }), /not confirmed by the Gamemaster/);
+});
+
+/* ---------- one dialog: the links section goes into the handler's own dialog ---------- */
+
+/** Runs `fn` with a fake handler in place of scene_place_create (a kind in LINKS_IN_HANDLER_DIALOG) or of
+ *  scene_place_delete (not in it). `written` lists the requests the handler wrote. */
+async function withHandler(kind, handler, fn) {
+  const real = placeables.writes[kind];
+  placeables.writes[kind] = handler;
+  try { return await fn(); } finally { placeables.writes[kind] = real; }
+}
+const answers = (...list) => { globalThis.foundry.applications.api.DialogV2.wait = async ({ content }) => { shown.push(content); return list.shift() ?? "no"; }; };
+const section = (html) => (html.match(/Links that RUN a macro when clicked/g) ?? []).length;
+
+test("bridge: a handler that asks gets the links section in its own dialog: one window; refused there, nothing is written", async () => {
+  const written = [];
+  const asking = async (data, ctx) => {
+    if (!await ctx.confirm("Claude wants to change what is on the scene", ['<li class="mm-field">a note</li>'])) throw new Error("the change was not confirmed by the Gamemaster");
+    ctx.inTime();
+    written.push(data.requestId);
+    return { result: { done: true }, undo: null };
+  };
+  await withHandler("scene_place_create", asking, async () => {
+    answers("yes");
+    const out = await bridge()(place("one", `<p>${LINK}</p>`), { user: GM });
+    assert.deepEqual(out.result, { done: true });
+    assert.equal(shown.length, 1, "one dialog");
+    assert.equal(section(shown[0]), 1);
+    assert.match(shown[0], /a note/);
+    assert.deepEqual(written, ["one"]);
+    // refused in the handler's dialog: nothing written, no second dialog
+    shown.length = 0;
+    answers("no");
+    await assert.rejects(bridge()(place("two", LINK), { user: GM }), /not confirmed/);
+    assert.equal(shown.length, 1);
+    assert.deepEqual(written, ["one"]);
+    // without macro links the handler's dialog has no section
+    shown.length = 0;
+    answers("yes");
+    await bridge()(place("three", "plain text"), { user: GM });
+    assert.equal(section(shown[0]), 0);
+  });
+});
+
+test("bridge: a handler that skips its own dialog never writes a link unconfirmed: it stops at inTime, the links dialog comes, then it runs", async () => {
+  const written = [];
+  let runs = 0;
+  const silent = async (data, ctx) => {
+    runs++;
+    ctx.inTime(); // what every handler of LINKS_IN_HANDLER_DIALOG passes before writing
+    written.push(data.requestId);
+    return { result: { done: true }, undo: null };
+  };
+  await withHandler("scene_place_create", silent, async () => {
+    answers("no");
+    await assert.rejects(bridge()(place("s1", LINK), { user: GM }), /not confirmed by the Gamemaster/);
+    assert.deepEqual([written, shown.length, section(shown[0])], [[], 1, 1], "refused: nothing written");
+    shown.length = 0;
+    runs = 0;
+    answers("yes");
+    await bridge()(place("s2", LINK), { user: GM });
+    assert.deepEqual([written, shown.length, runs], [["s2"], 1, 2], "written once, after the one links dialog");
+    // no links: no dialog, one run
+    shown.length = 0;
+    runs = 0;
+    await bridge()(place("s3", "plain"), { user: GM });
+    assert.deepEqual([written.at(-1), shown.length, runs], ["s3", 0, 1]);
+  });
+  // a handler outside the list that writes without asking or passing inTime: the links dialog comes before it runs
+  const rogue = async (data) => { written.push(data.requestId); return { result: {}, undo: null }; };
+  await withHandler("scene_place_delete", rogue, async () => {
+    shown.length = 0;
+    answers("no");
+    await assert.rejects(bridge()(place("r1", LINK, { kind: "scene_place_delete" }), { user: GM }), /not confirmed/);
+    assert.ok(!written.includes("r1"));
+    answers("yes");
+    await bridge()(place("r2", LINK, { kind: "scene_place_delete" }), { user: GM });
+    assert.ok(written.includes("r2"));
+  });
+});
+
+test("bridge: a link already stored in the targets the server names (read here with fromUuid) is not asked again; a changed one is; an unreadable target asks", async () => {
+  const written = [];
+  const silent = async (data, ctx) => { ctx.inTime(); written.push(data.requestId); return { result: {}, undo: null }; };
+  const note = { toObject: () => ({ _id: "n1", text: `<p>${LINK}</p>` }) };
+  globalThis.fromUuid = async (uuid) => (uuid === "Scene.s.Note.n1" ? note : null);
+  settings.areas = {}; // a link already there needs no macros area: nothing new is written
+  const edit = (id, text, linkTargets = ["Scene.s.Note.n1"]) => place(id, text, { kind: "scene_place_update", linkTargets });
+  try {
+    await withHandler("scene_place_update", silent, async () => {
+      answers();
+      await bridge()(edit("same", `<p>${LINK}</p> more`), { user: GM });
+      assert.deepEqual([written, shown.length], [["same"], 0]);
+      // changed label, other macro, an unreadable target, no targets at all: new, so the area and the dialog apply
+      for (const [id, text, targets] of [["label", `@UUID[Macro.${MID}]{▶ Other}`], ["unreadable", LINK, ["Scene.s.Note.gone"]], ["partly", LINK, ["Scene.s.Note.n1", "Scene.s.Note.gone"]], ["none", LINK, []]]) {
+        await assert.rejects(bridge()(edit(id, text, targets), { user: GM }), /needs the "macros" area/, id);
+      }
+      settings.areas = { macros: true };
+      answers("yes");
+      await bridge()(edit("label2", `${LINK} @UUID[Macro.${MID}]{▶ Other}`), { user: GM });
+      assert.equal(shown.length, 1);
+      assert.match(shown[0], /▶ Other/);
+      assert.doesNotMatch(shown[0], /<strong>▶ Alarm<\/strong>/, "the stored one is not listed");
+      assert.deepEqual(written, ["same", "label2"]);
+    });
+  } finally {
+    delete globalThis.fromUuid;
+  }
 });
 
 test("bridge: area off, a missing macro and active markup are refused before any dialog; restores and own-rule kinds pass", async () => {
@@ -220,7 +433,8 @@ test("bridge: an entry copied from a compendium (actor_items, actor_import) is r
 
 const run = (name, fn) => test(name, { skip: installed ? false : "Foundry is not installed" }, fn);
 
-run("effect_create: the description's macro link, through Writer.act and the real bridge; undo restores it with the area off", async () => {
+/** The effect fixture with the real bridge between Writer.act and the real handlers; every dialog says yes. */
+async function throughBridge() {
   const { h, call, actor } = await make();
   const areas = { macros: false };
   const macro = { _id: MID, name: "Alarm", type: "script", ownership: { default: 0 } };
@@ -240,6 +454,11 @@ run("effect_create: the description's macro link, through Writer.act and the rea
     if (data.kind === "ping") return { allowEdits: true };
     try { return structuredClone(await real(structuredClone(data), { user: { id: "gm", name: "MCP", role: 3 }, timeout })); } catch (e) { throw Object.assign(e, { code: "rejected" }); }
   };
+  return { h, call, actor, dialogs, setAreas };
+}
+
+run("effect_create: the description's macro link, through Writer.act and the real bridge; undo restores it with the area off", async () => {
+  const { call, actor, dialogs, setAreas } = await throughBridge();
   const effect = { name: "Marked", description: `<p>Press ${LINK}</p>` };
   assert.match((await call("effect_create", { actor: "Warden", effects: [effect] })).error, /needs the "macros" area/);
   setAreas(true);
@@ -258,6 +477,48 @@ run("effect_create: the description's macro link, through Writer.act and the rea
   assert.ok(undone.ok, undone.error);
   assert.equal([...actor.effects.values()][0].description, effect.description);
   assert.ok(!dialogs.slice(before).some((d) => /Links that RUN a macro/.test(d)), "a restore is not a new link");
+});
+
+run("effects end to end: one dialog when the handler asks; a stored link is not asked again (server and bridge); a changed one is; unreadable = asked", async () => {
+  const { h, call, actor, dialogs, setAreas } = await throughBridge();
+  setAreas(true);
+  // several effects at once: the effects handler asks, and its own window carries the links section
+  const effect = { name: "Marked", description: `<p>Press ${LINK}</p>` };
+  const made = await call("effect_create", { actor: "Warden", effects: [effect, { name: "Plain" }] });
+  assert.ok(made.ok, made.error);
+  assert.equal(dialogs.length, 1, "one window");
+  assert.equal((dialogs[0].match(/Links that RUN a macro when clicked/g) ?? []).length, 1);
+  assert.match(dialogs[0], /Several are changed at once/);
+  assert.match(dialogs[0], /Plain/);
+  // both sides read the actor as it is stored now
+  h.world.raw = async (type, ids) => (type === "Actor" && ids.includes(ACTOR) ? [actor.toObject()] : []);
+  globalThis.fromUuid = async (uuid) => (uuid === `Actor.${ACTOR}` ? actor : null);
+  try {
+    setAreas(false); // a link already there needs no area: nothing new is written
+    dialogs.length = 0;
+    const same = await call("effect_update", { actor: "Warden", effects: [{ effect: "Marked", set: { description: `<p>Press ${LINK} now</p>` } }] });
+    assert.ok(same.ok, same.error);
+    assert.deepEqual([same.macroLinks, dialogs.length], [undefined, 0]);
+    assert.equal([...actor.effects.values()][0].description, `<p>Press ${LINK} now</p>`);
+    // a changed label is a new link
+    const relabel = { effect: "Marked", set: { description: `<p>@UUID[Macro.${MID}]{▶ Fire}</p>` } };
+    assert.match((await call("effect_update", { actor: "Warden", effects: [relabel] })).error, /needs the "macros" area/);
+    setAreas(true);
+    const changed = await call("effect_update", { actor: "Warden", effects: [relabel] });
+    assert.ok(changed.ok, changed.error);
+    assert.deepEqual(changed.macroLinks.map((l) => l.label), ["▶ Fire"]);
+    assert.equal(dialogs.length, 1, "the handler had no reason to ask: the links dialog of its own, once");
+    // the server reads it as stored, but the bridge cannot read the target: the bridge asks (fail closed)
+    globalThis.fromUuid = async () => null;
+    dialogs.length = 0;
+    const blind = await call("effect_update", { actor: "Warden", effects: [{ effect: "Marked", set: { description: `<p>@UUID[Macro.${MID}]{▶ Fire}</p><p>x</p>` } }] });
+    assert.ok(blind.ok, blind.error);
+    assert.equal(blind.macroLinks, undefined, "the server saw it stored");
+    assert.equal(dialogs.length, 1, "the bridge asked all the same");
+    assert.match(dialogs[0], /▶ Fire/);
+  } finally {
+    delete globalThis.fromUuid;
+  }
 });
 
 /* ---------- world_push: the content goes as it is, what it holds is reported ---------- */

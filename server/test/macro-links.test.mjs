@@ -40,7 +40,7 @@ test("every form a click runs as a macro is found; other links are not", () => {
   assert.equal(macroLinks("@UUID[Compendium.gone.pack.q]")[0].unknownPack, true);
 });
 
-test("new links only: links already stored are not new; copies and restores are not new; names resolve uniquely", () => {
+test("new links only: links already stored (same macro, same label) are not new, a new label is; copies and restores are not new; names resolve uniquely", () => {
   const macros = [{ _id: MID, name: "Zz test", type: "chat", ownership: { default: 0, p1: 1 } }, { _id: OTHER, name: "Twin" }, { _id: "zzMacroLinkTst03", name: "Twin" }];
   const users = [{ id: "gm", name: "GM", role: 4 }, { id: "p1", name: "Ala", role: 1 }, { id: "p2", name: "Olek", role: 1 }];
   const stored = { _id: "j", pages: [{ _id: "p", text: { content: `@UUID[Macro.${MID}]{old}` } }] };
@@ -53,6 +53,7 @@ test("new links only: links already stored are not new; copies and restores are 
   ];
   const out = newMacroLinks(ops, { stored: (op) => ((op.parent?.id ?? op.id) === "j" ? stored : null), resolve });
   assert.deepEqual(out.map((o) => [o.label, o.macro?.name ?? o.problem]), [
+    ["again", "Zz test"], // the stored link to the same macro is labelled "old": a new label is a new button
     ["t", 'several macros are named "Twin": link one by id, @UUID[Macro.<id>]'],
     ["n", 'no macro named "Nope" in this world'],
   ]);

@@ -29,7 +29,8 @@ import { fit } from "./text.mjs";
 import { permitted } from "./permissions.mjs";
 import { aliased } from "./aliases.mjs";
 import { capabilities, capabilityLine, isRefusal, listedNames, rememberBridge } from "./capabilities.mjs";
-import { StaleCheck, withForce } from "./stale-check.mjs";
+import { StaleCheck, withForce, writeTargets } from "./stale-check.mjs";
+import { toolCall } from "./call-context.mjs";
 
 export const VERSION = "0.12.1";
 
@@ -94,7 +95,8 @@ export async function callTool(world, tool, args, session = null) {
     if (!tool.offline) await world.sync(); // world_push needs a host with no world running
     args = aliased(tool, args ?? {}); // before the area check, which reads the real parameter names
     // permissions first, then the read-before-write check (inside the guarded run), then the tool and its dialog
-    let value = await (tool.offline ? tool.run(world, args) : permitted(world, session ? session.guard(tool) : tool, args));
+    const call = { tool: tool.name, targets: () => writeTargets(world, tool.name, args) };
+    let value = await toolCall.run(call, () => (tool.offline ? tool.run(world, args) : permitted(world, session ? session.guard(tool) : tool, args)));
     if (tool.name === "status" || tool.name === "bridge_status") value = await withCapabilities(world, tool, value);
     return { content: [{ type: "text", text: world.redactor.text(fit(world.redactor.data(value))) }] };
   } catch (e) {

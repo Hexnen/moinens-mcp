@@ -29,6 +29,22 @@ export const CHECKED = {
   sheet_roll: "act", sheet_followup: "act", sheet_damage: "act",
 };
 
+/** Writer.act tools whose call names no existing document to read the stored text of (stale-check.mjs WRITES gives
+ *  the targets of the others): tool -> why. Every macro link such a request carries counts as new, so the Gamemaster
+ *  confirms it. The others count a link already stored in their targets (same macro, same label) as not new, and
+ *  ask too when a target cannot be read (combat tools without a combat named, scene_door all). */
+const NEW_ONLY = "makes something new (objects, documents, entries, combats, messages): nothing stored to compare";
+const ACTION = "an action at the table or on the world, not an edit of stored text";
+const OWN = "chat and macros have rules of their own (UNSCANNED of scripts/macro-links.mjs)";
+export const NO_TARGETS = {
+  ...Object.fromEntries(["token_place", "scene_add", "combat_create", "pack_create", "pack_add", "pack_import", "adventure_import", "roll_request", "sheet_roll", "sheet_followup"].map((n) => [n, NEW_ONLY])),
+  ...Object.fromEntries(["scene_activate", "scene_fog_reset", "scene_preload", "target_tokens", "time_set", "table_draw", "table_reset", "table_sound",
+    "table_show_journal", "table_show_image", "table_pause", "table_ping", "cards_move", "sheet_damage"].map((n) => [n, ACTION])),
+  ...Object.fromEntries(["pack_delete", "pack_rename", "pack_move", "pack_folder", "pack_lock"].map((n) => [n, "compendium settings and folders: names and switches, not documents read with get"])),
+  actions_run: "actions of other modules: only the module knows what they touch",
+  ...Object.fromEntries(["chat_send", "chat_roll", "chat_clear", "macro_import", "macro_create", "macro_hotbar"].map((n) => [n, OWN])),
+};
+
 /** tool -> why it is not on a checked route. */
 export const EXEMPT = {
   undo: "puts back content that was stored before (Writer.run with restore ops, Writer.act marked restores): nothing new is written",
