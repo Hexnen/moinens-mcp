@@ -6,6 +6,7 @@ import { isSecretSetting } from "../redact.mjs";
 import { ownershipByName } from "../tools.mjs";
 import { prune } from "../text.mjs";
 import { externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
+import { whyNoEdits, freshState, readableSettings } from "../access.mjs";
 
 export class WriteError extends Error {}
 
@@ -76,14 +77,9 @@ export class Writer {
     // the copy of the world is dropped when Foundry asks its clients to reload (after a module switch),
     // possibly while this change was waiting for its turn
     if (!this.world.info) await this.world.sync();
-    if (this.config.readOnly) throw new WriteError('this connection is read-only ("readOnly": true in the MCP config)');
-    if (!this.world.info.modules.some((m) => m.id === MODULE_ID)) {
-      throw new WriteError("read-only: enable the module \"Moinens MCP Bridge\" (moinens-mcp) in this world to allow changes");
-    }
-    if (await this.world.setting(`${MODULE_ID}.allowEdits`) !== true) {
-      throw new WriteError("read-only: a Gamemaster has to turn on \"Allow Claude to change the world\" in the module settings");
-    }
-    if (!(this.world.users.get(this.world.info.userId)?.role >= 3)) throw new WriteError("the MCP account needs the Assistant Gamemaster role to change anything");
+    // read-only by configuration: the setting is not even read
+    const why = whyNoEdits(this.world, this.config.readOnly || await this.world.setting(`${MODULE_ID}.allowEdits`) === true, this.config);
+    if (why) throw new WriteError(why);
   }
 
   /** The GM user whose tab will execute, or null. Each candidate is pinged: "online" does not mean a tab is open. */
@@ -174,7 +170,8 @@ export class Writer {
   async settings(query) {
     const gm = await this.executor();
     if (!gm) throw new WriteError(`settings can only be read while the world runs in a browser: ${NO_TAB}`);
-    const found = await this.#bridge(gm, { kind: "settings", ...query });
+    // modules whose options the Gamemaster does not let be read stay out (the bridge leaves them out too)
+    const found = readableSettings(await freshState(this.world), await this.#bridge(gm, { kind: "settings", ...query }));
     for (const s of found.settings ?? []) {
       if (!isSecretSetting(`${s.module}.${s.key}`)) continue;
       // a key of the setting's own list of choices is part of its definition, not a credential

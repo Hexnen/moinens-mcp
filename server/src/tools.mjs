@@ -6,7 +6,7 @@ import { str, object } from "./schema.mjs";
 
 export class ToolError extends Error {}
 
-const ROLES = ["NONE", "PLAYER", "TRUSTED", "ASSISTANT", "GAMEMASTER"];
+export const ROLES = ["NONE", "PLAYER", "TRUSTED", "ASSISTANT", "GAMEMASTER"];
 const FOLDER_TYPES = ["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Playlist", "Macro", "Cards"];
 const SEARCH_TYPES = [...FOLDER_TYPES, "ChatMessage", "Combat"];
 /** embedded document name (as in a uuid) -> field holding the collection */

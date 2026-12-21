@@ -28,12 +28,13 @@ import { HELP_TOOLS, withHelp } from "./help-tools.mjs";
 import { fit } from "./text.mjs";
 import { permitted } from "./permissions.mjs";
 import { aliased } from "./aliases.mjs";
+import { capabilities, capabilityLine, isRefusal, listedNames, rememberBridge } from "./capabilities.mjs";
 
 export const VERSION = "0.11.1";
 
 const INSTRUCTIONS = `Access to a Foundry VTT world. Start with "status". Use actor_search/actor_get and journal_search/journal_get first, "search"/"get" for everything else, "describe" or "schema" for unfamiliar fields. Change tools list common keys only: call field_help for every key, value and range when one is missing or refused. A uuid ("Actor.abc") works wherever an id or name does.
 Long results are paged (nextOffset, nextPage) or shortened. Actor numbers are stored values, not the derived values shown on sheets.
-GM = Gamemaster. "Needs GM tab": a Gamemaster's Foundry tab must be open. "GM confirms": the GM clicks to approve in Foundry; each change shows the GM a window that waits at most 45 seconds. Whatever players would see at once is confirmed by the GM. The GM limits reading and editing per area (bridge_status shows what is switched off).
+GM = Gamemaster. "Needs GM tab": a Gamemaster's Foundry tab must be open. "GM confirms": the GM clicks to approve in Foundry; each change shows the GM a window that waits at most 45 seconds. Whatever players would see at once is confirmed by the GM. Permissions are set by the GM and can change: start with status; hidden tools are switched off.
 Changes: change only what the user asked for. dryRun: true previews and says whether the GM will be asked. Look at "schema" before writing system data. Every change returns an undoId (see undo, history). Actor changes need a GM tab; deleting also needs the GM to click in Foundry. If a change reports that it may still happen, read the document before retrying. Do a job in one call where you can, so the GM confirms once: doc_create Scene (background, grid, activate), combat_create (initiative, start), scene_set (scenes), settings_set (changes), table_show_journal (grant), actor_create/actor_import (default, users, token), actor_update (tokenImg, updatePlaced), token_status/actor_status (tokens and actors together), pack_add (createFolder).
 Actors and journals: actor_*, journal_* (journal_update also takes categories, page options such as caption, heading and video, system page types, and parts of a page: insert, find/replace, Markdown pages).
 Other documents: doc_*, bulk_* (items, roll tables, playlists, cards, scenes, folders); deletions and bulk changes are GM-confirmed. Compendiums: pack_* (world packs only); adventures and macros from compendiums: adventure_import, macro_import.
@@ -72,18 +73,44 @@ export function assertBounded(args) {
   return args;
 }
 
+/** Every tool, in the order they are listed. */
+export const ALL_TOOLS = [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...CHAT_MORE_TOOLS, ...TIME_TOOLS, ...ADVENTURE_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TOKEN_TOOLS, ...LEVEL_TOOLS, ...EFFECT_TOOLS, ...BEHAVIOR_TOOLS, ...TABLE_TOOLS, ...PLAY_TOOLS, ...SHEET_TOOLS, ...CONSOLE_TOOLS, ...DEVWATCH_TOOLS, ...HELP_TOOLS];
+
+/** status and bridge_status start with what this connection may do right now. */
+async function withCapabilities(world, tool, value) {
+  if (tool.name === "bridge_status") rememberBridge(world, value);
+  if (tool.name === "status") {
+    // which modules offer actions is known only to the Gamemaster's tab; without one it stays as it was
+    try { rememberBridge(world, await world.writer.ask({ kind: "admin_status" })); } catch {}
+  }
+  return { capabilities: await capabilities(world, ALL_TOOLS), ...value };
+}
+
 export async function callTool(world, tool, args) {
   try {
     assertBounded(args);
     if (!tool.offline) await world.sync(); // world_push needs a host with no world running
     args = aliased(tool, args ?? {}); // before the area check, which reads the real parameter names
-    const value = await (tool.offline ? tool.run(world, args) : permitted(world, tool, args));
+    let value = await (tool.offline ? tool.run(world, args) : permitted(world, tool, args));
+    if (tool.name === "status" || tool.name === "bridge_status") value = await withCapabilities(world, tool, value);
     return { content: [{ type: "text", text: world.redactor.text(fit(world.redactor.data(value))) }] };
   } catch (e) {
     // a wrong key or value: say where every key is listed
-    return { isError: true, content: [{ type: "text", text: world.redactor.text(withHelp(tool, args, String(e?.message ?? e))) }] };
+    let text = withHelp(tool, args, String(e?.message ?? e));
+    // a refusal says what is allowed instead, so that the next try is one that can work
+    if (isRefusal(e)) text += `\n${await capabilityLine(world).catch(() => "Call status to see what is allowed now.")}`;
+    return { isError: true, content: [{ type: "text", text: world.redactor.text(text) }] };
   }
 }
+
+/** How long a client may keep the tool list: it changes whenever the Gamemaster changes the window, and a
+ *  client told so by notifications/tools/list_changed reads it again anyway. Short, so that one which missed
+ *  the notification is not left with a stale list for long. */
+export const LIST_TTL_MS = 60_000;
+/** How long the first tools/list waits for the world, so that it already shows what is allowed. */
+const FIRST_LIST_WAIT_MS = 3000;
+
+const signature = (names) => (names ? [...names].sort().join(",") : "*");
 
 /** The tool's schema, taking parameter aliases too. */
 export function inputSchema(tool) {
@@ -95,9 +122,9 @@ export function inputSchema(tool) {
 export function createServer(world) {
   const server = new McpServer(
     { name: "moinens-mcp", version: VERSION },
-    { instructions: INSTRUCTIONS, cacheHints: { "tools/list": { ttlMs: 3_600_000, cacheScope: "private" } } },
+    { instructions: INSTRUCTIONS, cacheHints: { "tools/list": { ttlMs: LIST_TTL_MS, cacheScope: "private" } } },
   );
-  for (const tool of [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...CHAT_MORE_TOOLS, ...TIME_TOOLS, ...ADVENTURE_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TOKEN_TOOLS, ...LEVEL_TOOLS, ...EFFECT_TOOLS, ...BEHAVIOR_TOOLS, ...TABLE_TOOLS, ...PLAY_TOOLS, ...SHEET_TOOLS, ...CONSOLE_TOOLS, ...DEVWATCH_TOOLS, ...HELP_TOOLS]) {
+  for (const tool of ALL_TOOLS) {
     server.registerTool(
       tool.name,
       {
@@ -109,5 +136,24 @@ export function createServer(world) {
       (args) => callTool(world, tool, args),
     );
   }
+  // Only the list is cut down; every call is checked by permitted() and the bridge, listed or not.
+  server.server.use("tools/list", async (request, ctx, next) => {
+    if (!world.settingsKnown) {
+      await Promise.race([world.sync().catch(() => {}), new Promise((r) => setTimeout(r, FIRST_LIST_WAIT_MS).unref?.())]);
+    }
+    const result = await next(request, ctx);
+    const names = listedNames(world, ALL_TOOLS);
+    if (names) result.tools = result.tools.filter((t) => names.has(t.name));
+    return result;
+  });
+  let shown = signature(listedNames(world, ALL_TOOLS));
+  const stop = world.onChange?.(() => {
+    const now = signature(listedNames(world, ALL_TOOLS));
+    if (now === shown) return;
+    shown = now;
+    server.sendToolListChanged();
+  });
+  const closed = server.server.onclose;
+  server.server.onclose = () => { stop?.(); closed?.(); };
   return server;
 }

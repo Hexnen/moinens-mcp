@@ -4,6 +4,9 @@ import { login, request, FoundryError } from "./login.mjs";
 import { createRedactor } from "../redact.mjs";
 import { randomId, merge } from "../write/diff.mjs";
 
+/** The bridge's own settings (areas, reads, moduleAccess, allowEdits...): what the Gamemaster allows. */
+const WATCHED = /^moinens-mcp\./;
+
 /** Document type -> key in the "world" dump. Setting and User are deliberately not here. */
 export const COLLECTIONS = {
   Actor: "actors",
@@ -34,6 +37,11 @@ export class World {
   #refreshing = Promise.resolve();
   #dumpRetryMs;
   #settingKeys = new Map(); // id -> key: the broadcast of a changed setting does not name it
+  #watched = new Map();     // key -> value of the bridge's own settings (what the Gamemaster allows), kept current
+  #settingsKnown = false;
+  #listeners = new Set();
+  /** What the bridge said about itself last (actionModules), or null when unknown; see capabilities.mjs. */
+  bridgeInfo = null;
 
   constructor(config, { connect = login, log = () => {}, dumpRetryMs = 1000 } = {}) {
     this.#dumpRetryMs = dumpRetryMs;
@@ -51,6 +59,28 @@ export class World {
 
   get connected() {
     return !!this.#socket?.connected && !!this.info;
+  }
+
+  /** Has a world dump told us the bridge's settings yet? Until then nobody knows what is allowed. */
+  get settingsKnown() {
+    return this.#settingsKnown;
+  }
+
+  /** A bridge setting as last received (undefined: never saved). For showing only: checks read it fresh. */
+  cachedSetting(key) {
+    return this.#watched.get(key);
+  }
+
+  /** `listener()` runs when what the Gamemaster allows, the modules, the users or the connection change. */
+  onChange(listener) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  changed() {
+    for (const listener of [...this.#listeners]) {
+      try { listener(); } catch (e) { this.log(`change listener failed: ${e.message}`); }
+    }
   }
 
   /** Connect if needed, then bring changed documents up to date. Call before every read. */
@@ -133,6 +163,9 @@ export class World {
   #ingest(dump, { userId, status }) {
     this.redactor.learnFromSettings(dump.settings);
     for (const s of dump.settings ?? []) this.#settingKeys.set(s._id, s.key);
+    this.#watched.clear();
+    this.#watch(dump.settings ?? []);
+    this.#settingsKnown = true;
     this.worldId = dump.world.id; // stays known after a disconnect
     for (const [type, key] of Object.entries(COLLECTIONS)) {
       this.docs.set(type, new Map((dump[key] ?? []).map((d) => [d._id, this.redactor.data(d)])));
@@ -157,6 +190,20 @@ export class World {
       modules: (dump.modules ?? []).filter((m) => m.active).map(pkg),
       paused: !!dump.paused,
     };
+    this.changed();
+  }
+
+  /** Keep the bridge's own settings; says whether one of them was among these. */
+  #watch(settings) {
+    let hit = false;
+    for (const s of settings) {
+      if (!WATCHED.test(s?.key ?? "")) continue;
+      let value = s.value;
+      try { value = JSON.parse(value); } catch {}
+      this.#watched.set(s.key, value);
+      hit = true;
+    }
+    return hit;
   }
 
   /** A compendium as described by the world dump and by the answer to "create compendium". */
@@ -225,11 +272,20 @@ export class World {
     if (type === "User") return this.#applyUsers(action, result, operation);
     // a key saved after we connected must be recognised too
     if (type === "Setting") {
-      if (action === "delete") return;
+      if (action === "delete") {
+        // a setting put back to its default
+        const keys = result.map((s) => this.#settingKeys.get(typeof s === "string" ? s : s?._id)).filter((k) => WATCHED.test(k ?? ""));
+        for (const key of keys) this.#watched.delete(key);
+        if (keys.length) this.changed();
+        return;
+      }
       const settings = result.map((s) => ({ ...s, key: s?.key ?? this.#settingKeys.get(s?._id) })).filter((s) => s.key);
       for (const s of settings) this.#settingKeys.set(s._id, s.key);
       this.redactor.learnFromSettings(settings);
-      return this.#applyModuleSwitches(settings);
+      const watched = this.#watch(settings.filter((s) => s.value !== undefined));
+      const switched = this.#applyModuleSwitches(settings);
+      if (watched || switched) this.changed();
+      return;
     }
     if (operation.pack) {
       this.#dirtyPacks.add(operation.pack);
@@ -255,13 +311,18 @@ export class World {
   }
 
   #applyModuleSwitches(settings) {
+    let switched = false;
     for (const s of settings) {
       if (s?.key !== "core.moduleConfiguration") continue;
       let config;
       try { config = JSON.parse(s.value); } catch { continue; }
       for (const m of this.installed ?? []) m.active = !!config[m.id];
       if (this.info) this.info.modules = this.installed.filter((m) => m.active).map(({ id, title, version }) => ({ id, title, version }));
+      // which modules offer actions is known again once the Gamemaster's tab has reloaded and is asked
+      this.bridgeInfo = null;
+      switched = true;
     }
+    return switched;
   }
 
   #applyUsers(action, result, operation) {
@@ -280,6 +341,7 @@ export class World {
       }
       this.users.set(entry._id, { id: entry._id, name: entry.name ?? old?.name, role: entry.role ?? old?.role, hotbar, active: old?.active ?? false });
     }
+    this.changed(); // the role of the MCP account decides whether it may change anything
   }
 
   #mark(type, id) {

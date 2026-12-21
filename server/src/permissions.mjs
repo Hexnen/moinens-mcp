@@ -2,10 +2,10 @@
 // never reach the bridge. Foundry's permissions know nothing of them. Edits are refused by the bridge and
 // write/engine.mjs; here only those nothing else sees (files) and tools missing from the table below.
 import { AREAS, areaOfType, editStates, readStates } from "../../scripts/areas.mjs";
-import { ToolError } from "./tools.mjs";
 import { undoEntry } from "./write/engine.mjs";
+import { ToolError } from "./tools.mjs";
+import { PermissionError, stored, stateOf, assertModules } from "./access.mjs";
 
-const ID = "moinens-mcp";
 const WINDOW = "(Moinens MCP Bridge window in the module settings)";
 const WORLD_AREAS = ["actors", "journals", "documents", "compendiums", "scenes", "chat", "combat", "macros", "settings", "files"];
 
@@ -82,7 +82,19 @@ const SOURCES = {
 };
 
 /** Tools that change something no bridge or engine check covers. */
-const EDITS = { files_upload: ["files"], files_mkdir: ["files"] };
+export const EDITS = { files_upload: ["files"], files_mkdir: ["files"] };
+
+/** The modules whose options a call reads or changes (on top of the area "settings"); a dry run only reads. */
+const how = (a) => (a.dryRun ? "read" : "edit");
+const MODULES = {
+  settings_list: (world, a) => (a.module === undefined ? null : [[a.module], "read"]),
+  settings_set: (world, a) => [(a.changes ?? [{ module: a.module }]).map((c) => c?.module), how(a)],
+  modules_set: (world, a) => [[...(a.enable ?? []), ...(a.disable ?? [])], how(a)],
+  undo: (world, a) => {
+    const config = undoEntry(world.writer.history.list(world.writer.scope), a.id)?.config;
+    return config ? [[...(config.changes ?? []).map((c) => c.module), ...(config.enabled ?? []), ...(config.disabled ?? [])], how(a)] : null;
+  },
+};
 
 /** By name for the tool families of the console and module watch. */
 const FAMILIES = [[/^console(_|$)/, ["console"]], [/^devwatch(_|$)/, ["settings"]]];
@@ -102,12 +114,6 @@ function entryAreas(world, entry) {
     out.push(areaOfType(t.type === "Folder" ? doc?.type : t.type));
   }
   return out;
-}
-
-async function stored(world, key) {
-  let value = await world.setting(`${ID}.${key}`);
-  if (typeof value === "string") value = JSON.parse(value);
-  return value;
 }
 
 /** The world as far as it may be read: switched off documents are not there. */
@@ -137,29 +143,33 @@ function restrict(world, readable) {
 /** Run a tool within what the Gamemaster allows. The world must be synced. */
 export async function permitted(world, tool, args) {
   const edits = await stored(world, "areas");
-  const readable = readStates(await stored(world, "reads"), edits);
+  const reads = await stored(world, "reads");
+  const readable = readStates(reads, edits);
   const hidden = AREAS.filter((a) => !readable[a]);
 
   const spec = areasOfTool(tool.name);
   if (spec === null) {
     // a tool this table does not know: nobody can say what it touches
-    if (tool.write) throw new ToolError(`"${tool.name}" has no area assigned, so this change is refused`);
-    if (hidden.length) throw new ToolError(`"${tool.name}" has no area assigned, so it is refused while reading is limited ${WINDOW}`);
+    if (tool.write) throw new PermissionError(`"${tool.name}" has no area assigned, so this change is refused`);
+    if (hidden.length) throw new PermissionError(`"${tool.name}" has no area assigned, so it is refused while reading is limited ${WINDOW}`);
   }
   const needed = [...(typeof spec === "function" ? spec(world, args) : spec ?? []), ...(SOURCES[tool.name]?.(world, args) ?? [])];
   const blocked = [...new Set(needed)].filter((a) => !readable[a]);
-  if (blocked.length) throw new ToolError(`the Gamemaster has switched off reading in this area: ${blocked.join(", ")} ${WINDOW}`);
+  if (blocked.length) throw new PermissionError(`the Gamemaster has switched off reading in this area: ${blocked.join(", ")} ${WINDOW}`);
   if (!args.dryRun) {
     const may = editStates(edits);
     const refused = (EDITS[tool.name] ?? []).filter((a) => !may[a]);
-    if (refused.length) throw new ToolError(`the Gamemaster has switched off changes in this area: ${refused.join(", ")} ${WINDOW}`);
+    if (refused.length) throw new PermissionError(`the Gamemaster has switched off changes in this area: ${refused.join(", ")} ${WINDOW}`);
   }
-  if (!hidden.length) return tool.run(world, args);
-  // the change whose areas were checked, even if a newer one is recorded before the undo gets its turn
-  if (tool.name === "undo" && !args.id) {
+  // the options of single modules: only read when the call touches some
+  const modules = MODULES[tool.name]?.(world, args);
+  // the change whose areas (and modules) were checked, even if a newer one is recorded before the undo gets its turn
+  if (tool.name === "undo" && !args.id && (hidden.length || modules)) {
     const id = undoEntry(world.writer.history.list(world.writer.scope))?.id;
     if (id) args = { ...args, id };
   }
+  if (modules) assertModules(stateOf({ areas: edits, reads, moduleAccess: await stored(world, "moduleAccess") }), ...modules);
+  if (!hidden.length) return tool.run(world, args);
 
   let value;
   try {
