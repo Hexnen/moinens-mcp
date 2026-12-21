@@ -11,7 +11,7 @@ Składa się z dwóch części:
 
 Protokół, którym serwer rozmawia z Foundry, jest wewnętrzny. Nowa wersja Foundry może go zepsuć.
 
-## Co nowego (wersja w przygotowaniu, po 0.10.0)
+## Co nowego (0.11.0)
 
 Około 60 nowych narzędzi, każde z własnym obszarem w panelu mostka:
 
