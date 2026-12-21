@@ -224,6 +224,8 @@ test("dialog section: only GMs when no player may run it, compendium permissions
   const html = view.macroLinks([{ label: "a", macro: { name: "M", type: "script", players: [] } }, { label: "b", macro: { name: "P", type: "script", players: null } }]);
   assert.match(html, /only GMs \(players are refused\)/);
   assert.match(html, /as the compendium allows/);
+  assert.match(html, /\(script; can run it/);
+  assert.doesNotMatch(view.macroLinks([{ label: "c", macro: { name: "P", players: null } }]), /\?|undefined/);
   assert.equal(view.macroLinks([]), "");
 });
 

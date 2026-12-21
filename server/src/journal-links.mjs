@@ -129,6 +129,7 @@ export function checkLinks(world, texts, planned = new Map()) {
     for (const link of linksIn(text)) {
       if (before.has(link.match) || seen.has(`${where}\n${link.match}`)) continue;
       seen.add(`${where}\n${link.match}`);
+      if (link.kind === "Macro") continue; // a macro link: the engine resolves it or refuses the change (addedMacroLinks)
       if (link.kind !== "UUID") { notChecked.push(`${link.match} (${where}): old link form, not checked; write @UUID[<uuid>]{label}`); continue; }
       if (/^page:/i.test(link.target)) { warnings.push(`${link.match} (${where}): no page "${link.target.slice(5)}" in this journal for the placeholder`); continue; }
       let found;
