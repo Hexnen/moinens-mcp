@@ -24,13 +24,14 @@ import { PLAY_TOOLS } from "./play-tools.mjs";
 import { SHEET_TOOLS } from "./sheet-tools.mjs";
 import { CONSOLE_TOOLS } from "./console-tools.mjs";
 import { DEVWATCH_TOOLS } from "./devwatch-tools.mjs";
+import { HELP_TOOLS, withHelp } from "./help-tools.mjs";
 import { fit } from "./text.mjs";
 import { permitted } from "./permissions.mjs";
 import { aliased } from "./aliases.mjs";
 
 export const VERSION = "0.11.0";
 
-const INSTRUCTIONS = `Access to a Foundry VTT world. Start with "status". Use actor_search/actor_get and journal_search/journal_get first, "search"/"get" for everything else, "describe" or "schema" for unfamiliar fields. A uuid ("Actor.abc") works wherever an id or name does.
+const INSTRUCTIONS = `Access to a Foundry VTT world. Start with "status". Use actor_search/actor_get and journal_search/journal_get first, "search"/"get" for everything else, "describe" or "schema" for unfamiliar fields. Change tools list common keys only: call field_help for every key, value and range when one is missing or refused. A uuid ("Actor.abc") works wherever an id or name does.
 Long results are paged (nextOffset, nextPage) or shortened. Actor numbers are stored values, not the derived values shown on sheets.
 GM = Gamemaster. "Needs GM tab": a Gamemaster's Foundry tab must be open. "GM confirms": the GM clicks to approve in Foundry; each change shows the GM a window that waits at most 45 seconds. Whatever players would see at once is confirmed by the GM. The GM limits reading and editing per area (bridge_status shows what is switched off).
 Changes: change only what the user asked for. dryRun: true previews and says whether the GM will be asked. Look at "schema" before writing system data. Every change returns an undoId (see undo, history). Actor changes need a GM tab; deleting also needs the GM to click in Foundry. If a change reports that it may still happen, read the document before retrying. Do a job in one call where you can, so the GM confirms once: doc_create Scene (background, grid, activate), combat_create (initiative, start), scene_set (scenes), settings_set (changes), table_show_journal (grant), actor_create/actor_import (default, users, token), actor_update (tokenImg, updatePlaced), token_status/actor_status (tokens and actors together), pack_add (createFolder).
@@ -79,7 +80,8 @@ export async function callTool(world, tool, args) {
     const value = await (tool.offline ? tool.run(world, args) : permitted(world, tool, args));
     return { content: [{ type: "text", text: world.redactor.text(fit(world.redactor.data(value))) }] };
   } catch (e) {
-    return { isError: true, content: [{ type: "text", text: world.redactor.text(String(e?.message ?? e)) }] };
+    // a wrong key or value: say where every key is listed
+    return { isError: true, content: [{ type: "text", text: world.redactor.text(withHelp(tool, args, String(e?.message ?? e))) }] };
   }
 }
 
@@ -95,7 +97,7 @@ export function createServer(world) {
     { name: "moinens-mcp", version: VERSION },
     { instructions: INSTRUCTIONS, cacheHints: { "tools/list": { ttlMs: 3_600_000, cacheScope: "private" } } },
   );
-  for (const tool of [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...CHAT_MORE_TOOLS, ...TIME_TOOLS, ...ADVENTURE_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TOKEN_TOOLS, ...LEVEL_TOOLS, ...EFFECT_TOOLS, ...BEHAVIOR_TOOLS, ...TABLE_TOOLS, ...PLAY_TOOLS, ...SHEET_TOOLS, ...CONSOLE_TOOLS, ...DEVWATCH_TOOLS]) {
+  for (const tool of [...TOOLS, ...WRITE_TOOLS, ...TRANSFER_TOOLS, ...SETTINGS_TOOLS, ...SCENE_TOOLS, ...CHAT_TOOLS, ...CHAT_MORE_TOOLS, ...TIME_TOOLS, ...ADVENTURE_TOOLS, ...COMBAT_TOOLS, ...DOCUMENT_TOOLS, ...PACK_TOOLS, ...ADMIN_TOOLS, ...ACTION_TOOLS, ...MACRO_TOOLS, ...PLACEABLE_TOOLS, ...TOKEN_TOOLS, ...LEVEL_TOOLS, ...EFFECT_TOOLS, ...BEHAVIOR_TOOLS, ...TABLE_TOOLS, ...PLAY_TOOLS, ...SHEET_TOOLS, ...CONSOLE_TOOLS, ...DEVWATCH_TOOLS, ...HELP_TOOLS]) {
     server.registerTool(
       tool.name,
       {

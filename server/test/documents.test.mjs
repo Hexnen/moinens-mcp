@@ -343,7 +343,7 @@ test("an actor gets permissions and token settings at creation", async () => {
   const actor = state.actors.at(-1);
   assert.deepEqual(actor.ownership, { default: 1, gm: 3 });
   assert.deepEqual([actor.prototypeToken.texture.src, actor.prototypeToken.disposition], ["t.webp", -1]);
-  assert.match((await call("actor_create", { name: "O2", type: "npc", token: { flags: {} } })).error, /cannot be set on a prototype token/);
+  assert.match((await call("actor_create", { name: "O2", type: "npc", token: { flags: {} } })).error, /cannot be set on a prototype token.*field_help \{topic: "prototype_token"\}/);
 });
 
 test("macro and compendium folders: create, rename, delete; macro folders need the macros area", async () => {

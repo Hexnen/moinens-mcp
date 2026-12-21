@@ -186,6 +186,7 @@ run("every token setting is written, read back and undone", async () => {
 run("unknown keys, outside addresses and bad values are refused", async () => {
   const { change, call } = await make();
   assert.match((await change({ colour: "red" })).error, /cannot be set on a token \(known: .*lightColor/);
+  assert.match((await change({ colour: "red" })).error, /Full keys, values and ranges: field_help \{topic: "token"\}\.$/);
   assert.match((await change({ src: "https://x.y/a.webp" })).error, /only a file path/);
   assert.match((await change({ ringSubject: "//x.y/a.webp" })).error, /only a file path/);
   assert.match((await change({ visionMode: "xray" })).error, /basic, darkvision/);

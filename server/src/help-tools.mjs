@@ -1,0 +1,76 @@
+// The full key lists of the change tools, read on demand (field_help) instead of sitting in every tool
+// description. The tool descriptions keep the common keys and point here; nothing below is shortened.
+import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
+import { EFFECT_HELP } from "../../scripts/effect-fields.mjs";
+import { object, tool } from "./schema.mjs";
+
+/** Keys of the placeables other than tokens, one entry per type (scene_add, scene_change). */
+export const PLACED_HELP = {
+  tile: "tile: src (server image path), size [columns, rows] or width, height (pixels), rotation, alpha, elevation, sort, hidden, locked, restrictions {light, weather}, occlusion {modes: [fade|surface|radial|vision], alpha 0-1}, video {loop, autoplay, volume 0-1}.",
+  light: "light: bright, dim (distance units), color, alpha, angle, rotation, animation {type, speed, intensity}, walls, vision, negative, darkness {min, max}, priority (integer), attenuation 0-1, luminosity 0-1, saturation -1..1, contrast -1..1, shadows 0-1, coloration (technique number), hidden.",
+  sound: "sound: path (server audio file), radius (distance units), volume 0-1, repeat, walls, easing, darkness, hidden.",
+  wall: "wall: from, to (grid corners, [1,1] top left of the map) or c [x1,y1,x2,y2]; preset wall|terrain|invisible|ethereal|door|secret; move none|normal; sight, light, sound none|limited|normal|proximity|distance; direction both|left|right; door none|door|secret; state closed|open|locked; doorSound; threshold {light, sight, sound (distance or null), attenuation} for proximity/distance walls; doorAnimation {type ascend|descend|slide|swing|swivel, direction -1|1, double, flip, duration ms, strength 0-2}.",
+  note: "note: journal (entry id or name), page, text (label), icon, iconSize, fontSize, textColor, global.",
+  drawing: "drawing: shape rectangle|ellipse with size or width, height, or points (polygon, grid corners); text, fontSize, textColor, fillColor, fillAlpha, strokeColor, strokeWidth, rotation, name, hidden.",
+  region: "region (no behaviors): name, color, shape rectangle|circle|ellipse|cone|line|polygon, size/width/height, radius, length (distance units), angle, rotation, points, elevation {bottom, top}, visibility unlocked|layer|gamemaster|observer|always, hidden.",
+};
+
+/** Writable scene paths (scene_set). */
+export const SCENE_HELP = [
+  "Writable: name, thumb, navigation, navName, navOrder, folder, sort, ownership.default (0 or 2), width, height, padding, shiftX, shiftY, initial.x/y/scale, initialLevel,",
+  "grid.type/size/style/thickness/color/alpha/distance/units, tokenVision, fog.mode, fog.colors.explored/unexplored,",
+  "environment.darknessLevel/darknessLock/cycle, environment.globalLight.*, environment.base.*, environment.dark.*, transition.type/duration/activeOnly, playlist, playlistSound, journal, journalEntryPage, weather,",
+  "level.name, level.sort, level.elevation.bottom/top, level.visibility.levels (list of other levels seen from it), level.background.src/color/tint/alphaThreshold, level.foreground.*, level.fog.src/tint and level.textures.* (of the initial level unless `level` is given), and single values of a module's flags (flags.<module>.<key>).",
+].join(" ");
+
+/** Region behavior types and their keys (region_behavior_add, region_behavior_change). */
+export const BEHAVIOR_HELP = [
+  "teleportToken: destinations [region name/id of this scene, {scene, region} or \"Scene.<id>.Region.<id>\"; each must exist], placement random|center|relative, snap, choice (the player confirms), revealed, dialog {revealed, unrevealed}, transition {type, duration 500-10000 ms}. Fires when a token is moved in.",
+  "toggleBehavior: events [tokenEnter, tokenExit, tokenMoveIn, tokenMoveOut, tokenTurnStart, tokenTurnEnd, tokenRoundStart, tokenRoundEnd], enable/disable [behavior ids or names; never one that runs code]. Create the targets first.",
+  "adjustDarknessLevel: mode override|brighten|darken, modifier 0-1.",
+  "changeLevel: movementActions [walk, fly, ...] (not displace).",
+  "displayScrollingText: events [tokenAnimateIn, tokenAnimateOut, tokenTurnStart, tokenTurnEnd, tokenRoundStart, tokenRoundEnd], text, color \"#rrggbb\", visibility gamemaster|observer|anyone, once.",
+  "modifyMovementCost: difficulties {walk: 2, fly: 1, ...} multipliers 0-5 in 0.25 steps.",
+  "suppressWeather: no keys.",
+  "pauseGame: once.",
+  "applyActiveEffect: effects [uuids of active effects of world actors or items].",
+  "defineSurface: placement bottom|top|both, light, move, sight, sound, occlusion, exposure, culling.",
+].join(" ");
+export const BEHAVIOR_COMMON = "Every behavior also takes name, disabled. executeScript and executeMacro run code: never created, changed, switched or deleted from here (the GM does that by hand in Foundry).";
+
+/** What only a prototype token takes on top of the token keys. */
+export const PROTOTYPE_EXTRA = "Also randomImg, appendNumber, prependAdjective. With randomImg true, src may be a pattern like tokens/orc-*.webp (\"*\" in the file name only; folder must exist, an image must match).";
+
+/** topic -> one line for the topic list, the full text, the tools that point here. */
+export const TOPICS = {
+  token: { about: "every key of a placed token (scene_change, token_place)", text: `token: hidden, locked, elevation, level, sort, shape, ${TOKEN_HELP}`, tools: ["scene_change", "token_place"] },
+  prototype_token: { about: "every key of an actor's default token (prototype_token_change, actor_create/actor_import token)", text: `${TOKEN_HELP} ${PROTOTYPE_EXTRA}`, tools: ["prototype_token_change", "actor_create", "actor_import"] },
+  ...Object.fromEntries(Object.entries(PLACED_HELP).map(([type, text]) => [type, { about: `every key of a ${type} (scene_add, scene_change)`, text, tools: ["scene_add", "scene_change"] }])),
+  scene: { about: "every writable scene path (scene_set)", text: SCENE_HELP, tools: ["scene_set"] },
+  effect: { about: "every key of an Active Effect and of its changes (effect_create, effect_update)", text: EFFECT_HELP, tools: ["effect_create", "effect_update"] },
+  behavior: { about: "every region behavior type and its keys (region_behavior_add, region_behavior_change)", text: `${BEHAVIOR_HELP} ${BEHAVIOR_COMMON}`, tools: ["region_behavior_add", "region_behavior_change"] },
+};
+export const TOPIC_NAMES = Object.keys(TOPICS);
+
+/** The pointer the descriptions and error messages carry. */
+export const pointer = (...topics) => `Full keys, values and ranges: field_help {topic: ${topics.map((t) => `"${t}"`).join(" | ")}}.`;
+
+/** Errors that come from a wrong key or value: they get the pointer appended (server.mjs). Errors about
+ *  the Gamemaster, permissions or an unsure outcome do not. */
+const KEY_ERROR = /cannot be set|not a field|is not a (scene|level) setting|\(known:|is one of|must be|\bis (a|an|the|\{|\[|-?\d|at most|milliseconds|rectangle|initial|add)\b|invalid|would be stored as|\bneeds?\b|\bgive\b/i;
+const NOT_KEYS = /Gamemaster|read-only|switched off|not confirmed|by hand|may still happen|may have been|check before retrying|no answer|unreachable/i;
+export function withHelp(tool, args, message) {
+  if (!tool.help || !KEY_ERROR.test(message) || NOT_KEYS.test(message)) return message;
+  const topics = typeof tool.help === "function" ? tool.help(args ?? {}) : tool.help;
+  return topics.length ? `${message}. ${pointer(...topics)}` : message;
+}
+
+export const HELP_TOOLS = [
+  tool("field_help", "Full key lists of the change tools", `Every key, allowed value and range for: ${TOPIC_NAMES.join(", ")}. Call it when a key or value you need is not in the tool description, or after an "unknown key"/bad value error. Without topic: the topics. Answered by this server, no GM tab needed.`,
+    object({ topic: { enum: TOPIC_NAMES, description: "Omit to list the topics" } }),
+    (world, a) => {
+      if (!a.topic) return { topics: Object.fromEntries(TOPIC_NAMES.map((t) => [t, TOPICS[t].about])) };
+      const { text, tools } = TOPICS[a.topic];
+      return { topic: a.topic, usedBy: tools, keys: text };
+    }, { offline: true }),
+];

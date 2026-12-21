@@ -84,6 +84,10 @@ claude mcp add --scope user moinens-mcp -- node "$env:LOCALAPPDATA\FoundryVTT\Da
 
 Czytanie: `status`, `actor_search`, `actor_get`, `journal_search`, `journal_get`, `search`, `get`,
 `list_packs`, `list_folder`, `describe`, `schema` (wymaga karty MG), `history`.
+`field_help` (bez karty MG, odpowiada sam serwer): pełne listy kluczy, wartości i zakresów narzędzi
+zmieniających (token, prototype_token, tile, light, sound, wall, note, drawing, region, scene, effect,
+behavior); opisy narzędzi podają tylko najczęstsze klucze i odsyłają tutaj, tak samo błąd o nieznanym
+kluczu lub złej wartości.
 
 Zmiany: `journal_create`, `journal_update`, `journal_move`, `journal_ownership`, `journal_delete`,
 `actor_create`, `actor_update`, `actor_items`, `actor_import`, `actor_move`, `actor_ownership`,

@@ -1,6 +1,7 @@
 // Behaviors and shapes of scene regions. The work (checks, confirmation) is in scripts/behaviors.mjs.
 import { resolve, docs } from "./tools.mjs";
 import { dryRun, many, object, str, tool } from "./schema.mjs";
+import { BEHAVIOR_COMMON, pointer } from "./help-tools.mjs";
 
 const scene = str("Scene id or name");
 const region = str("Region id or name (see scene_contents type region)");
@@ -10,33 +11,23 @@ function act(world, name, a, title, data) {
   return world.writer.act({ tool: name, title: `scene "${target.name}": ${title}`, confirm: true, data: { ...data, scene: target._id, region: a.region, dryRun: !!a.dryRun } });
 }
 
-const TYPES = [
-  "teleportToken: destinations [region name/id of this scene, {scene, region} or \"Scene.<id>.Region.<id>\"; each must exist], placement random|center|relative, snap, choice (the player confirms), revealed, dialog {revealed, unrevealed}, transition {type, duration 500-10000 ms}. Fires when a token is moved in.",
-  "toggleBehavior: events [tokenEnter, tokenExit, tokenMoveIn, tokenMoveOut, tokenTurnStart, tokenTurnEnd, tokenRoundStart, tokenRoundEnd], enable/disable [behavior ids or names; never one that runs code]. Create the targets first.",
-  "adjustDarknessLevel: mode override|brighten|darken, modifier 0-1.",
-  "changeLevel: movementActions [walk, fly, ...] (not displace).",
-  "displayScrollingText: events [tokenAnimateIn, tokenAnimateOut, tokenTurnStart, tokenTurnEnd, tokenRoundStart, tokenRoundEnd], text, color \"#rrggbb\", visibility gamemaster|observer|anyone, once.",
-  "modifyMovementCost: difficulties {walk: 2, fly: 1, ...} multipliers 0-5 in 0.25 steps.",
-  "suppressWeather: no keys.",
-  "pauseGame: once.",
-  "applyActiveEffect: effects [uuids of active effects of world actors or items].",
-  "defineSurface: placement bottom|top|both, light, move, sight, sound, occlusion, exposure, culling.",
-].join(" ");
-const COMMON = "Every behavior also takes name, disabled. executeScript and executeMacro run code: never created, changed, switched or deleted from here (the GM does that by hand in Foundry).";
+/** Types and their common keys; every key, value and range is in field_help {topic: "behavior"}. */
+const TYPES = "teleportToken (destinations, placement, choice), toggleBehavior (events, enable, disable), adjustDarknessLevel (mode, modifier), changeLevel (movementActions), displayScrollingText (events, text, color, visibility, once), modifyMovementCost (difficulties), suppressWeather, pauseGame (once), applyActiveEffect (effects), defineSurface (placement, light, move, sight, sound...).";
+const COMMON = BEHAVIOR_COMMON;
 const ASKS = "GM confirms every change, shown in words (region, what sets it off, what it does). Undo with undo. Needs GM tab.";
 
 export const BEHAVIOR_TOOLS = [
   tool("region_behaviors", "Region behaviors of a scene", "Behaviors of a scene's regions (all regions with behaviors, or one region): id, type, enabled, when it fires and what it does in words, settings, plus the region's shapes (index, holes). all: true also lists regions without behaviors. Code-running behaviors are listed, marked runsCode. Needs GM tab.",
     object({ scene, region, all: { type: "boolean", description: "Also regions without behaviors" } }, ["scene"]),
     async (world, a) => world.writer.ask({ kind: "scene_behavior_list", scene: resolve(docs(world, "Scene"), a.scene, "scene")._id, region: a.region, all: !!a.all })),
-  tool("region_behavior_add", "Add region behaviors", `Add behaviors to a scene region. Each entry: {type, ...keys}. Types: ${TYPES} ${COMMON} ${ASKS}`,
+  tool("region_behavior_add", "Add region behaviors", `Add behaviors to a scene region. Each entry: {type, ...keys}. Types: ${TYPES} ${pointer("behavior")} ${COMMON} ${ASKS}`,
     object({ scene, region, behaviors: many("[{type, name?, disabled?, ...keys}]"), dryRun }, ["scene", "region", "behaviors"]),
     (world, a) => act(world, "region_behavior_add", a, `add ${a.behaviors.length} behavior(s) to region "${a.region}"`, { kind: "scene_behavior_add", behaviors: a.behaviors }),
-    { write: true, destructive: true }),
-  tool("region_behavior_change", "Change region behaviors", `Change behaviors of a region. updates: [{ref (id, name or type), ...keys of the type}]; only given keys change, never the type. Keys as in region_behavior_add. ${COMMON} ${ASKS}`,
+    { write: true, destructive: true, help: ["behavior"] }),
+  tool("region_behavior_change", "Change region behaviors", `Change behaviors of a region. updates: [{ref (id, name or type), ...keys of the type}]; only given keys change, never the type. Keys as in region_behavior_add. ${pointer("behavior")} ${COMMON} ${ASKS}`,
     object({ scene, region, updates: many("[{ref, ...keys}]"), dryRun }, ["scene", "region", "updates"]),
     (world, a) => act(world, "region_behavior_change", a, `change ${a.updates.length} behavior(s) of region "${a.region}"`, { kind: "scene_behavior_update", updates: a.updates }),
-    { write: true, destructive: true }),
+    { write: true, destructive: true, help: ["behavior"] }),
   tool("region_behavior_enable", "Switch region behaviors on or off", `Enable or disable behaviors of a region (disabled = stays but does nothing). ${ASKS}`,
     object({ scene, region, behaviors: many("Ids, names or types", { type: "string" }), all: { type: "boolean", description: "Every behavior of the region" }, enabled: { type: "boolean" }, dryRun }, ["scene", "region", "enabled"]),
     (world, a) => {

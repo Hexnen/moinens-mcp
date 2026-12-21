@@ -1,7 +1,7 @@
 // What is placed on a scene. The work (grid maths, checks, confirmation) is in scripts/placeables.mjs.
 import { ToolError, resolve, docs } from "./tools.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
-import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
+import { pointer } from "./help-tools.mjs";
 import { dryRun, many, object, str, tool } from "./schema.mjs";
 
 
@@ -12,18 +12,22 @@ const sceneArg = str("Scene id or name");
 const sceneOf = (world, ref) => resolve(docs(world, "Scene"), ref, "scene");
 
 const PLACE = "Position: square [column, row] ([1,1] = top left square of the map) or x, y pixels (top left corner of tokens, drawings, rectangle regions; centre of tiles, lights, sounds, notes).";
-const OTHER_FIELDS = [
-  "tile: src (server image path), size [columns, rows] or width, height (pixels), rotation, alpha, elevation, sort, hidden, locked, restrictions {light, weather}, occlusion {modes: [fade|surface|radial|vision], alpha 0-1}, video {loop, autoplay, volume 0-1}.",
-  "light: bright, dim (distance units), color, alpha, angle, rotation, animation {type, speed, intensity}, walls, vision, negative, darkness {min, max}, priority (integer), attenuation 0-1, luminosity 0-1, saturation -1..1, contrast -1..1, shadows 0-1, coloration (technique number), hidden.",
-  "sound: path (server audio file), radius (distance units), volume 0-1, repeat, walls, easing, darkness, hidden.",
-  "wall: from, to (grid corners, [1,1] top left of the map) or c [x1,y1,x2,y2]; preset wall|terrain|invisible|ethereal|door|secret; move none|normal; sight, light, sound none|limited|normal|proximity|distance; direction both|left|right; door none|door|secret; state closed|open|locked; doorSound; threshold {light, sight, sound (distance or null), attenuation} for proximity/distance walls; doorAnimation {type ascend|descend|slide|swing|swivel, direction -1|1, double, flip, duration ms, strength 0-2}.",
-  "note: journal (entry id or name), page, text (label), icon, iconSize, fontSize, textColor, global.",
-  "drawing: shape rectangle|ellipse with size or width, height, or points (polygon, grid corners); text, fontSize, textColor, fillColor, fillAlpha, strokeColor, strokeWidth, rotation, name, hidden.",
-  "region (no behaviors): name, color, shape rectangle|circle|ellipse|cone|line|polygon, size/width/height, radius, length (distance units), angle, rotation, points, elevation {bottom, top}, visibility unlocked|layer|gamemaster|observer|always, hidden.",
+/** The common keys stay in the descriptions; every key, value and range is in field_help (help-tools.mjs). */
+const OTHER_KEYS = [
+  "tile: src (server image path), size [columns, rows] or width, height, rotation, alpha, hidden.",
+  "light: bright, dim (distance units), color, alpha, angle, animation {type, speed, intensity}, hidden.",
+  "sound: path (server audio file), radius (distance units), volume 0-1, repeat, hidden.",
+  "wall: from, to (grid corners) or c [x1,y1,x2,y2]; preset wall|terrain|invisible|ethereal|door|secret; door none|door|secret; state closed|open|locked; move, sight, light, sound.",
+  "note: journal (entry id or name), page, text (label), icon.",
+  "drawing: shape rectangle|ellipse with size, or points; text, fillColor, strokeColor, hidden.",
+  "region (no behaviors): name, color, shape rectangle|circle|ellipse|cone|line|polygon, size, radius, points, visibility, hidden.",
   "level (name or id) puts an object on one scene level.",
 ].join(" ");
 /** scene_add takes no tokens (token_place does), so only scene_change lists the token keys. */
-const FIELDS = `Keys by type. token: hidden, locked, elevation, level, sort, shape, ${TOKEN_HELP} ${OTHER_FIELDS}`;
+const TOKEN_KEYS = "token: hidden, locked, elevation, level, name, src (image), scale, width, height (grid squares), rotation, alpha, disposition (friendly, neutral, hostile, secret), displayName, displayBars, bar1, bar2, actorLink, lightBright, lightDim, lightColor, sightEnabled, sightRange, visionMode, ringEnabled, ringColor.";
+const FIELDS = `Keys by type, common ones. ${TOKEN_KEYS} ${OTHER_KEYS}`;
+/** The field_help topic of a type (unknown-key errors point there). */
+const helpOf = (a) => (TYPES.includes(a.type) ? [a.type] : TYPES);
 const TAIL = "Undo with undo. Needs GM tab.";
 const ASKS = `GM confirms deletions, changes of several objects and whatever players would see at once (active/viewed scene). ${TAIL}`;
 
@@ -50,7 +54,7 @@ export const PLACEABLE_TOOLS = [
       // the offset lets an oversized page be cut without losing its place (see fit)
       return out?.items ? { offset: a.offset ?? 0, ...out } : out;
     }),
-  tool("token_place", "Place tokens", `Put tokens of world actors on a scene, like dragging the actor there. Each entry: actor (id or name), position, any scene_change token key (hidden, elevation, level, name, width, lightDim, sightRange...). ${PLACE} ${ASKS}`,
+  tool("token_place", "Place tokens", `Put tokens of world actors on a scene, like dragging the actor there. Each entry: actor (id or name), position, any scene_change token key (hidden, elevation, level, name, width, lightDim, sightRange...). ${pointer("token")} ${PLACE} ${ASKS}`,
     object({ scene: sceneArg, tokens: many("{actor, square | x, y, ...token keys}"), dryRun }, ["scene", "tokens"]),
     (world, a) => {
       const objects = a.tokens.map((t) => {
@@ -58,8 +62,8 @@ export const PLACEABLE_TOOLS = [
         return { ...t, actor: resolve(docs(world, "Actor"), t.actor, "actor")._id };
       });
       return write(world, "token_place", a, `place ${objects.length} token(s)`, { kind: "scene_place_create", type: "token", objects });
-    }, { write: true }),
-  tool("scene_add", "Add to a scene", `Add tiles, lights, sounds, walls and doors, map notes, drawings or regions. ${PLACE} A wall entry may give points (grid corners) instead of from/to: one wall per side. Keys by type (tokens: token_place). ${OTHER_FIELDS} ${ASKS}`,
+    }, { write: true, help: ["token"] }),
+  tool("scene_add", "Add to a scene", `Add tiles, lights, sounds, walls and doors, map notes, drawings or regions. ${PLACE} A wall entry may give points (grid corners) instead of from/to: one wall per side. Keys by type, common ones (tokens: token_place). ${OTHER_KEYS} ${pointer(...OTHER)} ${ASKS}`,
     object({ scene: sceneArg, type: { enum: OTHER }, objects: many("One object per entry"), dryRun }, ["scene", "type", "objects"]),
     (world, a) => {
       let objects = a.objects.map((o) => linkJournal(world, o));
@@ -73,8 +77,8 @@ export const PLACEABLE_TOOLS = [
         if (objects.length > MAX_BULK) throw new ToolError(`at most ${MAX_BULK} walls in one request`);
       }
       return write(world, "scene_add", a, `add ${objects.length} ${a.type}(s)`, { kind: "scene_place_create", type: a.type, objects });
-    }, { write: true }),
-  tool("scene_change", "Change what is on a scene", `Move, rotate, hide, show, resize or edit tokens and other objects. Either updates [{ref, ...keys}] or objects (ids or names) + one set of keys for all. Moving: square, x/y, or by [columns, rows]. Walls and movement cost do not stop tokens. Tokens jump by default (no animation); animate: true makes them visibly walk there in a straight line (use when the user wants to see them move; regions on the way react). Level or size changes and undo always jump. ${FIELDS} ${ASKS}`,
+    }, { write: true, help: helpOf }),
+  tool("scene_change", "Change what is on a scene", `Move, rotate, hide, show, resize or edit tokens and other objects. Either updates [{ref, ...keys}] or objects (ids or names) + one set of keys for all. Moving: square, x/y, or by [columns, rows]. Walls and movement cost do not stop tokens. Tokens jump by default (no animation); animate: true makes them visibly walk there in a straight line (use when the user wants to see them move; regions on the way react). Level or size changes and undo always jump. ${FIELDS} ${pointer(...TYPES)} ${ASKS}`,
     object({
       scene: sceneArg, type: { enum: TYPES }, updates: many("[{ref: id or name, ...keys}]"),
       objects: many("Ids or names (walls: ids)", { type: "string" }), set: { type: "object", description: "Keys for all of objects" },
@@ -87,7 +91,7 @@ export const PLACEABLE_TOOLS = [
         return linkJournal(world, u);
       });
       return write(world, "scene_change", a, `change ${updates.length} ${a.type}(s)`, { kind: "scene_place_update", type: a.type, updates, ...(a.animate ? { animate: true } : {}) });
-    }, { write: true, destructive: true }),
+    }, { write: true, destructive: true, help: helpOf }),
   tool("scene_door", "Open, close or lock doors", `Set door state (wall ids from scene_contents type wall, doors true). ${ASKS}`,
     object({ scene: sceneArg, walls: many("Wall ids", { type: "string" }), all: { type: "boolean", description: "Every door of the scene" }, state: { enum: ["closed", "open", "locked"] }, dryRun }, ["scene", "state"]),
     (world, a) => {

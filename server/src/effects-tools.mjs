@@ -2,7 +2,7 @@
 // The work (checks, confirmation, undo) is in scripts/effects.mjs and scripts/token-actor.mjs.
 import { ToolError, resolve, actorId, sceneId } from "./tools.mjs";
 import { MAX_BULK } from "../../scripts/guard.mjs";
-import { EFFECT_HELP } from "../../scripts/effect-fields.mjs";
+import { pointer } from "./help-tools.mjs";
 import { bool, object, str, strings, tool } from "./schema.mjs";
 
 const dryRun = bool("Preview without writing (says what the effect does and whether the Gamemaster will be asked)");
@@ -36,7 +36,9 @@ function effects(world, a, op, effects) {
   });
 }
 
-const EFFECT = { type: "object", description: `One effect: ${EFFECT_HELP}` };
+/** The keys most effects need; every key and value is in field_help {topic: "effect"}. */
+const EFFECT_KEYS = "name, img (file of this server), description, disabled, transfer, origin, tint, showIcon, statuses (status ids), duration {value, units, expiry}, changes [{key (path on the actor, e.g. system.attributes.hp.max), type (add, subtract, multiply, override, upgrade, downgrade, custom), value}]";
+const EFFECT = { type: "object", description: `One effect (keys: see the tool description; ${pointer("effect")})` };
 const ASKS = "GM confirms what players would see, several effects, deletions and effects that change values. Undo with undo. Needs GM tab.";
 
 export const EFFECT_TOOLS = [
@@ -46,14 +48,14 @@ export const EFFECT_TOOLS = [
       const { scope, fields } = target(world, a);
       return world.writer.ask({ kind: `${scope}_effect_list`, ...fields, ...withItem(a), ...(a.withItems === false ? { withItems: false } : {}) });
     }),
-  tool("effect_create", "Create active effects", `Add Active Effects to an actor, item or token. Each effect: ${EFFECT_HELP}. dryRun shows what each does. ${ASKS}`,
+  tool("effect_create", "Create active effects", `Add Active Effects to an actor, item or token. Each effect: ${EFFECT_KEYS}. ${pointer("effect")} dryRun shows what each does. ${ASKS}`,
     object({ ...TARGET, effects: { type: "array", items: EFFECT, minItems: 1, maxItems: MAX_BULK, description: "The new effects (name needed)" }, dryRun }, ["effects"]),
     (world, a) => effects(world, a, "create", a.effects),
-    { write: true, destructive: true }),
-  tool("effect_update", "Change active effects", `Change existing Active Effects (name, picture, modifiers, duration, statuses, origin, transfer, disabled...). Each entry: {effect: id or name, set: {...}}; set takes: ${EFFECT_HELP}. "changes" replaces the whole modifier list. ${ASKS}`,
+    { write: true, destructive: true, help: ["effect"] }),
+  tool("effect_update", "Change active effects", `Change existing Active Effects (name, picture, modifiers, duration, statuses, origin, transfer, disabled...). Each entry: {effect: id or name, set: {...}}; set takes: ${EFFECT_KEYS}. ${pointer("effect")} "changes" replaces the whole modifier list. ${ASKS}`,
     object({ ...TARGET, effects: { type: "array", items: object({ effect: str("Effect id or name"), set: EFFECT }, ["effect", "set"]), minItems: 1, maxItems: MAX_BULK }, dryRun }, ["effects"]),
     (world, a) => effects(world, a, "update", a.effects),
-    { write: true, destructive: true }),
+    { write: true, destructive: true, help: ["effect"] }),
   tool("effect_toggle", "Switch active effects on or off", `Disable or enable Active Effects (without enabled: flip). ${ASKS}`,
     object({ ...TARGET, effects: strings("Effect ids or names"), enabled: { type: "boolean", description: "true: on, false: off; omitted: flip each" }, dryRun }, ["effects"]),
     (world, a) => effects(world, a, "toggle", a.effects),

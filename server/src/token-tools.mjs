@@ -1,6 +1,6 @@
 // Statuses and prototype tokens. The work (checks, confirmation, undo) is in scripts/tokens.mjs.
 import { ToolError, resolve, actorId, sceneId } from "./tools.mjs";
-import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
+import { pointer } from "./help-tools.mjs";
 import { dryRun, object, str, strings, tool } from "./schema.mjs";
 
 
@@ -52,9 +52,9 @@ export const TOKEN_TOOLS = [
   tool("prototype_token_get", "Read an actor's default token", "An actor's prototype token (what new tokens start from), under prototype_token_change keys. Needs GM tab.",
     object({ actor: str("Actor id or name") }, ["actor"]),
     (world, a) => world.writer.ask({ kind: "actor_prototype", actor: actorId(world, a.actor) })),
-  tool("prototype_token_change", "Change actors' default tokens", `Change the prototype token of one or more actors. Placed tokens keep their settings (use scene_change). Keys of set: ${TOKEN_HELP} Also randomImg, appendNumber, prependAdjective. With randomImg true, src may be a pattern like tokens/orc-*.webp (\"*\" in the file name only; folder must exist, an image must match). GM confirms changing several actors. Undo with undo. Needs GM tab.`,
+  tool("prototype_token_change", "Change actors' default tokens", `Change the prototype token of one or more actors. Placed tokens keep their settings (use scene_change). Keys of set, common ones: name, src (image; with randomImg true a pattern like tokens/orc-*.webp), randomImg, appendNumber, prependAdjective, scale, width, height (grid squares), rotation, alpha, disposition (friendly, neutral, hostile, secret), displayName, displayBars, bar1, bar2, actorLink, lightBright, lightDim, lightColor, sightEnabled, sightRange, visionMode, ringEnabled, ringColor. ${pointer("prototype_token")} GM confirms changing several actors. Undo with undo. Needs GM tab.`,
     object({ actors: strings("Actor ids or names"), set: { type: "object", description: "Key -> new value" }, dryRun }, ["actors", "set"]),
     (world, a) => act(world, "prototype_token_change", `prototype token of ${a.actors.length} actor(s)`,
       { kind: "actor_prototype_update", actors: a.actors.map((x) => actorId(world, x)), set: a.set, dryRun: !!a.dryRun }),
-    { write: true, destructive: true }),
+    { write: true, destructive: true, help: ["prototype_token"] }),
 ];

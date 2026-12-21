@@ -18,7 +18,7 @@ const packAreas = (world, id) => ["compendiums", ...ofType(world.packs.get(id)?.
 
 /** Every tool: the areas it reads (a list, or worked out from the arguments). */
 export const TOOL_AREAS = {
-  ...each([], "status bridge_status history"), // status and history are cut down instead
+  ...each([], "status bridge_status history field_help"), // status and history are cut down instead; field_help is fixed text
   ...each(["actors"], "actor_search actor_get actor_create actor_update actor_items actor_import actor_move actor_ownership actor_delete"),
   ...each(["journals"], "journal_search journal_get journal_create journal_update journal_move journal_ownership journal_delete"),
   ...each(["scenes"], "scene_list scene_get scene_set scene_activate scene_contents token_place scene_add scene_change scene_door scene_remove scene_level_add scene_level_delete scene_level_reorder scene_fog_reset region_behaviors region_behavior_add region_behavior_change region_behavior_enable region_behavior_delete region_shapes"),

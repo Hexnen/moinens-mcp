@@ -2,6 +2,7 @@
 import { ToolError, resolve, folderPath, docs } from "./tools.mjs";
 import { fold, paginate, prune } from "./text.mjs";
 import { dryRun, object, str, tool } from "./schema.mjs";
+import { pointer } from "./help-tools.mjs";
 
 
 /** Placed things: counted here, edited in Foundry. */
@@ -95,10 +96,8 @@ export const SCENE_TOOLS = [
     }),
   tool("scene_set", "Change scene settings", [
     "Change settings of one scene. changes maps a path as shown by scene_get to the new value, e.g. {\"environment.darknessLevel\": 0.6, \"weather\": \"rain\", \"level.background.src\": \"maps/a.webp\"}.",
-    "Writable: name, thumb, navigation, navName, navOrder, folder, sort, ownership.default (0 or 2), width, height, padding, shiftX, shiftY, initial.x/y/scale, initialLevel,",
-    "grid.type/size/style/thickness/color/alpha/distance/units, tokenVision, fog.mode, fog.colors.explored/unexplored,",
-    "environment.darknessLevel/darknessLock/cycle, environment.globalLight.*, environment.base.*, environment.dark.*, transition.type/duration/activeOnly, playlist, playlistSound, journal, journalEntryPage, weather,",
-    "level.name, level.sort, level.elevation.bottom/top, level.visibility.levels (list of other levels seen from it), level.background.src/color/tint/alphaThreshold, level.foreground.*, level.fog.src/tint and level.textures.* (of the initial level unless `level` is given), and single values of a module's flags (flags.<module>.<key>).",
+    "Common paths: name, navigation, navName, folder, width, height, grid.size/type/distance/units, tokenVision, fog.mode, environment.darknessLevel, environment.globalLight.*, weather, playlist, journal, level.background.src, flags.<module>.<key>.",
+    pointer("scene"),
     "scenes: [...] instead of scene applies the same changes to several, with one confirmation.",
     "GM confirms when players would see the change or placed things are affected. Resizing and grid changes do not move tokens or walls.",
   ].join(" "),
@@ -120,7 +119,7 @@ export const SCENE_TOOLS = [
         tool: "scene_set", title: `${targets.map((t) => `"${t.name}"`).join(", ")}: ${paths}`, confirm: true,
         data: { kind: "scene.update", ...(a.scene ? planned[0] : { scenes: planned }), dryRun: !!a.dryRun },
       });
-    }, { write: true, destructive: true }),
+    }, { write: true, destructive: true, help: ["scene"] }),
   tool("scene_activate", "Activate a scene", "Make a scene the active one: all players are moved to it and its playlist starts. GM confirms.",
     object({ scene: str("Scene id or name"), dryRun }, ["scene"]),
     (world, a) => {

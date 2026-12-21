@@ -1,7 +1,7 @@
 // Tools that change actors and journals. They only describe the change; write/engine.mjs carries it out.
 import { resolve, folderPath, usedIn, ToolError } from "./tools.mjs";
 import { matchDocs, uuidTail } from "../../scripts/match.mjs";
-import { TOKEN_HELP } from "../../scripts/token-fields.mjs";
+import { pointer } from "./help-tools.mjs";
 import { randomId, expand } from "./write/diff.mjs";
 import { fold, looksLikeHtml } from "./text.mjs";
 import { REDACTED } from "./redact.mjs";
@@ -16,7 +16,7 @@ const folder = str('Folder name, path ("A/B") or id; "" for the root');
 const createFolder = { type: "boolean", description: "Create the folder if it does not exist" };
 const level = { enum: Object.keys(LEVELS) };
 const users = { type: "object", additionalProperties: level, description: "Ownership per user name" };
-const token = { type: "object", description: `Default (prototype) token settings, key -> value: ${TOKEN_HELP}` };
+const token = { type: "object", description: `Default (prototype) token settings, key -> value (prototype_token_change keys). ${pointer("prototype_token")}` };
 const system = { type: "object", description: 'System data, nested or with dot paths, e.g. {"attributes.might": 3}. See "schema".' };
 
 const all = (world, type) => [...world.docs.get(type).values()];
@@ -293,7 +293,7 @@ export const WRITE_TOOLS = [
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
       const op = create("Actor", { name: a.name, type: a.type, folder: target.id, ...(a.img ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}), ...owned(world, a) }, null, prototype(a));
       return { ops: [...target.ops, op, ...(a.items ?? []).map((i) => itemOp(op.id, i))], extra: { uuid: `Actor.${op.id}` } };
-    }),
+    }, { help: (a) => (a.token ? ["prototype_token"] : []) }),
 
   actorUpdate(),
 
@@ -325,7 +325,7 @@ export const WRITE_TOOLS = [
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
       const op = create("Actor", { ...(a.name ? { name: a.name } : {}), folder: target.id, ...owned(world, a) }, null, { from: a.from, ...prototype(a) });
       return { ops: [...target.ops, op], extra: { uuid: `Actor.${op.id}` } };
-    }),
+    }, { help: (a) => (a.token ? ["prototype_token"] : []) }),
 
   writeTool("actor_move", "Move actor", "Put an actor into a folder. Needs GM tab.",
     object({ actor: str("Actor id or name"), folder, createFolder, dryRun }, ["actor", "folder"]),
