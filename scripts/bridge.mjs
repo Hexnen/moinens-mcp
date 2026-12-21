@@ -1,5 +1,5 @@
 // The GM-client executor: document writes here; settings, scene settings, chat and combat in their own files.
-import { isAllowed, checkOp, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode, externalAddresses } from "./guard.mjs";
+import { isAllowed, checkOp, expand, CHILDREN, MAX_BULK, isBulk, playersSee, unsafe, runsCode, externalAddresses, activeRefusal } from "./guard.mjs";
 import { assertSceneDeletable } from "./deletion.mjs";
 import * as scenes from "./scenes.mjs";
 import * as chat from "./chat.mjs";
@@ -29,7 +29,8 @@ import { PROTOTYPE_KEYS, nest, tokenValues } from "./token-fields.mjs";
 import { kind, checkSystem, checkSubtype } from "./system-check.mjs";
 import { listSettings, planConfiguration, applyConfiguration, confirmConfiguration } from "./settings.mjs";
 import { ID } from "./util.mjs";
-import { newMacroLinks, findMacro, macroPlayers, missingMacros, MACRO_LINK_RULE } from "./macro-links.mjs";
+import { newMacroLinks, scanContent } from "./macro-links.mjs";
+import { packType, resolveMacro, checkMacroLinks, requestLinks } from "./content-check.mjs";
 
 export const QUERY = `${ID}.call`;
 const MAX_CONFIRM_MS = 45_000;
@@ -62,7 +63,9 @@ async function resolveFrom(op) {
   delete data._id;
   const overrides = expand(op.data ?? {});
   if (overrides.system) checkSystem(op.type, source.type, overrides.system);
-  return { ...op, from: undefined, restore: true, data: foundry.utils.mergeObject(data, { ...overrides, _id: op.id }) };
+  // a compendium entry is new to the world: its text obeys the rules of text written here (active markup, macro links)
+  const imported = source.pack ? { imported: op.from } : {};
+  return { ...op, from: undefined, restore: true, ...imported, data: foundry.utils.mergeObject(data, { ...overrides, _id: op.id }) };
 }
 
 /** actor_create/actor_import with token settings: checked like prototype_token_change, stored with the actor. */
@@ -120,6 +123,8 @@ async function prepare(ops) {
   for (const raw of ops) {
     checkOp(raw);
     let op = withMarkdown(await resolveFrom(raw));
+    const scanned = op.imported ? scanContent([{ type: op.type, name: op.data?.name ?? op.id, data: op.data }]) : null;
+    if (scanned?.active) throw new Error(activeRefusal(`${op.type} "${scanned.active.name}" from ${op.imported}`, scanned.active.what));
     if (op.token) op = await withToken(op);
     // the server chose the id: it is how it finds the document again (and Item data given for undo already has it)
     if (op.action === "create") op.data = { ...op.data, _id: op.id };
@@ -176,35 +181,12 @@ async function apply(op) {
 }
 
 /** Links a request adds that RUN a macro when clicked (scripts/macro-links.mjs), resolved in this world. Both the ops
- *  as asked and as prepared (Markdown turned into HTML) are read. Refused: a macro that does not exist; with
- *  `area`, the macros area switched off. They make the request one the Gamemaster has to agree to. */
+ *  as asked and as prepared (Markdown turned into HTML, compendium entries read in) are read. They make the request
+ *  one the Gamemaster has to agree to. */
 function macroLinksOf(asked, prepared, { area = true } = {}) {
-  const users = [...game.users].map((u) => ({ id: u.id, name: u.name, role: u.role }));
-  const found = [];
-  for (const ops of [asked, prepared]) {
-    found.push(...newMacroLinks(ops, {
-      packType: (id) => game.packs.get(id)?.documentName,
-      stored: (op) => (op.parent ? collectionOf(op.parent.type)?.get(op.parent.id) : collectionOf(op.type)?.get(op.id))?.toObject?.() ?? null,
-      resolve(link) {
-        if (link.pack) {
-          const pack = game.packs.get(link.pack);
-          if (!pack) return `no compendium "${link.pack}" in this world`;
-          const entry = link.id ? pack.index.get(link.id) : pack.index.find((e) => e.name === link.name);
-          if (!entry) return `no macro "${link.id ?? link.name}" in compendium "${link.pack}"`;
-          return { name: entry.name, type: entry.type, uuid: `Compendium.${link.pack}.Macro.${entry._id}`, players: null };
-        }
-        const macro = findMacro(game.macros.contents.map((m) => m.toObject()), link);
-        return typeof macro === "string" ? macro : { name: macro.name, type: macro.type, uuid: `Macro.${macro._id}`, players: macroPlayers(users, macro.ownership) };
-      },
-    }));
-  }
-  const links = [...new Map(found.map((f) => [`${f.label}\n${f.macro?.uuid ?? f.link}`, f])).values()];
-  const missing = missingMacros(links);
-  if (missing) throw new Error(`${MACRO_LINK_RULE} must name a macro that exists: ${missing}`);
-  if (links.length && area && !admin.areaStates().macros) {
-    throw new Error(`${MACRO_LINK_RULE} needs the "macros" area: the Gamemaster has switched off changes in this area: macros (Moinens MCP Bridge window in the module settings)`);
-  }
-  return links;
+  const stored = (op) => (op.parent ? collectionOf(op.parent.type)?.get(op.parent.id) : collectionOf(op.type)?.get(op.id))?.toObject?.() ?? null;
+  const found = [asked, prepared].flatMap((ops) => newMacroLinks(ops, { packType, stored, resolve: (link) => resolveMacro(link) }));
+  return checkMacroLinks(found, { area });
 }
 
 /** Which requests the Gamemaster has to agree to, whatever the server says. */
@@ -473,6 +455,21 @@ export function createBridge(page) {
     confirm: (title, rows, ms, meta) => confirmDialog(title, rows, Math.min(Number(ms) || Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS), { by: user?.name, ...meta }),
   });
 
+  /** A request whose own text adds macro links is shown to the Gamemaster first, in a dialog of its own: the
+   *  handler may not ask at all (an effect nobody sees, a note on a hidden scene). */
+  async function confirmRequestLinks(data, user, links) {
+    const fields = [];
+    const walk = (value, path) => {
+      if (typeof value === "string") { if (links.some((l) => value.includes(l.link) || value.includes(l.label))) fields.push(view.field(path || data.kind, value)); }
+      else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) walk(v, path ? `${path}.${k}` : k);
+    };
+    walk(Object.fromEntries(Object.entries(data).filter(([k]) => !["kind", "requestId", "confirmMs", "restores", "dryRun"].includes(k))), "");
+    const pl = game.i18n.lang === "pl";
+    const ok = await confirmDialog(`${pl ? "Claude chce zapisać tekst z linkami, które uruchamiają makro" : "Claude wants to write text with links that run a macro"} (${data.kind})`,
+      [view.macroLinks(links), ...fields.slice(0, 20)], Math.min(Number(data.confirmMs) || MAX_CONFIRM_MS, MAX_CONFIRM_MS), { by: user?.name });
+    if (!ok) throw new Error("the change was not confirmed by the Gamemaster");
+  }
+
   return async function bridge(data, { user, timeout } = {}) {
     const deadline = Date.now() + (Number(timeout) || 30_000) - 1000;
     await page.silentUnlessActing(timeout);
@@ -498,8 +495,13 @@ export function createBridge(page) {
       const result = queue.then(run ?? (async () => {
         editsOn();
         const ctx = context(data, user, deadline);
+        const links = requestLinks(data);
         if (data.dryRun) return extra(data, ctx);
         ctx.inTime(); // the stop or an area may have been switched off while this waited in the queue
+        if (links.length) {
+          await confirmRequestLinks(data, user, links);
+          ctx.inTime();
+        }
         return extra(data, ctx);
       }));
       queue = result.catch(() => {});

@@ -5,15 +5,13 @@ import { applyOps, diff, differences, rootKey, rootOf, same, undoOps, randomId }
 import { isSecretSetting } from "../redact.mjs";
 import { ownershipByName } from "../tools.mjs";
 import { prune } from "../text.mjs";
-import { activeMarkup, externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
+import { activeMarkup, activeRefusal, externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
 import { whyNoEdits, freshState, readableSettings } from "../access.mjs";
 import { addedMacroLinks } from "../journal-links.mjs";
-import { allText, macroLinks, missingMacros, MACRO_LINK_RULE } from "../../../scripts/macro-links.mjs";
+import { allText, macroLinks, missingMacros, scanContent, linkedResult, MACRO_LINK_RULE, UNSCANNED } from "../../../scripts/macro-links.mjs";
 
 export class WriteError extends Error {}
 
-/** The macro links of a change as its result says them. */
-const linked = (found) => (found.length ? { macroLinks: found.map((f) => ({ label: f.label, macro: f.macro.name, uuid: f.macro.uuid, type: f.macro.type, players: f.macro.players })), macroLinkNote: "a click on one of these runs the macro with the permissions of whoever clicks; every new macro link is confirmed by the Gamemaster" } : {});
 
 const HELD = ["pages", "items", "effects", "results", "sounds", "cards", "tokens", "walls", "lights", "tiles", "notes", "drawings", "regions", "levels", "combatants"];
 
@@ -245,13 +243,17 @@ export class Writer {
 
   async #act({ tool, title, data, confirm, undoes }) {
     await this.assertAllowed();
+    // the same rule as for #run, on everything the request would write: an undo restores what was there
+    const macroLinked = undoes ? [] : await this.#requestLinks(data, tool);
+    confirm ||= macroLinked.length > 0;
     const gm = await this.executor();
     if (!gm) throw new WriteError(`this needs the world running in a browser: ${NO_TAB}`);
     if (!gm.allowEdits) throw new WriteError("edits are switched off in this world (module setting)");
     const id = this.history.newId();
     const confirmMs = this.config.confirmSeconds * 1000;
-    const request = { ...data, requestId: id, ...(confirm ? { confirmMs } : {}) };
-    if (data.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !!confirm, ...(await this.#bridge(gm, request)) };
+    // restores: set here only, never taken from the tool's arguments; the bridge leaves restored text unchecked
+    const request = { ...data, restores: !!undoes, requestId: id, ...(confirm ? { confirmMs } : {}) };
+    if (data.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !!confirm, ...(await this.#bridge(gm, request)), ...linkedResult(macroLinked) };
     const entry = { id, time: new Date().toISOString(), tool, title, status: "pending", targets: [], ...(undoes ? { undoes } : {}) };
     this.history.save(this.scope, entry);
     let answer;
@@ -266,7 +268,18 @@ export class Writer {
       throw new WriteError(`${e.message}. It may still happen, check before retrying.`);
     }
     this.history.save(this.scope, { ...entry, status: "done", custom: { undo: answer?.undo ?? null } });
-    return { ok: true, ...(answer?.undo ? { undoId: id } : undoes ? {} : { note: "this cannot be undone" }), ...answer?.result };
+    return { ok: true, ...(answer?.undo ? { undoId: id } : undoes ? {} : { note: "this cannot be undone" }), ...answer?.result, ...linkedResult(macroLinked) };
+  }
+
+  /** An extension request (Writer.act): active markup anywhere in what it sends is refused, and its macro links obey
+   *  the rule of #run. With no stored document to compare, every macro link in the request counts as new. Kinds
+   *  in UNSCANNED (chat, macros) have rules of their own. The bridge checks the same again (scripts/bridge.mjs). */
+  async #requestLinks(data, tool) {
+    if (Object.hasOwn(UNSCANNED, data?.kind)) return [];
+    const scanned = scanContent([{ type: data.kind, name: "", data }], (id) => this.world.packs?.get(id)?.type);
+    if (scanned.active) throw new WriteError(activeRefusal(tool ?? data.kind, scanned.active.what));
+    if (!scanned.links.length) return [];
+    return this.#checkLinks(addedMacroLinks(this.world, [{ action: "create", type: data.kind, id: "", data }]));
   }
 
   /** Change module settings and switch modules, one change at a time, confirmed in Foundry. */
@@ -358,17 +371,19 @@ export class Writer {
   async #run({ tool, title, ops, dryRun = false, extra = {}, undoes, confirm = false, watch = false, tab = false }) {
     await this.assertAllowed();
     if (!ops.length) throw new WriteError("nothing to change");
+    // content taken from a compendium is new to the world: it is read here so that the same rules apply to it
+    const scanned = await this.#withImported(ops);
     // the bridge refuses active markup (checkOp); journals are written without it, so the same rule is applied here
-    for (const op of ops) {
-      const active = op.action !== "delete" && !op.restore && activeMarkup(op.data);
-      if (active) throw new WriteError(`${op.type}: the data holds ${active}: scripts and event handlers are not written into documents (plain HTML such as <p>, <a href="path">, <img src="path">, <audio>, <video>, <iframe src> is fine)`);
+    for (const op of scanned) {
+      const active = op.action !== "delete" && (!op.restore || op.imported) && activeMarkup(op.data);
+      if (active) throw new WriteError(activeRefusal(op.imported ? `${op.type} "${op.data.name ?? op.id}" from ${op.imported}` : op.type, active));
     }
     // macros are code: only the macro_* requests of the bridge write them, each shown to the Gamemaster
     if (ops.some((op) => rootOf(op).type === "Macro" || op.type === "Macro")) throw new WriteError("macros are only written with macro_create, macro_update and macro_delete");
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
     const deletes = ops.some((op) => op.action === "delete");
     // a link that runs a macro when clicked: the macro must exist, the macros area be on, the Gamemaster confirm
-    const macroLinked = await this.#macroLinks(ops, refs);
+    const macroLinked = await this.#macroLinks(scanned, refs);
     // Asked in Foundry: deletions, several documents at once, and (watch) what players would notice at once
     let ask = deletes || confirm || isBulk(ops) || ops.some((op) => op.activate) || macroLinked.length > 0;
     if (!ask && watch) {
@@ -424,7 +439,7 @@ export class Writer {
       let resolved = ops;
       if (gm) resolved = (await this.world.query(gm.userId, QUERY, { kind: "write", ops, dryRun: true, requestId: randomId() }, this.timeouts.write)).ops;
       else for (const op of ops) await this.#direct(op, true);
-      return { dryRun: true, nothingWritten: true, gamemasterAsked: ask, ...extra, ...linked(macroLinked), changes: this.#preview(before, applyOps(before, resolved)) };
+      return { dryRun: true, nothingWritten: true, gamemasterAsked: ask, ...extra, ...linkedResult(macroLinked), changes: this.#preview(before, applyOps(before, resolved)) };
     }
 
     const entry = {
@@ -476,7 +491,7 @@ export class Writer {
       ...(error ? { error: error.message, warning: "only part may have been applied; see changes" } : {}),
       ...(changes.length ? { undoId: entry.id } : { note: "nothing needed to change" }),
       ...extra,
-      ...linked(macroLinked),
+      ...linkedResult(macroLinked),
       changes,
       ...(differs.length ? { storedDifferently: differs.slice(0, 30) } : {}),
     };
@@ -491,8 +506,23 @@ export class Writer {
   /** Macro links this change adds, checked: every macro exists and the macros area is on. The bridge checks the
    *  same again with its own copy of the world, and its dialog lists them; here they make the change confirmed. */
   async #macroLinks(ops, refs) {
-    if (!ops.some((op) => op.action !== "delete" && !op.restore && macroLinks(allText(op.data)).length)) return [];
-    const found = addedMacroLinks(this.world, ops, await this.#snapshot(refs));
+    if (!ops.some((op) => op.action !== "delete" && (!op.restore || op.imported) && macroLinks(allText(op.data)).length)) return [];
+    return this.#checkLinks(addedMacroLinks(this.world, ops, await this.#snapshot(refs)));
+  }
+
+  /** The ops with a compendium source (`from`, not a copy of a world document) read in: {..., data: entry + the
+   *  op's own data, imported: <uuid>}. The bridge does the same with the entry it really copies (prepare). */
+  async #withImported(ops) {
+    return Promise.all(ops.map(async (op) => {
+      const parts = typeof op.from === "string" && !op.duplicate ? op.from.split(".") : [];
+      if (parts[0] !== "Compendium" || parts.length !== 5) return op;
+      const entry = await this.world.packDocument(`${parts[1]}.${parts[2]}`, parts[4]);
+      return entry ? { ...op, from: undefined, imported: op.from, data: { ...entry, ...op.data } } : op;
+    }));
+  }
+
+  /** Every macro exists and the macros area is on, or the change is refused. */
+  async #checkLinks(found) {
     if (!found.length) return found;
     const missing = missingMacros(found);
     if (missing) throw new WriteError(`${MACRO_LINK_RULE} must name a macro that exists: ${missing}. macro_list shows the macros; write @UUID[Macro.<id>]{label} or @UUID[macro:<name>]{label}`);

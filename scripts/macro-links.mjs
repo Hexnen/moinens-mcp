@@ -2,7 +2,7 @@
 // @UUID/@Compendium references to a compendium macro (also the old form without the document type) and a raw
 // <a data-link data-uuid="Macro.<id>"> into one button: the click executes the macro with the clicker's rights.
 // Pure (no Foundry globals): chat, the MCP server and the bridge use this one detector, so they cannot drift apart.
-import { unentity } from "./guard.mjs";
+import { unentity, activeMarkup } from "./guard.mjs";
 
 /** Content links as Foundry's enricher reads them (only the kinds that can reach a macro). */
 const ENRICHER = /@(UUID|Macro|Compendium|Embed)\[([^#\]]+)(?:#([^\]]+))?\](?:\{([^}]+)\})?/g;
@@ -66,28 +66,23 @@ const key = (link) => link.uuid ?? `name:${link.name}`;
 
 /**
  * Macro links a change ADDS to documents: those not already in the stored document the operation writes to.
- * Copies (`from`) and restores (undo) put back content that already existed, so they are not new links.
- * `stored(op)` -> the stored top-level document (plain data) or null; `resolve(link)` -> {name, type, uuid,
- * players} of the macro, or a string saying why it cannot be found. Returns [{label, link, macro | problem}].
+ * Copies of world documents (`from`, duplicates) and restores (undo) put back content that already existed in the
+ * world, so they are not new links; content taken from a compendium (`imported`: the bridge marks it once it has
+ * read the entry) is new to the world. `stored(op)` -> the stored top-level document (plain data) or null;
+ * `resolve(link)` -> {name, type, uuid, players} of the macro, or a string saying why it cannot be found.
+ * Returns [{label, link, macro | problem}].
  */
 export function newMacroLinks(ops, { stored, resolve, packType = () => undefined }) {
-  const out = [];
-  const seen = new Set();
+  const found = [];
   for (const op of ops ?? []) {
-    if (op?.action === "delete" || op?.restore || op?.from || !op?.data) continue;
+    if (op?.action === "delete" || (op?.restore && !op.imported) || op?.from || !op?.data) continue;
     // an old-form reference to a compendium this world does not have is a broken link (warned about elsewhere)
     const links = macroLinks(allText(op.data), packType).filter((l) => !l.unknownPack);
     if (!links.length) continue;
     const before = new Set(macroLinks(allText(stored(op)), packType).map(key));
-    for (const link of links) {
-      const label = link.label ?? link.name ?? link.uuid;
-      if (before.has(key(link)) || seen.has(`${key(link)}\n${label}`)) continue;
-      seen.add(`${key(link)}\n${label}`);
-      const macro = resolve(link);
-      out.push({ label, link: link.match, ...(typeof macro === "string" || !macro ? { problem: macro || "no such macro" } : { macro }) });
-    }
+    found.push(...links.filter((link) => !before.has(key(link))));
   }
-  return out;
+  return resolveLinks(found, resolve);
 }
 
 /** A world macro by id, or by a name only one macro has. `macros` are plain documents. */
@@ -107,3 +102,52 @@ export function macroPlayers(users, ownership) {
 export const missingMacros = (found) => found.filter((f) => f.problem).map((f) => `${f.link}: ${f.problem}`).join("; ");
 
 export const MACRO_LINK_RULE = "A link that runs a macro when clicked (@UUID[Macro.<id>]{label}, @Macro[...], a compendium macro, <a data-uuid=\"Macro...\">)";
+
+/**
+ * Requests of the bridge extensions (writes[kind]) whose data is NOT read as document text by the one check every
+ * other extension request passes (the server's Writer.act and the bridge's dispatch): kind -> why. Everything an
+ * extension writes from its request (effect descriptions, notes, drawings, regions, behaviors, compendium entries,
+ * combat, cards...) is checked there; restores reached through undo are marked by the server (`restores`) instead.
+ */
+export const UNSCANNED = {
+  chatSend: "chat: plain text is made inert (no enricher reacts to it) and HTML passes checkRich, which refuses every macro link (chat-rich.mjs)",
+  chatEdit: "chat: plain text is made inert (no enricher reacts to it) and HTML passes checkRich, which refuses every macro link (chat-rich.mjs)",
+  chat_roll_request: "chat card: the label is made inert by chat.mjs html(); nothing else in it is text",
+  macro_create: "a macro is code: its own area (macros) and its own dialog, which shows the code in full; a macro has no rendered text",
+  macro_update: "a macro is code: its own area (macros) and its own dialog, which shows the code in full; a macro has no rendered text",
+  macro_import: "a macro from a compendium: code shown in full in its own dialog under the macros area; a macro has no rendered text",
+  macro_hotbar: "places a macro on the Gamemaster's hotbar: no text is written",
+  macro_delete: "deletes a macro: no text is written",
+  macro_undo: "puts a macro back as it was (undo of the macro tools): code, under the macros area",
+};
+
+/** What imported documents (adventure, compendium entries: [{type, name, data}]) hold that the rules care about: the
+ *  first active markup (guard.mjs activeMarkup), or else every macro link, each marked with the document it is in. */
+export function scanContent(entries, packType = () => undefined) {
+  const links = [];
+  for (const { type, name, data } of entries ?? []) {
+    const active = activeMarkup(data);
+    if (active) return { active: { type, name, what: active }, links: [] };
+    for (const link of macroLinks(allText(data), packType)) if (!link.unknownPack) links.push({ ...link, in: `${type} "${name}"` });
+  }
+  return { active: null, links };
+}
+
+/** The macro links of a change as its result says them (server and bridge alike). */
+export const linkedResult = (found) => (found.length ? {
+  macroLinks: found.map((f) => ({ label: f.label, macro: f.macro.name, uuid: f.macro.uuid, type: f.macro.type, players: f.macro.players, ...(f.in ? { in: f.in } : {}) })),
+  macroLinkNote: "a click on one of these runs the macro with the permissions of whoever clicks; every new macro link is confirmed by the Gamemaster",
+} : {});
+
+/** Resolve found links ([{label?, match, ...}]) once each: [{label, link, macro | problem}]. */
+export function resolveLinks(found, resolve) {
+  const out = new Map();
+  for (const link of found) {
+    const label = link.label ?? link.name ?? link.uuid;
+    const k = `${key(link)}\n${label}`;
+    if (out.has(k)) continue;
+    const macro = resolve(link);
+    out.set(k, { label, link: link.match, ...(link.in ? { in: link.in } : {}), ...(typeof macro === "string" || !macro ? { problem: macro || "no such macro" } : { macro }) });
+  }
+  return [...out.values()];
+}

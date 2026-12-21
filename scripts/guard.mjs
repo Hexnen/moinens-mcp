@@ -74,7 +74,7 @@ export function checkOp(op) {
   };
   only(op.data, keys, op.type);
   const active = activeMarkup(op.data);
-  if (active) throw new Error(`${op.type}: the data holds ${active}: scripts and event handlers are not written into documents (plain HTML such as <p>, <a href="path">, <img src="path"> is fine)`);
+  if (active) throw new Error(activeRefusal(op.type, active));
   // embedded documents given inside the parent's data obey the same rules
   for (const [type, rule] of Object.entries(CHILDREN)) {
     if (rule.parent !== op.type || op.data?.[rule.field] === undefined) continue;
@@ -199,6 +199,9 @@ const decodeEntities = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi
   if (!name) { const code = parseInt(hex ?? dec, hex ? 16 : 10); ch = code <= 0x10ffff ? String.fromCodePoint(code) : undefined; }
   return ch === undefined || /[<>&"']/.test(ch) ? all : ch;
 });
+/** The one refusal of active markup, for direct writes, extension requests and imported content alike. */
+export const activeRefusal = (what, active) => `${what}: the data holds ${active}: scripts and event handlers are not written into documents (plain HTML such as <p>, <a href="path">, <img src="path">, <audio>, <video>, <iframe src> is fine)`;
+
 export function activeMarkup(value, depth = 0, budget = { n: 0 }, key = "") {
   if (typeof value === "string") {
     if (!value.includes("<") && !/script\s*:|data\s*:/i.test(value)) return null;
