@@ -374,6 +374,68 @@ test("bridge: a handler that skips its own dialog never writes a link unconfirme
   });
 });
 
+/** A world compendium with one Item entry, enough for the real pack_update handler (scripts/packs.mjs). */
+function gearPack() {
+  const merge = (to, from) => {
+    for (const [k, v] of Object.entries(from)) to[k] = v && typeof v === "object" && !Array.isArray(v) ? merge(to[k] ?? {}, v) : v;
+    return to;
+  };
+  class Entry {
+    constructor(src) { this.src = src; }
+    get id() { return this.src._id; }
+    get name() { return this.src.name; }
+    get type() { return this.src.type; }
+    get img() { return this.src.img; }
+    toObject() { return structuredClone(this.src); }
+    clone() { return new Entry(structuredClone(this.src)); }
+    updateSource(data) { merge(this.src, structuredClone(data)); }
+  }
+  const store = new Map([["entryRouteAAAAAA", { _id: "entryRouteAAAAAA", name: "Rope", type: "gear", img: "rope.webp", system: { description: "old" } }]]);
+  const written = [];
+  const pack = {
+    collection: "world.gear", documentName: "Item", locked: false, ownership: { PLAYER: "NONE", ASSISTANT: "OWNER" }, folders: [],
+    metadata: { name: "gear", label: "Gear", packageType: "world", packageName: "w" },
+    getDocuments: async ({ _id__in } = {}) => [...store.values()].filter((d) => !_id__in || _id__in.includes(d._id)).map((d) => new Entry(structuredClone(d))),
+  };
+  globalThis.game.packs = new Map([[pack.collection, pack]]);
+  globalThis.foundry.utils.getProperty = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
+  const saved = { CONFIG: globalThis.CONFIG, getDocumentClass: globalThis.getDocumentClass };
+  globalThis.CONFIG = { ...saved.CONFIG, Item: { ...saved.CONFIG?.Item, dataModels: { gear: {} } } }; // a data model: the template check is the system's
+  globalThis.getDocumentClass = () => ({ updateDocuments: async (updates) => { for (const u of updates) { written.push(u._id); merge(store.get(u._id), structuredClone(u)); } return updates; } });
+  const restore = () => Object.assign(globalThis, saved);
+  return { store, written, restore };
+}
+
+test("bridge: pack_update (the real handler) puts the links section into its change dialog: one window; refused there, nothing is written", async () => {
+  assert.ok(LINKS_IN_HANDLER_DIALOG.has("pack_update"));
+  const { store, written, restore } = gearPack();
+  const change = (requestId, text) => ({ kind: "pack_update", requestId, confirmMs: 1000, restores: false, pack: "world.gear", updates: [{ entry: "entryRouteAAAAAA", changes: { "system.description": text } }] });
+  try {
+    answers("yes");
+    const out = await bridge()(change("p1", `<p>${LINK}</p>`), { user: GM });
+    assert.equal(out.result.changes[0].name, "Rope", JSON.stringify(out));
+    assert.equal(shown.length, 1, "one dialog");
+    assert.equal(section(shown[0]), 1);
+    assert.match(shown[0], /Claude wants to change compendium entries/);
+    assert.match(shown[0], /▶ Alarm.*macro <strong>Alarm<\/strong>/);
+    assert.deepEqual(written, ["entryRouteAAAAAA"]);
+    assert.equal(store.get("entryRouteAAAAAA").system.description, `<p>${LINK}</p>`);
+    // refused in that dialog: nothing written, no second dialog
+    shown.length = 0;
+    answers("no");
+    await assert.rejects(bridge()(change("p2", `<p>${LINK}</p> again`), { user: GM }), /not confirmed/);
+    assert.equal(shown.length, 1);
+    assert.deepEqual(written, ["entryRouteAAAAAA"]);
+    // without macro links the change dialog has no section
+    shown.length = 0;
+    answers("yes");
+    await bridge()(change("p3", "plain"), { user: GM });
+    assert.deepEqual([shown.length, section(shown[0])], [1, 0]);
+  } finally {
+    restore();
+  }
+});
+
 test("bridge: a link already stored in the targets the server names (read here with fromUuid) is not asked again; a changed one is; an unreadable target asks", async () => {
   const written = [];
   const silent = async (data, ctx) => { ctx.inTime(); written.push(data.requestId); return { result: {}, undo: null }; };

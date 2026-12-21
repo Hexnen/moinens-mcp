@@ -83,4 +83,5 @@ export const LINKS_IN_HANDLER_DIALOG = new Set([
   "actor_prototype_update", // tokens.mjs updatePrototypes: approve(), ctx.inTime() per actor
   "scene_unlinked_update", "scene_unlinked_items", // token-actor.mjs: approve(), ctx.inTime() / applyPlan()
   "scene_behavior_add", "scene_behavior_update", "scene_behavior_enable", // behaviors.mjs: always confirmUnchanged()
+  "pack_update", // packs.mjs: always approve() (ctx.confirm, then ctx.inTime()) before writing; nothing to change writes nothing
 ]);
