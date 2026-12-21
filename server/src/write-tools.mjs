@@ -2,11 +2,12 @@
 import { resolve, folderPath, usedIn, ToolError } from "./tools.mjs";
 import { matchDocs, uuidTail } from "../../scripts/match.mjs";
 import { pointer } from "./help-tools.mjs";
-import { randomId, expand } from "./write/diff.mjs";
+import { randomId, expand, applyOps } from "./write/diff.mjs";
 import { fold, looksLikeHtml } from "./text.mjs";
 import { REDACTED } from "./redact.mjs";
 import { PAGE_OPTIONS, CATEGORY_INPUT, TEXT_EDIT_INPUT, categoryOf, pageOptions, needsSource, editText, newText } from "./journal-pages.mjs";
 import { bool, list, object, str } from "./schema.mjs";
+import { checkLinks, pageList, resolvePlaceholders, sourceOf } from "./journal-links.mjs";
 
 const LEVELS = { inherit: -1, none: 0, limited: 1, observer: 2, owner: 3 };
 const STEP = 100000;
@@ -125,16 +126,76 @@ export const noRedacted = (a) => {
   if (/… \[\d+ chars total\]/.test(text)) throw new ToolError('the text ends in a "chars total" marker: it was shortened when you read it, writing it back would cut the original. Read the whole value first.');
 };
 
-export function writeTool(name, title, description, input, plan, more = {}) {
+/** more.after(world, args, result): adds to the result of a change that was made (not of a dry run). */
+export function writeTool(name, title, description, input, plan, { after, ...more } = {}) {
   return {
     name, title, description, input, write: true, ...more,
     async run(world, a) {
       noRedacted(a);
       // watch: whatever players would notice at once is confirmed by the Gamemaster
-      return world.writer.run(async () => ({ tool: name, watch: true, ...(await plan(world, a)), dryRun: !!a.dryRun }));
+      const value = await world.writer.run(async () => ({ tool: name, watch: true, ...(await plan(world, a)), dryRun: !!a.dryRun }));
+      return after && !a.dryRun ? after(world, a, value) : value;
     },
   };
 }
+
+/** What the result of a creation says about undoing it. */
+export const undoCreate = (world) => `undo of this creation deletes it: that needs a Gamemaster tab and the GM's click in Foundry (the dialog waits ${world.writer?.config?.confirmSeconds ?? 45} s)`;
+
+/* ---------- links and headings of journal pages (journal_create, journal_update) ---------- */
+
+const JOURNAL_HELP = 'Rich journals (links, page and heading anchors, table of contents, sound, video): field_help {topic: "journal"}.';
+const MAX_LISTED_PAGES = 50;
+
+/** The text fields of a page's data that hold links. */
+const textFields = (data) => (data?.text ? ["content", "markdown"].filter((k) => typeof data.text[k] === "string") : []);
+
+/**
+ * Links of a journal change: @UUID[page:...] placeholders become the pages' uuids (in the ops), every new link
+ * is checked against the world and the journal as it will be. `before` = the stored journal (null when new).
+ * Returns what goes into the result: pages with their headings, warnings, links not checked.
+ */
+function journalLinks(world, journalId, before, ops, { touched = null } = {}) {
+  const key = `JournalEntry.${journalId}`;
+  const plannedJournal = () => applyOps(new Map([[key, before]]), ops).get(key);
+  const pages = plannedJournal()?.pages ?? [];
+  const pageOps = ops.flatMap((op) => (op.type === "JournalEntryPage" ? [op.data] : op.type === "JournalEntry" ? op.data?.pages ?? [] : []));
+  for (const data of pageOps) for (const k of textFields(data)) data.text[k] = resolvePlaceholders(data.text[k], journalId, pages);
+  const journal = plannedJournal();
+  const planned = new Map([[key, journal]]);
+  const old = new Map((before?.pages ?? []).map((p) => [p._id, p]));
+  const texts = ops.flatMap((op) => (op.type === "JournalEntryPage" ? [{ ...op.data, _id: op.id }] : op.type === "JournalEntry" ? op.data?.pages ?? [] : []))
+    .filter((d) => textFields(d).length)
+    .map((d) => ({ where: `page "${d.name ?? old.get(d._id)?.name ?? d._id}"`, text: sourceOf(d), old: sourceOf(old.get(d._id)) }));
+  const { warnings, notChecked } = checkLinks(world, texts, planned);
+  return {
+    ...journalPages(world, journal, touched, planned),
+    ...(warnings.length ? { warnings } : {}),
+    ...(notChecked.length ? { linksNotChecked: notChecked } : {}),
+  };
+}
+
+/** The pages of the journal for the result: all of them, or with many pages only those the change touched. */
+function journalPages(world, journal, touched, planned = new Map()) {
+  let pages = pageList(journal, world, planned);
+  if (!touched || pages.length <= MAX_LISTED_PAGES) return { pages };
+  pages = pages.filter((p) => touched.has(p.id));
+  return { pages, pagesShown: `only the pages this change touched (the journal has ${journal.pages.length}); journal_get lists all` };
+}
+
+/** After the change: the pages as stored (Foundry may have changed the HTML; Markdown pages got theirs in the GM's tab). */
+async function storedPages(world, value, touched = null) {
+  const id = value?.uuid?.split(".")[1];
+  if (!value?.ok || !id) return value;
+  try {
+    const [doc] = await world.raw("JournalEntry", [id]);
+    if (doc) return { ...value, ...journalPages(world, world.redactor.data(doc), touched) };
+  } catch { /* the pages as planned stay */ }
+  return value;
+}
+
+/** Ids of the pages a journal_update touches. */
+const touchedPages = (ops) => new Set(ops.filter((op) => op.type === "JournalEntryPage" && op.action !== "delete").map((op) => op.id));
 
 /** Does a change write Markdown pages? Their HTML is made in the Gamemaster's browser. */
 const usesMarkdown = (ops) => ops.some((op) => [op.data, ...(op.data?.pages ?? [])].some((d) => d?.text?.format === 2 && typeof d.text.markdown === "string"));
@@ -171,7 +232,7 @@ function actorUpdate() {
 }
 
 export const WRITE_TOOLS = [
-  writeTool("journal_create", "Create journal", "Create a journal entry with pages. Page content is HTML or plain text; format: \"markdown\" makes a Markdown page. Pages can have a category (categories lists them first), a caption (image), heading options, video options, or a system-defined type with its system data.",
+  writeTool("journal_create", "Create journal", `Create a journal entry with pages. Page content is HTML or plain text; format: "markdown" makes a Markdown page. Pages can have a category (categories lists them first), a caption (image), heading options, video options, or a system-defined type with its system data. Links to pages of this journal: @UUID[page:<page name>#slug]{label}. The result lists every page with its uuid and heading slugs, and warns about broken links and anchors. ${JOURNAL_HELP}`,
     object({
       name: str("Journal name"),
       categories: list(CATEGORY_INPUT, "Categories of the journal, in order"),
@@ -186,11 +247,12 @@ export const WRITE_TOOLS = [
       const categories = (a.categories ?? []).map((c, i) => ({ _id: randomId(), name: c.name, sort: (i + 1) * STEP }));
       const pages = (a.pages ?? []).map((p, i) => ({ _id: randomId(), ...newPage(p, (i + 1) * STEP, categories) }));
       const op = create("JournalEntry", { name: a.name, folder: target.id, pages, ...(categories.length ? { categories } : {}), ...(a.default || a.users ? { ownership: ownership(world, a) } : {}) });
-      return { ops: [...target.ops, op], ...(usesMarkdown([op]) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${op.id}` } };
-    }),
+      const links = journalLinks(world, op.id, null, [op]);
+      return { ops: [...target.ops, op], ...(usesMarkdown([op]) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${op.id}`, ...links, undo: undoCreate(world) } };
+    }, { after: (world, a, value) => storedPages(world, value) }),
 
   writeTool("journal_update", "Edit journal",
-    "Rename a journal; add, edit, remove or reorder its pages and categories. Page text: content (whole), markdown (whole, as Markdown), append, prepend, insert {text, before|after}, find/replace (all: true = every occurrence); Markdown pages (journal_get shows format) are edited as Markdown source, which needs GM tab (it makes the HTML). Page options: type of a new page (system-defined ones with system data), category, caption (image), showTitle/headingLevel, video {controls, loop, autoplay, volume, timestamp, width, height}. Categories: addCategories, editCategories, removeCategories (their pages become uncategorized), categoryOrder. To change a fragment use find/replace on the stored text (journal_get html: true). Removing pages needs GM confirmation.",
+    "Rename a journal; add, edit, remove or reorder its pages and categories. Page text: content (whole), markdown (whole, as Markdown), append, prepend, insert {text, before|after}, find/replace (all: true = every occurrence); Markdown pages (journal_get shows format) are edited as Markdown source, which needs GM tab (it makes the HTML). Page options: type of a new page (system-defined ones with system data), category, caption (image), showTitle/headingLevel, video {controls, loop, autoplay, volume, timestamp, width, height}. Categories: addCategories, editCategories, removeCategories (their pages become uncategorized), categoryOrder. To change a fragment use find/replace on the stored text (journal_get html: true). Removing pages needs GM confirmation. Links to pages of this journal (new ones too): @UUID[page:<page name>#slug]{label}. The result lists the pages with uuids and heading slugs and warns about broken links and anchors. " + JOURNAL_HELP,
     object({
       journal: str("Journal id or name"), name: str("New name"),
       addPages: list(object({ name: str("Page name"), content: str("HTML or plain text (Markdown with format markdown)"), format: { enum: ["html", "markdown"], description: "Text format of a new page (default html)" }, src: str("File path"), ...PAGE_OPTIONS }, ["name"]), "Appended pages"),
@@ -256,8 +318,9 @@ export const WRITE_TOOLS = [
         ...removed.map((id) => remove("JournalEntryPage", id, parent)),
         ...goneCategories.filter((id) => own.some((c) => c._id === id)).map((id) => remove("JournalEntryCategory", id, parent)),
       ];
-      return { ops, ...(usesMarkdown(ops) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${journal._id}` } };
-    }, { destructive: true }),
+      const links = journalLinks(world, journal._id, journal, ops, { touched: touchedPages(ops) });
+      return { ops, ...(usesMarkdown(ops) ? { tab: true } : {}), extra: { uuid: `JournalEntry.${journal._id}`, ...links } };
+    }, { destructive: true, after: (world, a, value) => storedPages(world, value, value?.pagesShown ? new Set(value.pages.map((p) => p.id)) : null) }),
 
   writeTool("journal_move", "Move journal", "Put a journal entry into a sidebar journal folder: folder by name, path (\"A/B\") or id, \"\" = root. createFolder: true creates a missing folder and its missing parents. Only the folder changes; undo with undo.",
     object({ journal: str("Journal id or name"), folder, createFolder, dryRun }, ["journal", "folder"]),
@@ -292,7 +355,7 @@ export const WRITE_TOOLS = [
     (world, a) => {
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
       const op = create("Actor", { name: a.name, type: a.type, folder: target.id, ...(a.img ? { img: a.img } : {}), ...(a.system ? { system: expand(a.system) } : {}), ...owned(world, a) }, null, prototype(a));
-      return { ops: [...target.ops, op, ...(a.items ?? []).map((i) => itemOp(op.id, i))], extra: { uuid: `Actor.${op.id}` } };
+      return { ops: [...target.ops, op, ...(a.items ?? []).map((i) => itemOp(op.id, i))], extra: { uuid: `Actor.${op.id}`, undo: undoCreate(world) } };
     }, { help: (a) => (a.token ? ["prototype_token"] : []) }),
 
   actorUpdate(),
@@ -324,7 +387,7 @@ export const WRITE_TOOLS = [
     (world, a) => {
       const target = folderTarget(world, "Actor", a.folder, a.createFolder);
       const op = create("Actor", { ...(a.name ? { name: a.name } : {}), folder: target.id, ...owned(world, a) }, null, { from: a.from, ...prototype(a) });
-      return { ops: [...target.ops, op], extra: { uuid: `Actor.${op.id}` } };
+      return { ops: [...target.ops, op], extra: { uuid: `Actor.${op.id}`, undo: undoCreate(world) } };
     }, { help: (a) => (a.token ? ["prototype_token"] : []) }),
 
   writeTool("actor_move", "Move actor", "Put an actor into a folder. Needs GM tab.",
@@ -358,7 +421,7 @@ export const WRITE_TOOLS = [
   {
     name: "undo",
     title: "Undo a change",
-    description: "Take back a change made through this server (default: the latest one not yet undone). Undoing a creation deletes, so it needs GM confirmation.",
+    description: "Take back a change made through this server (default: the latest one not yet undone). Undoing a creation deletes what was created: that needs a GM tab and the GM's click in Foundry (the dialog waits 45 s). A document changed again after the change is refused, naming the later change of this server to undo first (or force: true). dryRun says whether the GM will be asked (gamemasterAsked).",
     input: object({ id: str("undoId from a result or from history"), force: { type: "boolean", description: "Overwrite changes made since by somebody else; only when the user says so" }, dryRun }),
     write: true,
     destructive: true,

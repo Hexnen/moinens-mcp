@@ -108,6 +108,16 @@ definiowanych przez system (`type` + `system`) oraz fragmenty tekstu: `insert` (
 `prepend`, `append`, `find`/`replace` (z `all: true` wszystkie wystąpienia). `journal_get` pokazuje
 kategorie, format tekstu (`html` lub `markdown`) i opcje stron.
 
+Bogate dzienniki: `field_help {topic: "journal"}` opisuje linki `@UUID[...]{etykieta}` do dokumentów,
+stron i nagłówków (`#slug`, z regułą slugów Foundry, np. „Żółć: część 2” → `zolc:-czesc-2`), spis treści
+(Foundry buduje go sam z nagłówków), dźwięk (`<audio controls src>` w stronie tekstowej), wideo, ramki
+i to, co jest odrzucane. Link do strony tego samego dziennika, także tworzonej w tym samym wywołaniu:
+`@UUID[page:Nazwa strony#slug]`. Wynik `journal_create`/`journal_update` podaje strony z uuid i slugami
+nagłówków oraz ostrzeżenia (`warnings`) o zepsutych linkach i kotwicach; ostrzeżenia nie blokują zapisu.
+`journal_get` bez `html` pokazuje media jako `[audio: ścieżka]`, `[video: …]`, `[image: …]`, `[iframe: …]`.
+Cofnięcie utworzenia to usunięcie: wymaga karty MG i kliknięcia MG. Jeśli dokument zmieniła potem inna
+zmiana z tego serwera, `undo` odmawia i podaje jej `undoId` (najpierw cofnij ją albo użyj `force: true`).
+
 | | bez karty MG | z otwartą kartą MG |
 |---|---|---|
 | dzienniki: tworzenie, edycja, przenoszenie | tak | tak |
