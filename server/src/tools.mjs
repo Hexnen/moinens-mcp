@@ -369,7 +369,7 @@ export const TOOLS = [
   {
     name: "journal_get",
     title: "Read journal",
-    description: "A journal entry: its page list and the text. Without `page`, pages are returned in order until maxChars is reached (continue with fromPage). With `page`, that page only; continue long pages with offset.",
+    description: "A journal entry: its page list and the text. Without `page`, pages are returned in order until maxChars is reached (continue with fromPage). With `page`, that page only; continue long pages with offset. As plain text, links read label (uuid) and media [audio: path], [video: path], [image: path], [iframe: src]. Rich journals (links, anchors, contents, sound): field_help {topic: \"journal\"}.",
     input: object({ journal: str("Journal id or name"), page: str("Page id or name"), fromPage: { type: "integer", minimum: 0, description: "Page number to start at" }, html: { type: "boolean", description: "Return the stored HTML (needed before editing with find/replace)" }, offset, maxChars }, ["journal"]),
     async run(world, a) {
       const j = resolve(all(world, "JournalEntry"), a.journal, "journal");

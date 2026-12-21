@@ -4,23 +4,47 @@ import { fold } from "../../scripts/match.mjs";
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“" };
 
+/** Entities as text: &amp;, &lt;, &#261;, &#x105; ... */
+export function decodeEntities(text) {
+  return String(text).replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => {
+    if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+    const code = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+  });
+}
+
+/** The value of an attribute in the text of an opening tag ("<img src=... alt=...>"), or undefined. */
+export function attribute(tag, name) {
+  const m = new RegExp(`[\\s/]${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
+  return m ? decodeEntities(m[1] ?? m[2] ?? m[3]) : undefined;
+}
+
+/** Media as a marker in plain text, so that a reader sees what a page plays or shows. */
+function media(kind, tag, inner = "") {
+  const src = attribute(tag, "src") ?? attribute(/<source\b[^>]*>/i.exec(inner)?.[0] ?? "", "src");
+  if (kind === "image") {
+    const alt = attribute(tag, "alt");
+    return src?.startsWith("data:") ? "[image]" : `[image${src ? `: ${src}` : ""}${alt ? ` "${alt}"` : ""}]`;
+  }
+  return `[${kind}${src ? `: ${src}` : ""}]`;
+}
+
 export function htmlToText(html) {
   if (!html) return "";
   return String(html)
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/(<(audio|video)\b[^>]*>)([\s\S]*?)<\/\2\s*>/gi, (_, tag, kind, inner) => `\n${media(kind.toLowerCase(), tag, inner)}\n`)
+    .replace(/<(audio|video|iframe)\b[^>]*>/gi, (tag, kind) => `\n${media(kind.toLowerCase(), tag)}\n`)
+    .replace(/<\/iframe\s*>/gi, "")
     .replace(/<(h[1-6])\b[^>]*>/gi, (_, h) => "\n\n" + "#".repeat(Number(h[1])) + " ")
     .replace(/<li\b[^>]*>/gi, "\n- ")
     .replace(/<(br|hr)\b[^>]*>/gi, "\n")
     .replace(/<\/(p|div|section|article|ul|ol|table|tr|h[1-6]|blockquote|figure)>/gi, "\n")
     .replace(/<\/t[dh]>/gi, " | ")
-    .replace(/<img\b[^>]*?\bsrc="([^"]*)"[^>]*>/gi, (_, src) => (src.startsWith("data:") ? "[image]" : `[image: ${src}]`))
+    .replace(/<img\b[^>]*>/gi, (tag) => media("image", tag))
     .replace(/<\/?[a-zA-Z][^>]*>/g, "")
-    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => {
-      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
-      const code = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-    })
+    .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m) => decodeEntities(m))
     // @UUID[Actor.x]{Bob} -> Bob (Actor.x), so links can be followed with `get`
     .replace(/@UUID\[([^\]]+)\]\{([^}]*)\}/g, "$2 ($1)")
     .replace(/[ \t]+/g, " ")
