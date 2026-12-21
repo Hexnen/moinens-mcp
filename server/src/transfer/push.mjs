@@ -9,6 +9,7 @@ import { upload, exists, makeDirs, pool } from "./remote.mjs";
 import { hydrate, loadLevel, readRecords } from "./leveldb.mjs";
 import { PACK_COLLECTION, SAFE_NAME } from "./pull.mjs";
 import { createRedactor, isSecretSetting } from "../redact.mjs";
+import { scanContent } from "../../../scripts/macro-links.mjs";
 
 /** Foundry lowercases and slugifies a new world's id, so only ids it keeps as they are. */
 const WORLD_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -20,6 +21,26 @@ const ORDER = [
   ["Combat", "combats"], ["FogExploration", "fog"], ["ActiveEffect", "effects"],
 ];
 const major = (v) => Number(String(v ?? "").split(".")[0]);
+
+/** What the world's own content holds of what document writes refuse or confirm (active markup, links that run a
+ *  macro when clicked), as a report: a pushed world is copied as it is, nothing in it is refused. Macros are code. */
+export function contentReport(local) {
+  const entries = [...Object.entries(local.docs).filter(([n]) => !["settings", "users", "macros", "fog"].includes(n)).map(([n, docs]) => [n, docs]),
+    ...local.packs.filter((p) => p.pack.type !== "Macro").map((p) => [`packs/${p.pack.name}`, p.docs])]
+    .flatMap(([where, docs]) => docs.map((d) => ({ type: where, name: d.name ?? d._id, data: d })));
+  const active = [];
+  const links = [];
+  for (const entry of entries) {
+    const found = scanContent([entry]);
+    if (found.active) active.push(`${entry.type}: "${entry.name}" holds ${found.active.what}`);
+    links.push(...found.links.map((l) => `${l.in}: ${l.label ?? l.match}`));
+  }
+  return {
+    contentNotChecked: "the world goes as it is: its documents are not refused or confirmed one by one for active markup or links that run a macro when clicked; what was found is listed here",
+    ...(links.length ? { macroLinksFound: links.length, macroLinks: links.slice(0, 20) } : {}),
+    ...(active.length ? { activeMarkupFound: active.length, activeMarkup: active.slice(0, 20) } : {}),
+  };
+}
 
 async function readLocalWorld(config, id) {
   const dir = join(config.localData, "Data", "worlds", id);
@@ -151,6 +172,7 @@ export async function pushWorld({ config, world: id, dryRun = true }) {
     ...(settingsNotSent.length ? { settingsNotSent, settingsNotSentBecause: "they look like API keys or passwords: enter them on the host by hand" } : {}),
     modulesMissingOnHost: active.filter((m) => !installed.has(m)),
     ...(system.version !== local.manifest.systemVersion ? { systemVersion: `local ${local.manifest.systemVersion}, host ${system.version}` } : {}),
+    ...contentReport(local),
   };
   if (dryRun) return { dryRun: true, nothingWritten: true, ...plan };
   if (!(config.newWorldPassword?.length >= 8)) throw new ToolError('set "newWorldPassword" (at least 8 characters) in the config: it becomes the Gamemaster password of the new world');

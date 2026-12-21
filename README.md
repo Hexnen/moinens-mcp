@@ -130,6 +130,18 @@ tylko, gdy obszar „Makra” jest włączony i makro istnieje; zapis zawsze zat
 sekcję „Linki, które URUCHAMIAJĄ makro po kliknięciu” (etykieta → makro, typ, kto może uruchomić). Kodu tam
 nie ma: to istniejące makro (`macro_get`). Linki, które już były w dokumencie, i `undo` nie pytają ponownie.
 Czat nadal nie wysyła żadnych linków do makr.
+
+Ta sama reguła (i odmowa aktywnego HTML: skryptów, procedur zdarzeń) obejmuje **każde** narzędzie zapisujące
+tekst: opisy efektów, notatki i rysunki na scenie, regiony i ich zachowania, wpisy kompendiów (`pack_update`),
+walki, karty itd. Sprawdza ją jedno miejsce na serwerze (`Writer.run`/`Writer.act`) i jedno w mostku; tam,
+gdzie nie da się porównać z zapisanym dokumentem, każdy link do makra liczy się jako nowy i MG widzi osobne
+okno z sekcją linków. Treść kopiowana **z kompendium do świata** (`adventure_import`, `pack_import`,
+`actor_import`, `actor_items` z `from`) też jest nowa: linki do makr trafiają do sekcji okna (link do makra
+z tej samej przygody działa, bo przygoda zachowuje id), a aktywny HTML blokuje import z nazwą dokumentu.
+Kopie dokumentów świata (`doc_duplicate`, `pack_add`) i `undo` przywracają treść, która już była. Lista
+narzędzi i wyjątków z powodami: `server/src/macro-link-routes.mjs` (test kontraktowy pilnuje, żeby nowe
+narzędzie nie ominęło reguły). `world_push` wysyła świat taki, jaki jest: niczego w nim nie blokuje, ale
+podgląd wypisuje znalezione linki do makr i aktywny HTML.
 Cofnięcie utworzenia to usunięcie: wymaga karty MG i kliknięcia MG. Jeśli dokument zmieniła potem inna
 zmiana z tego serwera, `undo` odmawia i podaje jej `undoId` (najpierw cofnij ją albo użyj `force: true`).
 
@@ -192,7 +204,8 @@ pierwszym uruchomieniu kopii wszyscy użytkownicy mają puste hasła.** Modułó
 Istniejącego nie da się nadpisać, a na hoście nie może działać żaden świat. Domyślnie to tylko
 podgląd (`dryRun`). Użytkownicy i hasła nie są wysyłane, daty i autorzy zmian są nowi. Przez chwilę
 po utworzeniu nowy MG ma puste hasło; serwer ustawia je od razu, a jeśli mu się nie uda, każe
-zatrzymać świat.
+zatrzymać świat. Treść idzie bez zmian: zapis po dokumencie nie jest tu sprawdzany ani potwierdzany, ale
+podgląd i wynik wypisują znalezione linki uruchamiające makro (`macroLinks`) i aktywny HTML (`activeMarkup`).
 
 Magazyn kluczy API modułu moinens-ai-gen nigdy nie jest przenoszony. `world_push` nie wysyła też
 ustawień, które z nazwy lub wartości wyglądają na klucz API albo hasło: ich nazwy są w wyniku
