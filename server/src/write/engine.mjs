@@ -5,7 +5,7 @@ import { applyOps, diff, differences, rootKey, rootOf, same, undoOps, randomId }
 import { isSecretSetting } from "../redact.mjs";
 import { ownershipByName } from "../tools.mjs";
 import { prune } from "../text.mjs";
-import { externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
+import { activeMarkup, externalAddresses, isBulk, playersSee } from "../../../scripts/guard.mjs";
 import { whyNoEdits, freshState, readableSettings } from "../access.mjs";
 
 export class WriteError extends Error {}
@@ -57,6 +57,31 @@ const NO_TAB = "no Gamemaster browser tab with the Moinens MCP Bridge module ans
  *  Shared with permissions.mjs, so that what is checked is what gets undone. */
 export const undoEntry = (entries, id) => (id ? entries.find((e) => e.id === id)
   : entries.find((e) => !e.undone && !e.undoes && (e.config || e.targets.length || e.custom?.undo)));
+
+/** The refusal of an undo whose documents were changed since. Each conflict names the later change made through
+ *  this server that touched it (undo that one first), or says that it was changed outside this server.
+ *  `conflicts`: [{text, ref}]; `touches(laterEntry, ref)`. */
+export function undoConflict(entries, entry, conflicts, touches) {
+  const at = entries.findIndex((e) => e.id === entry.id);
+  const later = (at < 0 ? [] : entries.slice(0, at)).filter((e) => !e.undone && !e.undoes);
+  const own = [];
+  const other = [];
+  for (const c of conflicts) {
+    const by = later.find((e) => touches(e, c.ref));
+    if (by) own.push(`${c.text}: by a later change made through this server, undoId ${by.id} (${by.tool}${by.title ? ` ${by.title}` : ""}, ${String(by.time ?? "").slice(11, 19)} UTC)`);
+    else other.push(c.text);
+  }
+  const ids = [...new Set(own.map((t) => / undoId (\S+) /.exec(t)[1]))];
+  return [
+    `not undone (${entry.id}):`,
+    ...own.map((t) => `- ${t}`),
+    ...(other.length ? [`- somebody changed it since, outside this server (in Foundry or another program): ${other.join("; ")}`] : []),
+    ids.length ? `Undo ${ids.map((id) => `"${id}"`).join(", then ")} first (undo {id}), or pass force: true to overwrite.` : "Pass force: true to overwrite.",
+  ].join("\n");
+}
+
+const targetsRef = (e, ref) => (e.targets ?? []).some((t) => `${t.type}.${t.id}` === ref);
+const settingRef = (e, ref) => (e.config?.changes ?? []).some((c) => `${c.module}.${c.key}` === ref);
 
 export class Writer {
   #queue = Promise.resolve();
@@ -221,7 +246,7 @@ export class Writer {
     const id = this.history.newId();
     const confirmMs = this.config.confirmSeconds * 1000;
     const request = { ...data, requestId: id, ...(confirm ? { confirmMs } : {}) };
-    if (data.dryRun) return { dryRun: true, nothingWritten: true, ...(await this.#bridge(gm, request)) };
+    if (data.dryRun) return { dryRun: true, nothingWritten: true, gamemasterAsked: !!confirm, ...(await this.#bridge(gm, request)) };
     const entry = { id, time: new Date().toISOString(), tool, title, status: "pending", targets: [], ...(undoes ? { undoes } : {}) };
     this.history.save(this.scope, entry);
     let answer;
@@ -262,7 +287,7 @@ export class Writer {
     }
     if (expect && !force) {
       const moved = plan.changes.filter((c) => !same(c.before, expect.get(`${c.module}.${c.key}`))).map((c) => `${c.module}.${c.key}`);
-      if (moved.length) throw new WriteError(`not undone, somebody changed it since: ${moved.join(", ")}. Pass force: true to overwrite.`);
+      if (moved.length) throw new WriteError(undoConflict(this.history.list(this.scope), { id: undoes }, moved.map((m) => ({ text: `${m} was changed since`, ref: m })), settingRef));
     }
     const summary = {
       changes: plan.changes, enabled: plan.enabled, disabled: plan.disabled,
@@ -328,6 +353,11 @@ export class Writer {
   async #run({ tool, title, ops, dryRun = false, extra = {}, undoes, confirm = false, watch = false, tab = false }) {
     await this.assertAllowed();
     if (!ops.length) throw new WriteError("nothing to change");
+    // the bridge refuses active markup (checkOp); journals are written without it, so the same rule is applied here
+    for (const op of ops) {
+      const active = op.action !== "delete" && !op.restore && activeMarkup(op.data);
+      if (active) throw new WriteError(`${op.type}: the data holds ${active}: scripts and event handlers are not written into documents (plain HTML such as <p>, <a href="path">, <img src="path">, <audio>, <video>, <iframe src> is fine)`);
+    }
     // macros are code: only the macro_* requests of the bridge write them, each shown to the Gamemaster
     if (ops.some((op) => rootOf(op).type === "Macro" || op.type === "Macro")) throw new WriteError("macros are only written with macro_create, macro_update and macro_delete");
     const refs = [...new Map(ops.map((op) => [rootKey(rootOf(op)), rootOf(op)])).values()];
@@ -503,7 +533,9 @@ export class Writer {
     // a change that never reported back (crash, timeout): what it asked for counts as its result
     const targets = entry.targets.map((t) => ("after" in t ? t : { ...t, after: t.expected }));
     const { ops, conflicts } = undoOps(targets, current);
-    if (conflicts.length && !force) throw new WriteError(`not undone, somebody changed it since: ${conflicts.join("; ")}. Pass force: true to overwrite.`);
+    if (conflicts.length && !force) {
+      throw new WriteError(undoConflict(entries, entry, conflicts.map((text) => ({ text, ref: /^[A-Za-z]+\.[^.\s]+/.exec(text)?.[0] })), targetsRef));
+    }
     if (!ops.length) {
       if (!dryRun) this.#markUndone(entry); // or it stays "the latest" forever
       return { ok: true, note: `nothing to undo for ${entry.id}, ${conflicts.length ? `left as it is: ${conflicts.join("; ")}` : "the documents already look as before"}` };
