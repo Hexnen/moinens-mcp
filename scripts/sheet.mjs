@@ -7,6 +7,7 @@
 // and submitted as a click would. Macros attached to an automation (postExecution) are never run.
 import * as view from "./dialog-view.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
+import { SHEET_SYSTEM } from "./areas.mjs";
 import { fold, matchDocs, uuidTail } from "./match.mjs";
 import { sheetInfo, vitals } from "./sheet-info.mjs";
 import { t, list, ID, confirmPlanned } from "./util.mjs";
@@ -14,7 +15,7 @@ import { t, list, ID, confirmPlanned } from "./util.mjs";
 export const reads = {};
 export const writes = {};
 
-const SYSTEM = "invincible";
+const SYSTEM = SHEET_SYSTEM;
 const ROLLS = ["rollAttack", "rollAttackWithActor", "rollAttribute", "useGear"];
 const MODS = { rollAttack: ["modifyRollAttack", "modifyUsePower"], rollAttackWithActor: ["modifyRollAttack", "modifyUsePower"], rollAttribute: ["modifyUsePower"], usePower: ["modifyUsePower"] };
 const SLUGFEST = { slugfest: "slugfest", "slugfest-wreck": "slugfestWreckZone", charge: "charge", "charge-wreck": "chargeWreckZone", grapple: "grapple" };

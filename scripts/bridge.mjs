@@ -448,7 +448,7 @@ export function createBridge(page) {
       return { version: game.modules.get(ID).version, features: 1, allowEdits: game.settings.get(ID, "allowEdits"), gm: game.user.name };
     }
     if (data?.kind === "schema") return describe(data.type, data.subtype);
-    if (data?.kind === "settings") return listSettings(data);
+    if (data?.kind === "settings") return listSettings(data, (module) => admin.moduleAllowed(module, "read"));
     const read = extension("reads", data?.kind);
     if (read) return read(data, context(data, user, deadline));
     const extra = extension("writes", data?.kind);

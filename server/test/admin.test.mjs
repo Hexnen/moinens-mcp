@@ -163,6 +163,72 @@ test("reads: default on, enforced for bridge requests and dry runs", async () =>
   await assert.rejects(call({ kind: "console_read" }), /console/);
 });
 
+test("module options: the bridge refuses what the table switches off", async () => {
+  let ran = 0;
+  const call = guarded(async () => ++ran);
+  settings.moduleAccess = { dice: { read: true, edit: false }, secret: { read: false, edit: false } };
+  const configure = (extra) => ({ kind: "configure", requestId: "r", changes: [], modules: {}, ...extra });
+  await assert.rejects(call(configure({ changes: [{ module: "dice", key: "k", value: 1 }] })), /switched off changing the options of module: dice/);
+  await assert.rejects(call(configure({ modules: { disable: ["dice"] } })), /changing the options of module: dice/);
+  await assert.rejects(call(configure({ modules: { enable: ["secret"] }, dryRun: true })), /reading the options of module: secret/);
+  await assert.rejects(call({ kind: "settings", module: "secret" }), /reading the options of module: secret/);
+  assert.equal(ran, 0);
+  await call(configure({ changes: [{ module: "dice", key: "k", value: 1 }], dryRun: true }));
+  await call(configure({ changes: [{ module: "other", key: "k", value: 1 }] }));
+  await call({ kind: "settings", module: "dice" });
+  await call({ kind: "settings" });
+  assert.equal(ran, 4);
+  assert.equal(admin.readLog().filter((e) => e.status === "refused").length, 4);
+  // the area comes first: its own boxes cannot open a module the area closes
+  settings.areas = { settings: false };
+  settings.moduleAccess = { other: { read: true, edit: true } };
+  await assert.rejects(call(configure({ changes: [{ module: "other", key: "k", value: 1 }] })), /area: settings/);
+  // nothing stored: as before the table existed
+  settings.areas = {};
+  delete settings.moduleAccess;
+  assert.equal(admin.moduleAllowed("anything", "edit"), true);
+});
+
+test("module options: settings lists leave out what may not be read", async () => {
+  const { listSettings } = await import("../../scripts/settings.mjs");
+  game.settings.settings = new Map([["a.x", { namespace: "a", key: "x" }], ["b.y", { namespace: "b", key: "y" }], ["b.z", { namespace: "b", key: "z" }]]);
+  game.keybindings = { actions: new Map([["a.go", { name: "Go" }], ["b.stop", { name: "Stop" }]]) };
+  const readable = (m) => m !== "b";
+  assert.deepEqual(listSettings({}, readable), { modules: { a: 1 } });
+  assert.deepEqual(listSettings({}), { modules: { a: 1, b: 2 } });
+  assert.deepEqual(listSettings({ keybindings: true }, readable).keybindings.map((k) => k.id), ["a.go"]);
+});
+
+test("module options: the table in the window, its boxes and presets", async () => {
+  admin.registerAdmin();
+  game.system = { id: "sys", title: "System" };
+  const mods = [{ id: "dice", title: "Dice", active: true }, { id: "moinens-mcp", title: "Bridge", active: true }, { id: "old", title: "Old", active: false }];
+  game.modules = { get: () => ({ version: "9.9.9" }), values: () => mods.values() };
+  const html = () => admin.windowHTML();
+  const preset = () => /<select data-mpreset>.*?<option value="(\w+)" selected/s.exec(html())[1];
+  assert.deepEqual(admin.moduleRows().map((r) => r.id), ["core", "sys", "moinens-mcp", "dice", "old"]);
+  assert.match(html(), /data-mread="dice"/);
+  assert.doesNotMatch(html(), /data-medit="moinens-mcp"/, "the bridge's own settings are never editable");
+  assert.match(html(), /Old<\/strong> <span class="hint">old \(MOINENSMCP\.Admin\.ModuleInactive\)/);
+  assert.equal(preset(), "all");
+  await admin.setModule("dice", "edit", false);
+  assert.deepEqual(settings.moduleAccess, { dice: { read: true, edit: false } });
+  assert.equal(preset(), "custom");
+  await admin.setModule("nonsense", "edit", false);
+  await admin.setModule("moinens-mcp", "edit", false);
+  await admin.setModule("dice", "teleport", true);
+  assert.deepEqual(Object.keys(settings.moduleAccess), ["dice"]);
+  await admin.applyModulePreset("readonly");
+  assert.deepEqual(settings.moduleAccess, { "*": { read: true, edit: false } });
+  assert.equal(preset(), "readonly");
+  await admin.applyModulePreset("nonsense");
+  assert.equal(preset(), "readonly");
+  // the area switched off: the module boxes cannot be used
+  settings.areas = { settings: false };
+  assert.match(html(), /data-medit="dice"[^>]*disabled/);
+  assert.equal(admin.reads.admin_status().moduleAccess["*"].edit, false);
+});
+
 test("presets: applied, recognised, custom otherwise; the stop stays", async () => {
   admin.registerAdmin();
   const selected = () => /<option value="(\w+)" selected/.exec(admin.windowHTML())[1];

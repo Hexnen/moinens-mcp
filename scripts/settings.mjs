@@ -65,10 +65,11 @@ const describeOrNot = (s) => {
   try { return describe(s); } catch (e) { return { module: s.namespace, key: s.key, unreadable: String(e.message ?? e) }; }
 };
 
-/** Without a module or search text: how many settings each module has (with `all`: every setting). */
-export function listSettings({ module, search, offset = 0, limit = 60, all: everything = false, keybindings = false } = {}) {
-  if (keybindings) return { keybindings: keybindingList() };
-  const all = [...game.settings.settings.values()];
+/** Without a module or search text: how many settings each module has (with `all`: every setting).
+ *  `readable(namespace)`: modules whose options the Gamemaster lets be read; the others are left out. */
+export function listSettings({ module, search, offset = 0, limit = 60, all: everything = false, keybindings = false } = {}, readable = () => true) {
+  if (keybindings) return { keybindings: keybindingList().filter((k) => readable(String(k.id).split(".")[0])) };
+  const all = [...game.settings.settings.values()].filter((s) => readable(s.namespace));
   if (!module && !search && !everything) {
     const counts = {};
     for (const s of all) counts[s.namespace] = (counts[s.namespace] ?? 0) + 1;

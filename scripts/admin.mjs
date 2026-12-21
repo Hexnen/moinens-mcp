@@ -2,7 +2,11 @@
 // Nothing here can be changed through MCP: settings.mjs refuses every setting of this module, and the log
 // lives in this browser's localStorage, outside Foundry's settings.
 import { isAllowed, gmAccounts } from "./guard.mjs";
-import { AREAS, EDIT_AREAS, OPT_IN, PRESETS, areaOfType, editStates, readStates as readsFrom, presetStates, presetOf } from "./areas.mjs";
+import {
+  AREAS, EDIT_AREAS, OPT_IN, PRESETS, areaOfType, editStates, readStates as readsFrom, presetStates, presetOf,
+  MODULE_PRESETS, moduleState, modulePresetOf, withModuleBox,
+} from "./areas.mjs";
+import { collect as collectActions } from "./actions.mjs";
 import { ID } from "./util.mjs";
 
 export { AREAS };
@@ -18,6 +22,27 @@ export const readStates = () => readsFrom(game.settings.get(ID, "reads"), game.s
 
 // outside a running Foundry nothing is allowed
 export const readAllowed = (area) => !!globalThis.game && readStates()[area] === true;
+
+/** May the options of this module (its settings, switching it) be read ("read") or changed ("edit")? */
+export const moduleAllowed = (id, what) => !!globalThis.game
+  && moduleState(game.settings.get(ID, "moduleAccess"), id, readStates(), areaStates())[what] === true;
+
+/** The modules a settings request reads or changes. */
+const modulesOf = (data) => {
+  if (data?.kind === "settings") return data.module === undefined ? [] : [data.module];
+  if (data?.kind !== "configure") return [];
+  const changes = Array.isArray(data.changes) ? data.changes.map((c) => c?.module) : [];
+  const switched = ["enable", "disable"].flatMap((k) => (Array.isArray(data.modules?.[k]) ? data.modules[k] : []));
+  // anything but text is refused by planConfiguration with its own message
+  return [...new Set([...changes, ...switched].filter((id) => typeof id === "string"))];
+};
+
+function assertModules(data, what) {
+  const off = modulesOf(data).filter((id) => !moduleAllowed(id, what));
+  if (off.length) {
+    throw new Refusal(`the Gamemaster has switched off ${what === "edit" ? "changing" : "reading"} the options of module: ${off.join(", ")} (Moinens MCP Bridge window in the module settings)`);
+  }
+}
 
 /** For a write that also touches an area its request kind does not belong to. */
 export function assertArea(area) {
@@ -72,7 +97,7 @@ export function assertReadable(data) {
   const states = readStates();
   const areas = readAreasOf(data);
   const off = (areas ?? AREAS).filter((a) => !states[a]);
-  if (!off.length) return;
+  if (!off.length) return assertModules(data, "read");
   throw new Refusal(areas
     ? `the Gamemaster has switched off reading in this area: ${off.join(", ")} (Moinens MCP Bridge window in the module settings)`
     : `unknown kind of request, refused while reading is limited (${off.join(", ")})`);
@@ -88,7 +113,7 @@ export function assertAllowed(data) {
   const areas = areasOf(data);
   // an unknown kind cannot be code (macro requests are all named macro_*), so the opt-in areas do not block it
   const off = (areas ?? EDIT_AREAS.filter((a) => !OPT_IN.includes(a))).filter((a) => !states[a]);
-  if (!off.length) return;
+  if (!off.length) return assertModules(data, "edit");
   throw new Refusal(areas
     ? `the Gamemaster has switched off changes in this area: ${off.join(", ")} (Moinens MCP Bridge window in the module settings)`
     : `unknown kind of change, refused while any area is switched off (${off.join(", ")})`);
@@ -194,8 +219,15 @@ export const reads = {
     allowEdits: !!game.settings.get(ID, "allowEdits"),
     areas: areaStates(),
     reads: readStates(),
+    moduleAccess: game.settings.get(ID, "moduleAccess") ?? {},
+    ...(readAllowed("actions") ? { actionModules: actionModules() } : {}),
   }),
 };
+
+/** Ids of the enabled modules that offer actions (null when the registry cannot be read). */
+function actionModules() {
+  try { return [...new Set([...collectActions().actions.values()].map((a) => a.module))].sort(); } catch { return null; }
+}
 export const writes = {};
 
 /* ---------- the window ---------- */
@@ -238,11 +270,46 @@ ${on
 <p class="hint" style="margin:0">${esc(t(`Preset.${preset}.About`))}</p>
 <table style="margin:0;flex:none"><thead><tr><th style="text-align:left">${esc(t("Areas"))}</th><th>${esc(t("Read"))}</th><th>${esc(t("Edit"))}</th></tr></thead><tbody>${areas}</tbody></table>
 <p class="hint" style="margin:0">${esc(t("AreasHint"))}</p>
+${modulesHTML(reads, edits)}
 <fieldset style="flex:none;min-width:0;overflow-x:auto"><legend>${esc(t("Log"))}</legend>
 <div style="max-height:14em;overflow:auto">${rows.length
     ? `<table><thead><tr>${["Time", "Account", "Kind", "Outcome", "What"].map((h) => `<th>${esc(t(h))}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`
     : `<p class="hint">${esc(t("Empty"))}</p>`}</div>
 ${button("clearLog", t("Clear"), "fa-trash")}</fieldset></div>`;
+}
+
+/** Every module whose options the table covers: Foundry itself, the system, then the installed modules by title. */
+export function moduleRows() {
+  const installed = [...(game.modules?.values?.() ?? [])]
+    .map((m) => ({ id: m.id, title: m.title ?? m.id, active: !!m.active }))
+    .sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  return [
+    { id: "core", title: "Foundry VTT", active: true },
+    ...(game.system?.id ? [{ id: game.system.id, title: game.system.title ?? game.system.id, active: true }] : []),
+    ...installed,
+  ];
+}
+
+/** The table of module options: one row per module, Read and Edit, with its own preset. */
+function modulesHTML(reads, edits) {
+  const esc = foundry.utils.escapeHTML;
+  const stored = game.settings.get(ID, "moduleAccess");
+  const preset = modulePresetOf(stored);
+  const options = [...Object.keys(MODULE_PRESETS), ...(preset === "custom" ? ["custom"] : [])]
+    .map((id) => `<option value="${id}"${id === preset ? " selected" : ""}${id === "custom" ? " disabled" : ""}>${esc(t(`ModulePreset.${id}`))}</option>`).join("");
+  const cell = "text-align:center;vertical-align:middle;width:5.5em";
+  const box = (kind, row, column, checked, usable) => `<input type="checkbox" data-${kind}="${esc(row.id)}" aria-label="${esc(`${row.title}: ${t(column)}`)}"${checked ? " checked" : ""}${usable ? "" : " disabled"}>`;
+  const rows = moduleRows().map((row) => {
+    const state = moduleState(stored, row.id, reads, edits);
+    // the bridge's own settings are never changed from outside (settings.mjs)
+    const edit = row.id === ID ? "&mdash;" : box("medit", row, "Edit", state.edit, edits.settings === true);
+    return `<tr><td><strong>${esc(row.title)}</strong> <span class="hint">${esc(row.id)}${row.active ? "" : ` (${esc(t("ModuleInactive"))})`}</span></td>
+<td style="${cell}">${box("mread", row, "Read", state.read, reads.settings === true)}</td><td style="${cell}">${edit}</td></tr>`;
+  }).join("");
+  return `<fieldset style="flex:none;min-width:0"><legend>${esc(t("Modules"))}</legend>
+<div class="form-group"><label>${esc(t("PresetLabel"))}</label><div class="form-fields"><select data-mpreset>${options}</select></div></div>
+<div style="max-height:16em;overflow:auto"><table style="margin:0"><thead><tr><th style="text-align:left">${esc(t("Module"))}</th><th>${esc(t("Read"))}</th><th>${esc(t("Edit"))}</th></tr></thead><tbody>${rows}</tbody></table></div>
+<p class="hint" style="margin:0">${esc(t("ModulesHint"))}</p></fieldset>`;
 }
 
 /** Only a Gamemaster's click reaches this. */
@@ -276,6 +343,16 @@ export const setRead = (area, on) => (AREAS.includes(area)
     if (!on && EDIT_AREAS.includes(area)) await save("areas", { ...areaStates(), [area]: false });
     await save("reads", reads);
   })
+  : undefined);
+
+/** One box of the module table; only modules the table shows. */
+export const setModule = (id, column, on) => (["read", "edit"].includes(column) && moduleRows().some((r) => r.id === id) && !(id === ID && column === "edit")
+  ? queued(() => save("moduleAccess", withModuleBox(game.settings.get(ID, "moduleAccess"), id, column, on)))
+  : undefined);
+
+/** A preset of the module table: every module's own boxes are dropped. */
+export const applyModulePreset = (id) => (Object.hasOwn(MODULE_PRESETS, id)
+  ? queued(() => save("moduleAccess", structuredClone(MODULE_PRESETS[id])))
   : undefined);
 
 /** The boxes only: the emergency stop stays as it is. */
@@ -325,12 +402,19 @@ function windowClass() {
       }
       const preset = this.element.querySelector("select[data-preset]");
       preset?.addEventListener("change", () => applyPreset(preset.value));
+      for (const column of ["read", "edit"]) {
+        for (const box of this.element.querySelectorAll(`input[data-m${column}]`)) {
+          box.addEventListener("change", () => setModule(box.dataset[`m${column}`], column, box.checked));
+        }
+      }
+      const modules = this.element.querySelector("select[data-mpreset]");
+      modules?.addEventListener("change", () => applyModulePreset(modules.value));
     }
   };
 }
 
 export function registerAdmin() {
-  for (const key of ["areas", "reads"]) {
+  for (const key of ["areas", "reads", "moduleAccess"]) {
     game.settings.register(ID, key, { scope: "world", config: false, type: Object, default: {}, onChange: refresh });
   }
   game.settings.registerMenu(ID, "control", {
