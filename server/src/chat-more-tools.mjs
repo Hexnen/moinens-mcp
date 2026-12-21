@@ -95,5 +95,5 @@ export const CHAT_MORE_TOOLS = [
       limit: { type: "integer", minimum: 1, maximum: MAX_EXPORT, description: "The newest this many messages (default 5000)" },
       overwrite: { type: "boolean", description: "Replace an existing file" }, dryRun,
     }),
-    (world, a) => exportChat(world, a), { write: true }),
+    (world, a) => exportChat(world, a), { write: true, local: true }),
 ];

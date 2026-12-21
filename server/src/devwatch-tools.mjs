@@ -333,7 +333,7 @@ export const DEVWATCH_TOOLS = [
       if (!exists && list.filter((s) => !s.auto).length >= MANUAL_MAX) throw new ToolError(`already ${MANUAL_MAX} snapshots; delete old files in ${folder(world)}`);
       const saved = save(world, name, await current(world), false);
       return { saved: header(saved), ...(saved.settings ? {} : { warning: `saved without settings and keybindings: ${saved.settingsNote}` }) };
-    }, { write: true }),
+    }, { write: true, local: true }),
   tool("devwatch_list", "List snapshots", "Saved environment snapshots of this world, newest first. A snapshot is also taken automatically when a devwatch tool notices changed versions.",
     object({ offset, limit }),
     async (world, a) => {

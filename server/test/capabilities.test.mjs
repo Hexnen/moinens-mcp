@@ -83,8 +83,12 @@ test("the emergency stop and read-only connections take every change off the lis
   const h = await setup();
   set(h, "allowEdits", false);
   const now = names(h);
-  const writes = ALL_TOOLS.filter((t) => t.write && !t.offline).map((t) => t.name);
+  const writes = ALL_TOOLS.filter((t) => t.write && !t.offline && !t.local).map((t) => t.name);
   assert.deepEqual(writes.filter((n) => now.has(n)), ["undo"]);
+  // copies, exports and snapshots on this PC change nothing in the world: the emergency stop leaves them
+  const local = ALL_TOOLS.filter((t) => t.local).map((t) => t.name).sort();
+  assert.deepEqual(local, ["chat_export", "devwatch_snapshot", "files_download", "world_pull"]);
+  assert.ok(local.every((n) => now.has(n)));
   assert.ok(now.has("actor_get") && now.has("world_push"), "reads stay; world_push never passes the area check");
   const ro = await setup({ readOnly: true });
   assert.ok(!names(ro).has("journal_update"));

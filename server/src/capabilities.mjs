@@ -49,7 +49,8 @@ function hiddenBecause(tool, world, state, env) {
   if (unread.length) return `reading is switched off: ${unread.join(", ")}`;
   for (const [pattern, why] of NEEDS) if (pattern.test(tool.name) && why(env)) return why(env);
   if (MODULE_TOOLS[tool.name] && !anyModule(world, state, MODULE_TOOLS[tool.name])) return "the options of every module are switched off";
-  if (!tool.write) return null;
+  // "local" writes only write on this PC (a copy, an export, a snapshot): only reading is checked for them
+  if (!tool.write || tool.local) return null;
   if (env.noEdits) return env.noEdits;
   // a tool that changes several areas is listed while one of them may be changed (the call is checked anyway)
   const changes = EDITS[tool.name] ?? (Array.isArray(spec) ? spec : EDIT_AREAS);
