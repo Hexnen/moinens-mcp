@@ -597,3 +597,9 @@ test("world_push plan: macro links and active markup of the world are listed, no
   assert.deepEqual(report.activeMarkup, ['journal: "Bad" holds an event handler attribute']);
   assert.equal(contentReport({ docs: { journal: [] }, packs: [] }).macroLinks, undefined);
 });
+
+test("world_push plan: a document with active markup still has its macro links listed", () => {
+  const report = contentReport({ docs: { settings: [], users: [], journal: [{ name: "Both", pages: [{ text: { content: `<p>${LINK}</p><iframe srcdoc="x"></iframe>` } }] }] }, packs: [] });
+  assert.deepEqual(report.macroLinks, ['journal "Both": ▶ Alarm']);
+  assert.equal(report.activeMarkupFound, 1);
+});

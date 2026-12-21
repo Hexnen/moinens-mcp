@@ -9,7 +9,7 @@ import { upload, exists, makeDirs, pool } from "./remote.mjs";
 import { hydrate, loadLevel, readRecords } from "./leveldb.mjs";
 import { PACK_COLLECTION, SAFE_NAME } from "./pull.mjs";
 import { createRedactor, isSecretSetting } from "../redact.mjs";
-import { scanContent } from "../../../scripts/macro-links.mjs";
+import { allText, macroLinks, scanContent } from "../../../scripts/macro-links.mjs";
 
 /** Foundry lowercases and slugifies a new world's id, so only ids it keeps as they are. */
 const WORLD_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -33,7 +33,9 @@ export function contentReport(local) {
   for (const entry of entries) {
     const found = scanContent([entry]);
     if (found.active) active.push(`${entry.type}: "${entry.name}" holds ${found.active.what}`);
-    links.push(...found.links.map((l) => `${l.in}: ${l.label ?? l.match}`));
+    // scanContent stops at active markup; the report still lists the links of that document
+    const found2 = found.active ? macroLinks(allText(entry.data)).filter((l) => !l.unknownPack).map((l) => ({ ...l, in: `${entry.type} "${entry.name}"` })) : found.links;
+    links.push(...found2.map((l) => `${l.in}: ${l.label ?? l.match}`));
   }
   return {
     contentNotChecked: "the world goes as it is: its documents are not refused or confirmed one by one for active markup or links that run a macro when clicked; what was found is listed here",
