@@ -11,6 +11,14 @@ Składa się z dwóch części:
 
 Protokół, którym serwer rozmawia z Foundry, jest wewnętrzny. Nowa wersja Foundry może go zepsuć.
 
+## Co nowego (0.12.3)
+
+- Naprawa: trzy narzędzia (`journal_update`, `actor_items`, `doc_update`) miały w schemacie pusty opis, przez co prawdziwy klient SDK odrzucał całą listę narzędzi; nowy test sprawdza wszystkie schematy klientem.
+- `pack_update` z linkiem do makra pokazuje jedno okno zatwierdzania.
+- Naprawa: ukryte kompendium nie jest już opisywane jako widoczne dla graczy.
+- `world_push`: raport wypisuje linki do makr także w dokumentach z aktywnym HTML; po pushu znikają puste, zdublowane foldery kompendiów na hoście.
+- Testy roli konta mostu (Player, Trusted, Assistant, Gamemaster); sprawdzone na żywo.
+
 ## Co nowego (0.12.2)
 
 - Linki do makr i aktywny HTML: jedna kontrola dla wszystkich zapisów (efekty, notatki i rysunki scen, regiony, tokeny, paczki, importy z kompendiów i przygód); `world_push` raportuje, co zawiera.
