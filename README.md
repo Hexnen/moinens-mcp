@@ -11,6 +11,13 @@ Składa się z dwóch części:
 
 Protokół, którym serwer rozmawia z Foundry, jest wewnętrzny. Nowa wersja Foundry może go zepsuć.
 
+## Co nowego (0.12.1)
+
+- Dzienniki: `field_help {topic: "journal"}`, id stron i slugi nagłówków w wynikach, ostrzeżenia o zepsutych linkach i kotwicach, media w odczycie tekstowym.
+- Przyciski makr w dziennikach (`@UUID[macro:nazwa]{etykieta}`): tylko przy włączonym obszarze makr, zawsze z potwierdzeniem MG i osobną sekcją w oknie.
+- Naprawa: zapisy dzienników bez karty MG omijały filtr aktywnego HTML; teraz obowiązuje zawsze.
+- Cofanie nazywa własną późniejszą zmianę zamiast „somebody”.
+
 ## Co nowego (0.12.0)
 
 - `status` zaczyna od mapy możliwości (obszary: odczyt, edycja, wyłączone), a lista narzędzi dopasowuje się do okna mostka.
