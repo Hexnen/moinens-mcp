@@ -58,7 +58,9 @@ function writable(id, { content = true } = {}) {
   return pack;
 }
 
-const seenByPlayers = (ownership) => ["PLAYER", "TRUSTED"].some((role) => ownership?.[role] && ownership[role] !== "NONE");
+// "INHERIT" is below NONE in Foundry (getUserLevel takes the highest level of the user's roles): a trusted
+// player with TRUSTED: "INHERIT" gets PLAYER's level, so INHERIT alone never shows the compendium
+const seenByPlayers = (ownership) => ["PLAYER", "TRUSTED"].some((role) => ["LIMITED", "OBSERVER", "OWNER"].includes(ownership?.[role]));
 const visibleToPlayers = (pack) => seenByPlayers(pack.ownership);
 
 async function loadEntries(pack, ids, { missing = "throw" } = {}) {

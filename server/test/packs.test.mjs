@@ -281,6 +281,22 @@ run("adding where players look, or into a locked pack, asks; the lock comes back
   assert.match(rows, /Players can see/);
 });
 
+run("INHERIT is not seen by players: a hidden, unlocked pack is changed without asking", async () => {
+  const t = await make();
+  const pack = t.mine();
+  // what Foundry stores for a compendium created hidden (and its default for a new one: both INHERIT)
+  for (const ownership of [{ GAMEMASTER: "OWNER", ASSISTANT: "OWNER", TRUSTED: "INHERIT", PLAYER: "NONE" }, { GAMEMASTER: "OWNER", ASSISTANT: "OWNER", TRUSTED: "INHERIT", PLAYER: "INHERIT" }]) {
+    pack.config.ownership = ownership;
+    const dry = await t.call("pack_add", { pack: "world.mine", documents: [`Item.${ITEM}`], dryRun: true });
+    assert.equal(dry.gamemasterAsked, false, JSON.stringify(dry));
+  }
+  assert.ok((await t.call("pack_add", { pack: "world.mine", documents: [`Item.${ITEM}`] })).ok);
+  assert.equal(t.state.dialogs.length, 0);
+  pack.config.ownership = { GAMEMASTER: "OWNER", ASSISTANT: "OWNER", TRUSTED: "LIMITED", PLAYER: "INHERIT" };
+  assert.ok((await t.call("pack_add", { pack: "world.mine", documents: [`Item.${ITEM}`] })).ok);
+  assert.match(t.state.dialogs.at(-1).rows.join(""), /Players can see/);
+});
+
 run("delete entries: full list in the dialog, locked again, undo brings them back with their ids", async () => {
   const t = await make({ lang: "pl" });
   const pack = t.mine();
