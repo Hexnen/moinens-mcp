@@ -110,6 +110,11 @@ wymagają otwartej karty MG. `actions_run` wymaga włączonych zmian i obszaru �
 w oknie mostka; wyłącznik awaryjny blokuje je od razu. Wywołania trafiają do dziennika mostka (nazwa
 akcji, bez parametrów).
 
+Gdy karta MG odpowie (`status` albo `bridge_status`), że żaden włączony moduł nie oferuje akcji,
+narzędzia `actions_*` znikają z listy narzędzi Claude. Po przełączeniu modułów wracają na listę,
+dopóki karta MG nie odpowie znowu. `status` pokazuje w `capabilities.actionModules`, które
+moduły oferują akcje.
+
 ## Zasady dla autorów
 
 - Nie przyjmuj i nie zwracaj kluczy, haseł ani tokenów.

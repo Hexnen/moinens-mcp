@@ -178,6 +178,12 @@ Klucze i hasła są w odczycie zasłonięte i nie da się ich zmieniać. Nie mo�
 samego mostka ani uprawnień graczy. Ustawienia „dla tej przeglądarki” to te z karty MG, która
 odpowiada serwerowi.
 
+Odczyt i edycję opcji można ograniczyć **dla każdego modułu osobno** (tabela „Opcje poszczególnych
+modułów” w panelu mostka, patrz niżej). Moduł bez odczytu znika z `settings_list` (także z liczników
+i skrótów klawiszowych), a `settings_set` i `modules_set` odmawiają zmiany modułu bez edycji; podgląd
+(`dryRun`) wymaga odczytu. Okno zatwierdzania MG zostaje, tak samo jak zakaz zmiany ustawień mostka
+i uprawnień graczy.
+
 ## Sceny, czat i walka
 
 - **Sceny:** `scene_list`, `scene_get` (bez karty MG), `scene_set`, `scene_activate`. To, co gracze zobaczą
@@ -372,7 +378,8 @@ mapy) albo piksele `x`, `y`; najwyżej 100 obiektów naraz; `dryRun` i `undo` dz
 
 Ustawienia modułu → okno mostka: wyłącznik awaryjny, tabela obszarów z kolumnami „Odczyt” i „Edycja”,
 presety i dziennik wywołań. Edycja obejmuje odczyt. Domyślnie wszystko można czytać i zmieniać poza
-makrami (ich edycja jest wyłączona). `bridge_status` pokazuje to Claude, ale nie może tego zmienić.
+makrami (ich edycja jest wyłączona). `status` i `bridge_status` pokazują to Claude, ale nie mogą tego
+zmienić.
 
 | preset | odczyt | edycja |
 |---|---|---|
@@ -393,6 +400,41 @@ awaryjnego.
 - `status` i `bridge_status` działają zawsze; `status` i `history` pomijają wyłączone obszary.
 - `world_pull` kopiuje cały świat, więc wymaga odczytu wszystkich obszarów z danymi i plikami.
   `world_push` działa bez uruchomionego świata, więc tabela go nie obejmuje (tylko `allowWorldPush`).
+
+### Opcje poszczególnych modułów
+
+Pod tabelą obszarów jest druga, prosta tabela: Foundry, system i każdy zainstalowany moduł (także
+wyłączony), z kolumnami „Odczyt” i „Edycja” oraz własnym presetem: „Odczyt i edycja wszystkich
+modułów”, „Tylko odczyt, wszystkie moduły”, „Wyłączone dla wszystkich modułów” (albo „Własny”, gdy
+któryś moduł ma własne zaznaczenia). Dotyczy `settings_list`, `settings_set` i `modules_set` (oraz
+`devwatch_*`, które czytają ustawienia).
+
+- Obszar „Moduły i ustawienia” ma pierwszeństwo: co tam wyłączone, zostaje wyłączone także w tej
+  tabeli (jej pola są wtedy nieaktywne).
+- Edycja obejmuje odczyt. Preset czyści zaznaczenia pojedynczych modułów.
+- Moduł bez własnego zaznaczenia idzie za presetem; świat, w którym tabela nigdy nie była ruszana,
+  działa jak dotąd (wszystko według obszaru „Moduły i ustawienia”).
+- Ustawień samego mostka nie da się zmienić z zewnątrz (w tabeli edycja to „—”).
+- Pilnują tego i serwer MCP, i mostek w karcie MG.
+
+### Co Claude wie o uprawnieniach
+
+- `status` zaczyna się od `capabilities`: dla każdego obszaru `edit`, `read` albo `off`, czy zmiany są
+  w ogóle możliwe (i dlaczego nie: zatrzymanie awaryjne, `readOnly`, wyłączony moduł mostka, rola
+  konta), opcje modułów (domyślny poziom, wyjątki, liczniki), konto i jego rola, system gry, moduły
+  z akcjami oraz ile narzędzi jest na liście. `bridge_status` zaczyna się tak samo i dodaje to, co
+  widzi karta MG.
+- **Lista narzędzi jest lżejsza:** narzędzia wyłączonych obszarów znikają, narzędzia zmieniające
+  w obszarach tylko do odczytu też, a przy zatrzymaniu awaryjnym (lub `readOnly`) wszystkie narzędzia
+  zmieniające. Znikają też `sheet_*` poza światami systemu Invincible, `actions_*`, gdy żaden włączony
+  moduł nie oferuje akcji (wiadomo po `status` lub `bridge_status` przy otwartej karcie MG), oraz
+  `settings_list`/`settings_set`/`modules_set`, gdy opcje żadnego modułu nie są do odczytu/edycji.
+  Zawsze są `status`, `bridge_status`, `field_help`, `describe`, `schema`, `history` i `undo`.
+- Po każdej zmianie w panelu serwer wysyła klientowi `notifications/tools/list_changed`; lista może
+  być trzymana w pamięci podręcznej najwyżej 60 s. Zanim serwer pozna świat, lista jest pełna.
+- Lista tylko podpowiada: **każde wywołanie jest sprawdzane jak dotąd** (serwer i mostek), także
+  narzędzia, którego nie ma na liście. Odmowa z powodu uprawnień kończy się linijką „Allowed now…”
+  z tym, co jest dozwolone w tej chwili.
 
 ## Akcje modułów
 
