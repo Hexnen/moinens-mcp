@@ -128,16 +128,21 @@ najmniej „ograniczonego” dostępu do makra, inaczej Foundry odmawia). Dlateg
 makro z kompendium i surowe `<a data-uuid="Macro...">`, w stronach i w tekstach innych dokumentów) przechodzi
 tylko, gdy obszar „Makra” jest włączony i makro istnieje; zapis zawsze zatwierdza MG, a okno pokazuje osobną
 sekcję „Linki, które URUCHAMIAJĄ makro po kliknięciu” (etykieta → makro, typ, kto może uruchomić). Kodu tam
-nie ma: to istniejące makro (`macro_get`). Linki, które już były w dokumencie, i `undo` nie pytają ponownie.
+nie ma: to istniejące makro (`macro_get`). Linki, które już były w dokumencie (to samo makro i ta sama
+etykieta), i `undo` nie pytają ponownie; zmiana etykiety albo makra to nowy link.
 Czat nadal nie wysyła żadnych linków do makr.
 
 Ta sama reguła (i odmowa aktywnego HTML: skryptów, procedur zdarzeń) obejmuje **każde** narzędzie zapisujące
 tekst: opisy efektów, notatki i rysunki na scenie, regiony i ich zachowania, wpisy kompendiów (`pack_update`),
-walki, karty itd. Sprawdza ją jedno miejsce na serwerze (`Writer.run`/`Writer.act`) i jedno w mostku; tam,
-gdzie nie da się porównać z zapisanym dokumentem, każdy link do makra liczy się jako nowy i MG widzi osobne
-okno z sekcją linków. Treść kopiowana **z kompendium do świata** (`adventure_import`, `pack_import`,
-`actor_import`, `actor_items` z `from`) też jest nowa: linki do makr trafiają do sekcji okna (link do makra
-z tej samej przygody działa, bo przygoda zachowuje id), a aktywny HTML blokuje import z nazwą dokumentu.
+walki, karty itd. Sprawdza ją jedno miejsce na serwerze (`Writer.run`/`Writer.act`) i jedno w mostku. Przy
+edycji istniejącego obiektu (notatka, efekt, zachowanie, wpis kompendium...) serwer i mostek, każdy osobno,
+czytają jego zapisaną treść; gdy nie da się jej odczytać albo narzędzie tworzy coś nowego (lista `NO_TARGETS`),
+każdy link do makra liczy się jako nowy. Sekcja linków trafia do okna, o które i tak pyta narzędzie (jedno
+okno); narzędzie, które nie pyta, dostaje przed zapisem osobne okno z samymi linkami. Treść kopiowana **z
+kompendium do świata** (`adventure_import`, `pack_import`, `actor_import`, `actor_items` z `from`, także
+przedmiot wewnątrz aktora z kompendium: `Compendium.p.q.Actor.<id>.Item.<id>`) też jest nowa: linki do makr
+trafiają do sekcji okna (link do makra z tej samej przygody działa, bo przygoda zachowuje id), a aktywny HTML
+blokuje import z nazwą dokumentu; uuid, którego nie da się odczytać, jest odrzucany.
 Kopie dokumentów świata (`doc_duplicate`, `pack_add`) i `undo` przywracają treść, która już była. Lista
 narzędzi i wyjątków z powodami: `server/src/macro-link-routes.mjs` (test kontraktowy pilnuje, żeby nowe
 narzędzie nie ominęło reguły). `world_push` wysyła świat taki, jaki jest: niczego w nim nie blokuje, ale
