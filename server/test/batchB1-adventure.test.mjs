@@ -230,3 +230,29 @@ test("every tool of batch B1 has an area, so none is refused as unknown", async 
   assert.deepEqual(areasOfTool("chat_clear"), ["chat"]);
   assert.deepEqual(areasOfTool("time_set"), ["table"]);
 });
+
+test("adventure text is new to the world: its macro links (also to its own macros) are listed in the dialog; active markup is refused", async () => {
+  const adventure = await packs.get("mod.adv").getDocument("adv1");
+  adventure.actors[0].system = { biography: "<p>@UUID[Macro.mc1]{▶ Alarm}</p>" }; // the same objects the import reads
+  game.macros.contents = [];
+  // the macros area off: the macros are left out, so the link is refused for the area, before any dialog
+  assert.match((await call("adventure_import", { pack: "mod.adv", adventure: "adv1" })).error, /needs the "macros" area/);
+  assert.equal(world.Actor.size, 0);
+  settings.areas = { macros: true };
+  const dry = await call("adventure_import", { pack: "mod.adv", adventure: "adv1", dryRun: true });
+  assert.deepEqual(dry.macroLinks?.map((l) => [l.label, l.macro, l.uuid, l.in]), [["▶ Alarm", "Alarm", "Macro.mc1", 'Actor "Thug"']]);
+  const done = await call("adventure_import", { pack: "mod.adv", adventure: "adv1" });
+  assert.ok(done.ok, JSON.stringify(done));
+  assert.equal(done.macroLinks[0].macro, "Alarm");
+  assert.equal(dialog.shown.length, 1, "one dialog: the section is part of the import's own");
+  assert.match(dialog.shown[0], /Links that RUN a macro when clicked.*▶ Alarm/s);
+  assert.equal(world.Actor.get("aa1").system.biography, "<p>@UUID[Macro.mc1]{▶ Alarm}</p>");
+
+  await call("undo", { id: done.undoId });
+  adventure.actors[1].system = { biography: '<a href="#" onclick="steal()">x</a>' };
+  dialog.shown.length = 0;
+  assert.match((await call("adventure_import", { pack: "mod.adv", adventure: "adv1", dryRun: true })).error, /Actor "Boss": the data holds an event handler attribute/);
+  assert.match((await call("adventure_import", { pack: "mod.adv", adventure: "adv1" })).error, /Actor "Boss": the data holds an event handler attribute/);
+  assert.equal(dialog.shown.length, 0);
+  assert.equal(world.Actor.size, 0);
+});

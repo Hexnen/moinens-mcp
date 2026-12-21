@@ -195,7 +195,8 @@ async function make({ lang = "en" } = {}) {
     if (event === "modifyDocument" && args[0].operation.pack && args[0].action === "get") {
       const [{ type, operation }, ack] = args;
       const pack = packs.get(operation.pack);
-      return ack({ result: type === "Folder" ? [...pack.folderDocs.values()] : operation.index ? pack.index : [] }), true;
+      const one = operation.query?._id ? [pack.docs.get(operation.query._id)].filter(Boolean) : []; // packDocument
+      return ack({ result: type === "Folder" ? [...pack.folderDocs.values()] : operation.index ? pack.index : structuredClone(one) }), true;
     }
     if (event === "userQuery" && args[3].kind?.startsWith("pack_")) {
       const [, , , data, , ack] = args;
@@ -573,4 +574,47 @@ run("compendiums are filed into sidebar folders, with the folders made on the wa
   assert.equal(made.folder, "C", JSON.stringify(made));
   assert.ok((await t.undo(made.undoId)).ok);
   assert.deepEqual(folders(), []);
+});
+
+run("import: compendium content is new to the world: macro links listed in the dialog, active markup refused naming the entry", async () => {
+  const t = await make();
+  const MID = "zzMacroImportTs1";
+  const macro = { _id: MID, name: "Alarm", type: "script", ownership: { default: 0 } };
+  Object.assign(game, { macros: { contents: [{ ...macro, toObject: () => macro }] }, users: [{ id: "gm", name: "GM", role: 4 }] });
+  t.add({ name: "loot", label: "Loot", type: "Item", packageType: "module", packageName: "on" }, [
+    { name: "Bell", type: "gear", system: { price: 1, note: `<p>@UUID[Macro.${MID}]{▶ Ring}</p>` } },
+  ]);
+  // the macros area is off by default
+  assert.match((await t.call("pack_import", { pack: "on.loot" })).error, /needs the "macros" area/);
+  assert.equal(t.worldItems.size, 0);
+  t.state.areas = { macros: true };
+  const dry = await t.call("pack_import", { pack: "on.loot", dryRun: true });
+  assert.deepEqual(dry.macroLinks?.map((l) => [l.label, l.macro, l.in]), [["▶ Ring", "Alarm", 'Item "Bell"']]);
+  const done = await t.call("pack_import", { pack: "on.loot" });
+  assert.ok(done.ok, JSON.stringify(done));
+  assert.equal(done.macroLinks[0].macro, "Alarm");
+  assert.match(String(t.state.dialogs.at(-1).rows.join("")), /Links that RUN a macro when clicked.*▶ Ring.*\(Item &quot;Bell&quot;\)|Links that RUN a macro when clicked.*▶ Ring.*Item "Bell"/s);
+  // a missing macro and active markup are refused before the dialog
+  t.add({ name: "bad", label: "Bad", type: "Item", packageType: "module", packageName: "on" }, [
+    { name: "Ghost", type: "gear", system: { price: 1, note: "@Macro[Nope]{x}" } },
+  ]);
+  assert.match((await t.call("pack_import", { pack: "on.bad" })).error, /must name a macro that exists/);
+  t.add({ name: "worse", label: "Worse", type: "Item", packageType: "module", packageName: "on" }, [
+    { name: "Trap", type: "gear", system: { price: 1, note: '<img src="x.webp" onerror="alert(1)">' } },
+  ]);
+  const dialogs = t.state.dialogs.length;
+  assert.match((await t.call("pack_import", { pack: "on.worse", dryRun: true })).error, /Item "Trap": the data holds an event handler attribute: scripts and event handlers are not written into documents/);
+  assert.match((await t.call("pack_import", { pack: "on.worse" })).error, /Item "Trap": the data holds an event handler/);
+  assert.equal(t.state.dialogs.length, dialogs);
+  assert.equal(t.worldItems.size, 1);
+});
+
+run("actor_items / actor_import from a compendium: the entry's text obeys the same rules (server and bridge)", async () => {
+  const t = await make();
+  t.add({ name: "worse", label: "Worse", type: "Item", packageType: "module", packageName: "on" }, [
+    { name: "Trap", type: "gear", system: { price: 1, note: "<script>alert(1)</script>" } },
+  ]);
+  const actor = [...t.h.world.docs.get("Actor").values()][0];
+  const out = await t.call("actor_items", { actor: actor._id, add: [{ from: `Compendium.on.worse.Item.${id(0)}` }], dryRun: true });
+  assert.match(out.error ?? JSON.stringify(out), /Item "Trap" from Compendium\.on\.worse\.Item\.entry00000000000: the data holds a <script> tag/);
 });

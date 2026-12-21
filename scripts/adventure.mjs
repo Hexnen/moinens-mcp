@@ -9,6 +9,8 @@ import { areaOfType } from "./areas.mjs";
 import { codeProblem, nameProblem, normalizeCode, runsCode, MACRO_TYPES } from "./guard.mjs";
 import { UNDO_CAP, assertDeletable, fingerprint } from "./packs.mjs";
 import { t, list, ID } from "./util.mjs";
+import { linkedResult } from "./macro-links.mjs";
+import { contentLinks } from "./content-check.mjs";
 
 export const reads = {};
 export const writes = {};
@@ -95,6 +97,15 @@ const summaryOf = (p) => ({
   areas: p.areas,
 });
 
+/** Everything the import writes as imported content ([{type, name, data}]), macros apart (code, shown in full), and
+ *  the macros it creates (links to them work once imported: an adventure keeps its ids). */
+const contentOf = (creates, updates) => [creates, updates].flatMap((set) => Object.entries(set).filter(([type]) => type !== "Macro")
+  .flatMap(([type, docs]) => docs.map((d) => ({ type, name: d.name, data: d }))));
+const macrosOf = (creates, updates) => [...(creates.Macro ?? []), ...(updates.Macro ?? [])];
+/** Active markup refused, macro links checked (content-check.mjs); the dialog lists them apart. */
+const checkContent = (data, creates, updates) => contentLinks(contentOf(creates, updates), { area: !data.dryRun, more: macrosOf(creates, updates) });
+const linkIds = (links) => JSON.stringify(links.map((l) => [l.label, l.macro.uuid]));
+
 /** The ids a plan stands for: the world must give the same plan after the dialog. */
 const identity = (p) => JSON.stringify([p.creates, p.updates].map((set) => Object.entries(set).map(([type, docs]) => [type, docs.map((d) => d._id)])));
 
@@ -103,6 +114,7 @@ writes.pack_adventure = async (data, ctx) => {
   const adventure = await pack.getDocument(data.entry);
   if (!adventure) throw new Error(`no adventure "${data.entry}" in ${pack.collection}`);
   const p = await plan(adventure, data);
+  const links = checkContent(data, p.creates, p.updates);
   const overwrites = Object.values(p.updates).reduce((n, docs) => n + docs.length, 0);
   const total = Object.values(p.creates).reduce((n, docs) => n + docs.length, 0) + overwrites;
   const preview = {
@@ -110,6 +122,7 @@ writes.pack_adventure = async (data, ctx) => {
     ...(overwrites && !data.overwrite ? { blocked: `${overwrites} existing documents of this world would be overwritten: nothing is imported unless overwrite is true` } : {}),
     ...(p.off.length ? { blockedAreas: `switched off in the bridge window: ${p.off.join(", ")}` } : {}),
     needsConfirmation: total > 0,
+    ...linkedResult(links),
   };
   if (data.dryRun) return preview;
   if (!total) throw new Error("there is nothing to import (everything was left out or the fields are empty)");
@@ -122,6 +135,7 @@ writes.pack_adventure = async (data, ctx) => {
   const keep = JSON.stringify(snapshots).length <= UNDO_CAP;
   const seen = Object.entries(p.creates).some(([, docs]) => docs.some((d) => (d.ownership?.default ?? 0) >= 1));
   const rows = [
+    ...(links.length ? [view.macroLinks(links)] : []),
     view.field(t("Adventure", "Przygoda"), `${adventure.name} (${pack.metadata.label})`),
     ...(overwrites ? [view.warning(t(`${overwrites} existing documents of this world are OVERWRITTEN.`, `${overwrites} istniejących dokumentów tego świata zostanie NADPISANYCH.`)), ...(keep ? [] : [view.warning(t("Too big to keep for undo: this cannot be undone.", "Za duże, żeby je zachować do cofnięcia: tego nie da się cofnąć."))])] : []),
     ...p.types.map((type) => view.group({
@@ -153,6 +167,7 @@ writes.pack_adventure = async (data, ctx) => {
         if (off.length) throw new Error(`the Gamemaster has switched off changes in this area: ${off.join(", ")}, nothing was imported`);
         if (identity(again) !== shownIdentity) throw new Error("the world changed while the dialog was open, nothing was imported");
         if (!data.overwrite && Object.keys(again.updates).length) throw new Error("existing documents would be overwritten, nothing was imported");
+        if (linkIds(checkContent(data, again.creates, again.updates)) !== linkIds(links)) throw new Error("the adventure's macro links changed while the dialog was open, nothing was imported");
         ctx.inTime();
       }],
     });
@@ -176,6 +191,7 @@ writes.pack_adventure = async (data, ctx) => {
       created: Object.fromEntries(Object.entries(created).map(([type, docs]) => [type, docs.length])),
       ...(count(updated) ? { overwritten: Object.fromEntries(Object.entries(updated).map(([type, docs]) => [type, docs.length])) } : {}),
       ...(p.skipped.length ? { skipped: p.skipped } : {}),
+      ...linkedResult(links),
       ...(overwrites && !keep ? { note: "the overwritten documents are too big to keep: this cannot be undone" } : {}),
     },
     undo,

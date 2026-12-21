@@ -10,6 +10,8 @@ import { expand, checkTemplate, unsafe, runsCode, MAX_BULK } from "./guard.mjs";
 import { assertArea, assertReadArea } from "./admin.mjs";
 import { areaOfType } from "./areas.mjs";
 import { say, list, allowed } from "./util.mjs";
+import { linkedResult } from "./macro-links.mjs";
+import { contentLinks } from "./content-check.mjs";
 const esc = view.escOpt;
 
 export const reads = {};
@@ -787,10 +789,13 @@ writes.pack_import = async (data, ctx) => {
     }
     return made;
   });
-  const preview = { pack: pack.collection, import: docs.map((d) => d.name), ...(folders.length ? { createFolders: folders.map((f) => f.name) } : {}) };
+  // compendium content is new to the world: active markup is refused, macro links are listed in the dialog
+  const links = contentLinks(create.map((d) => ({ type, name: d.name, data: d })), { area: !data.dryRun });
+  const preview = { pack: pack.collection, import: docs.map((d) => d.name), ...(folders.length ? { createFolders: folders.map((f) => f.name) } : {}), ...linkedResult(links) };
   if (data.dryRun) return preview;
   const seen = prints(docs);
   await approve(ctx, say("Claude chce zaimportować z kompendium do świata", "Claude wants to import from a compendium into the world"), [
+    ...(links.length ? [{ li: view.macroLinks(links) }] : []),
     `${say("Kompendium", "Compendium")}: ${pack.metadata.label} (${pack.collection})`,
     ...(target && !folders.some((f) => f._id === target) ? [`${say("Folder", "Folder")}: ${game.folders.get(target).name}`] : []),
     ...folders.map((f) => newFolderLine(f.name)),
@@ -811,7 +816,7 @@ writes.pack_import = async (data, ctx) => {
   }
   return {
     result: {
-      pack: pack.collection, imported: made.map((d) => ({ id: d.id, name: d.name, uuid: `${type}.${d.id}` })),
+      pack: pack.collection, imported: made.map((d) => ({ id: d.id, name: d.name, uuid: `${type}.${d.id}` })), ...linkedResult(links),
       ...(made.length !== create.length ? { ok: false, warning: `only ${made.length} of ${create.length} were imported` } : {}),
     },
     undo: { kind: "pack_unimport", type, ids: made.map((d) => d.id), expect: prints(made), folders: madeFolders, confirm: true },
